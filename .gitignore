@@ -1,2 +1,5 @@
 # Disposable local test dependencies and scratch environment.
 .arena/
+
+# Downloaded source workbooks (local only).
+google_drive/

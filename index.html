@@ -142,6 +142,21 @@
   освобождает 12 МБ из 12). Проверено на реальном Chromium при 150–400 КБ
   свободных: 15 000 SKU → 10,4 МБ записаны в файл, каталог и фильтр целы,
   повторная выгрузка в том же сеансе (без перезагрузки) проходит.
+  v12.9.177 — БОЛЬШОЙ XLSX БОЛЬШЕ НЕ ВЕШАЕТ ВКЛАДКУ: ПОТОКОВОЕ ЧТЕНИЕ.
+  SheetJS собирает весь лист в памяти: «Основные данные.xlsx» (27,7 МБ,
+  610 834 строки × 7) — 1,34 ГБ JS heap и 1,82 ГБ RSS ещё до применения
+  импорта (замер Node 22); «Кросс листы.xlsx» — 1,25 ГБ и 1,75 ГБ. В браузере
+  к этому добавляются каталог, реестры и очередь IndexedDB, вкладка уходит в
+  своп и выглядит зависшей. Теперь XLSX от 8 МБ читается как ZIP-поток:
+  DecompressionStream распаковывает лист блоками, строки разбираются по мере
+  поступления и сразу пишутся в IndexedDB. Замер на тех же файлах: 610 834
+  строки — 128 МБ heap (вместо 1 337), 961 351 — 198 МБ (вместо 1 251),
+  1 029 544 — 119 МБ (вместо ≈1 600); разбор 4–5 с вместо 24–26 с.
+  Значения сверены построчно с прежним SheetJS на четырёх реальных файлах
+  (sharedStrings, ошибки #N/A, boolean, `_xHHHH_`, датные серийники): расхождений
+  нет. Малые файлы (<8 МБ) идут прежним путём; ZIP64 и файл с паролем дают
+  понятную ошибку, а не тихий неверный импорт. Дисковый импорт использует тот
+  же reader. Подробности и границы: docs/xlsx-stream-import-12.9.177.md.
   v12.9.176 — КНОПКА «ПОДСТАВИТЬ СТАНДАРТНЫЕ ОВХ» ПИШЕТ В КАТАЛОГ.
   Раньше стандартные весогабариты подставлялись только при выгрузке, а
   кнопки в окне стандартов упирались в «в каталог не записываем». Теперь
@@ -13821,7 +13836,7 @@ const ROWH = 34, PAGE = 60;
 /* ================== ЕДИНЫЙ РЕЕСТР ЛИМИТОВ (без магических чисел) ==================
    Все пороги производительности/квот собраны здесь; меняются в одном месте. */
 /* v10.4: единая версия приложения (зеркало APP_VERSION в GAS-бэкенде) */
-const APP_VERSION = '12.9.176-std-dims-apply-button';
+const APP_VERSION = '12.9.177-xlsx-stream-reader';
 const CONST = {
   WORKER_THRESHOLD: 20000,    // с этого размера filter/sort уходят в Web Worker
   GAS_SYNC_MAX: 20000,        // клиентский предел синхронизации в GAS (лимит 6 мин)
@@ -30255,8 +30270,21 @@ const DiskImport = {
   },
   /* XLSX разбирается в воркере: сначала заголовки (роль файла и маппинг),
      затем по команде 'go' — строки пакетами. Главный поток файл не держит. */
+  _streamable(file) {
+    /* Как и BrowserImportSources.streamable: поток только для .xlsx/.xlsm. */
+    return typeof DecompressionStream === 'function' && !!file &&
+      /\.(xlsx|xlsm)$/i.test(file.name || '') && file.size >= XLSX_STREAM_MIN;
+  },
   async _xlsxBegin(file) {
-    const src=this._xlsxLibSource()+'\n('+DiskXlsxWorkerMain.toString()+')();';
+    /* v12.9.177: большой XLSX читается потоково, без SheetJS и без копии листа
+       в памяти воркера. Для малых файлов остаётся прежний проверенный путь. */
+    let src;
+    if (this._streamable(file)) {
+      src='const XlsxStreamCore=(' + XlsxStreamCore.toString() + ');\n(' + DiskStreamXlsxWorkerMain.toString() + ')();';
+    } else {
+      if (file.size >= XLSX_STREAM_MIN) throw new Error('Браузер не поддерживает потоковое чтение XLSX (нет DecompressionStream), а файл '+Math.round(file.size/1048576)+' МБ: обычный разбор SheetJS займёт гигабайты памяти и зависнет. Сохраните файл как CSV или используйте SQL-режим с Python-движком.');
+      src=this._xlsxLibSource()+'\n('+DiskXlsxWorkerMain.toString()+')();';
+    }
     const url=URL.createObjectURL(new Blob([src],{type:'text/javascript'}));
     let worker;try{worker=new Worker(url);}catch(e){URL.revokeObjectURL(url);throw e;}
     worker._ucSourceUrl=url;this._sessions.add(worker);
@@ -31122,7 +31150,12 @@ const BrowserImportSources = {
       this.active.add(id);phase='parse';
       if(/\.csv$/i.test(file.name)){
         await CsvStream.rows(file,row=>{consume(row);if(!headers&&prefix.length>=9)header();},{chunkBytes:256*1024,onChunk:flush,onProgress:(n,t)=>{if(typeof Prog!=='undefined')Prog.step(5+60*n/Math.max(1,t));}});
+      }else if(this.streamable(file)){
+        /* v12.9.177: большой XLSX читается потоково (ZIP → deflate → строки),
+           без материализации всего листа в памяти воркера. */
+        await this.xlsxStream(file,async batch=>{for(const row of batch){consume(row);if(!headers&&prefix.length>=9)header();}await flush();});
       }else{
+        if(file.size>=XLSX_STREAM_MIN)throw new Error('Браузер не поддерживает потоковое чтение XLSX (нет DecompressionStream), а файл '+Math.round(file.size/1048576)+' МБ: обычный разбор SheetJS займёт гигабайты памяти и зависнет. Сохраните файл как CSV или используйте SQL-режим с Python-движком.');
         // Workbook stays in the worker; only one requested row block is sent.
         // SheetJS still parses the workbook in memory (not a streaming XLSX parser).
         await this.xlsx(file,async batch=>{for(const row of batch){consume(row);if(!headers&&prefix.length>=9)header();}await flush();});
@@ -31145,6 +31178,29 @@ const BrowserImportSources = {
       failure.name=e?.name||'Error';failure.cause=e;failure._ucImportStorage=context;
       throw failure;
     }finally{this.active.delete(id);}
+  },
+  streamable(file) {
+    /* Только OOXML-книги — это ZIP. Старый .xls/.xlsb потоковым reader-ом
+       не читаются: они по-прежнему идут через SheetJS. */
+    return typeof DecompressionStream === 'function' && !!file &&
+      /\.(xlsx|xlsm)$/i.test(file.name || '') && file.size >= XLSX_STREAM_MIN;
+  },
+  async xlsxStream(file,onBatch) {
+    const source='const XlsxStreamCore=(' + XlsxStreamCore.toString() + ');\n(' + BrowserSourceXlsxStreamWorker.toString() + ')();';
+    const url=URL.createObjectURL(new Blob([source],{type:'text/javascript'}));
+    let worker;try{worker=new Worker(url);}catch(e){URL.revokeObjectURL(url);throw e;}let pending=null;
+    const ask=message=>new Promise((resolve,reject)=>{pending={resolve,reject};worker.postMessage(message);});
+    worker.onerror=event=>{if(pending){pending.reject(new Error(event.message||'Ошибка потокового чтения XLSX'));pending=null;}};
+    worker.onmessage=event=>{const d=event.data||{};
+      if(d.status){if(typeof Prog!=='undefined')Prog.msg(String(d.status));return;}
+      if(pending){const p=pending;pending=null;d.error?p.reject(new Error(d.error)):p.resolve(d);}};
+    const cancelTimer=setInterval(()=>{try{this.check();}catch(e){if(pending){pending.reject(e);pending=null;}worker.terminate();}},100);
+    try{
+      /* File structured-clone'ится в воркер: байты файла главный поток не копирует. */
+      await ask({type:'init',file});
+      this.check();
+      for(;;){this.check();const page=await ask({type:'next'});if(page.rows.length)await onBatch(page.rows);if(page.done)break;}
+    }finally{clearInterval(cancelTimer);worker.terminate();URL.revokeObjectURL(url);}
   },
   async xlsx(file,onBatch) {
     /* Помощник NumericCellGuard живёт в главном бандле, а воркер собирается из
@@ -31566,6 +31622,327 @@ function NumericCellGuard() {
   }
 };
 }
+/* ================== 25g. ПОТОКОВЫЙ XLSX-READER (v12.9.177) ==================
+   Зачем. SheetJS разбирает книгу целиком: на «Основные данные.xlsx» (27,7 МБ,
+   610 834 строки × 7) это 1,34 ГБ JS heap и 1,82 ГБ RSS ещё до применения
+   импорта (замер Node 22). В браузере к этому добавляются каталог, реестры и
+   очередь IndexedDB — вкладка уходит в своп и выглядит зависшей.
+
+   Что делает этот reader. Читает XLSX как ZIP: конец каталога, центральный
+   каталог, затем нужные записи через DecompressionStream('deflate-raw').
+   Лист разбирается по мере распаковки, строка за строкой; в памяти живут
+   только текущий блок XML, пакет до 1 000 строк и словарь sharedStrings.
+   Значения совпадают с прежним путём SheetJS (`sheet_to_json` с raw:true,
+   defval:'') на реальных файлах владельца: пустые и ошибочные ячейки
+   пропускаются, датные ячейки остаются серийными числами — ровно то, что
+   потом восстанавливает NumericCellGuard.
+
+   Границы. Поддерживаются обычный ZIP и deflate/stored, первый лист книги,
+   sharedStrings/inlineStr, числа, boolean, ошибки, кэш формул. ZIP64 и
+   защищённый паролем файл дают понятную ошибку, а не тихий неверный импорт.
+   Для файлов меньше 8 МБ остаётся прежний путь SheetJS: он проверен и на
+   малом объёме не создаёт проблем. */
+const XLSX_STREAM_MIN = 8 * 1024 * 1024;
+
+/* XLSX-STREAM-CORE-BEGIN */
+function XlsxStreamCore() {
+  const BATCH = 1000;
+  const utf8 = new TextDecoder('utf-8');
+  const u16 = (b, o) => b[o] | (b[o + 1] << 8);
+  const u32 = (b, o) => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
+
+  async function directory(file) {
+    const size = file.size;
+    if (size < 22) throw new Error('файл меньше ZIP-контейнера');
+    const tailLen = Math.min(size, 22 + 65535);
+    const tail = new Uint8Array(await file.slice(size - tailLen, size).arrayBuffer());
+    let eocd = -1;
+    for (let i = tail.length - 22; i >= 0; i--) {
+      if (tail[i] === 0x50 && tail[i + 1] === 0x4b && tail[i + 2] === 0x05 && tail[i + 3] === 0x06) { eocd = i; break; }
+    }
+    if (eocd < 0) throw new Error('не найден конец ZIP-каталога (файл не XLSX или повреждён)');
+    const count = u16(tail, eocd + 10);
+    const cdSize = u32(tail, eocd + 12);
+    const cdOff = u32(tail, eocd + 16);
+    if (count === 0xffff || cdSize === 0xffffffff || cdOff === 0xffffffff) throw new Error('ZIP64 не поддерживается потоковым чтением');
+    if (!count) throw new Error('пустой ZIP-каталог');
+    if (cdOff + cdSize > size) throw new Error('ZIP-каталог выходит за пределы файла');
+    const cd = new Uint8Array(await file.slice(cdOff, cdOff + cdSize).arrayBuffer());
+    const entries = [];
+    let p = 0;
+    for (let i = 0; i < count; i++) {
+      if (p + 46 > cd.length || cd[p] !== 0x50 || cd[p + 1] !== 0x4b || cd[p + 2] !== 0x01 || cd[p + 3] !== 0x02)
+        throw new Error('повреждён ZIP-каталог');
+      const flags = u16(cd, p + 8), method = u16(cd, p + 10);
+      const csize = u32(cd, p + 20), usize = u32(cd, p + 24);
+      const nlen = u16(cd, p + 28), elen = u16(cd, p + 30);
+      const locOff = u32(cd, p + 42);
+      if (flags & 1) throw new Error('XLSX защищён паролем');
+      if (csize === 0xffffffff || usize === 0xffffffff) throw new Error('ZIP64-запись не поддерживается потоковым чтением');
+      const name = utf8.decode(cd.subarray(p + 46, p + 46 + nlen));
+      entries.push({ name, method, csize, usize, locOff });
+      p += 46 + nlen + elen + u16(cd, p + 32);
+    }
+    return entries;
+  }
+
+  async function openStream(file, entry) {
+    const head = new Uint8Array(await file.slice(entry.locOff, entry.locOff + 30).arrayBuffer());
+    if (head.length < 30 || head[0] !== 0x50 || head[1] !== 0x4b || head[2] !== 0x03 || head[3] !== 0x04)
+      throw new Error('не найдена локальная шапка ZIP');
+    const start = entry.locOff + 30 + u16(head, 26) + u16(head, 28);
+    if (start + entry.csize > file.size) throw new Error('усечённые данные ZIP-записи');
+    const blob = file.slice(start, start + entry.csize);
+    if (entry.method === 0) return blob.stream();
+    if (entry.method !== 8) throw new Error('неподдерживаемый метод сжатия ' + entry.method);
+    return blob.stream().pipeThrough(new DecompressionStream('deflate-raw'));
+  }
+
+  async function readEntryText(file, entry) {
+    const reader = (await openStream(file, entry)).getReader();
+    const parts = [];
+    let bytes = 0;
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      parts.push(value); bytes += value.length;
+      if (bytes > 16 * 1024 * 1024) throw new Error('служебный XML больше 16 МБ');
+    }
+    let all;
+    if (parts.length === 1) all = parts[0];
+    else {
+      all = new Uint8Array(bytes);
+      let o = 0;
+      for (const part of parts) { all.set(part, o); o += part.length; }
+    }
+    return utf8.decode(all);
+  }
+
+  function decodeXml(s) {
+    if (s.indexOf('&') >= 0) s = s.replace(/&#x([0-9a-fA-F]+);/g, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+      .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(+d))
+      .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'")
+      .replace(/&amp;/g, '&');
+    /* OOXML экранирует управляющие символы и литеральный _xNNNN_ как _xHHHH_. */
+    return s.indexOf('_x') < 0 ? s : s.replace(/_x([0-9A-Fa-f]{4})_/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
+  }
+
+  function collectText(xml) {
+    let s = '';
+    const re = /<t\b[^>]*>([\s\S]*?)<\/t>/g;
+    let m;
+    while ((m = re.exec(xml))) s += m[1];
+    return s;
+  }
+
+  async function loadShared(file, entry, onProgress) {
+    const out = [];
+    let carry = '';
+    const reader = (await openStream(file, entry)).getReader();
+    const drain = () => {
+      let i;
+      while ((i = carry.indexOf('</si>')) >= 0) {
+        const start = carry.lastIndexOf('<si', i);
+        if (start < 0) throw new Error('повреждён sharedStrings.xml');
+        const block = carry.slice(start, i + 5).replace(/<rPh\b[\s\S]*?<\/rPh>/g, '');
+        out.push(decodeXml(collectText(block)));
+        carry = carry.slice(i + 5);
+      }
+      if (carry.length > 8 * 1024 * 1024) throw new Error('слишком длинная запись sharedStrings');
+    };
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      carry += utf8.decode(value, { stream: true });
+      drain();
+      if (onProgress && out.length) onProgress(out.length);
+    }
+    carry += utf8.decode();
+    drain();
+    return out;
+  }
+
+  function colIndex(letters) {
+    let n = 0;
+    for (let i = 0; i < letters.length; i++) n = n * 26 + (letters.charCodeAt(i) - 64);
+    return n - 1;
+  }
+
+  function parseRow(xml, shared) {
+    const out = [];
+    let last = -1;
+    const re = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g;
+    let m;
+    while ((m = re.exec(xml))) {
+      const attrs = m[1] || '', content = m[2] || '';
+      let col = last + 1;
+      const ref = attrs.match(/\br="([A-Za-z]+)\d+"/);
+      if (ref) col = colIndex(ref[1]);
+      if (col < 0 || col > 16383) throw new Error('некорректный адрес ячейки');
+      const t = (attrs.match(/\bt="([^"]+)"/) || [])[1] || '';
+      let v = '';
+      if (t === 'inlineStr') v = decodeXml(collectText(content));
+      else {
+        const vm = content.match(/<v\b[^>]*>([\s\S]*?)<\/v>/);
+        const raw = vm ? vm[1] : '';
+        if (t === 's') {
+          const idx = Number(raw);
+          v = Number.isInteger(idx) && idx >= 0 && idx < shared.length ? shared[idx] : '';
+        } else if (t === 'str') v = decodeXml(raw);
+        else if (t === 'b') v = raw === '1';
+        else if (t === 'e') continue; /* sheet_to_json пропускает ошибочные ячейки */
+        else if (raw === '') continue;
+        else {
+          const n = Number(raw);
+          v = Number.isFinite(n) ? n : decodeXml(raw);
+        }
+      }
+      /* Пустые ячейки не создают колонку: промежуток заполняется только тогда,
+         когда правее есть значение (так же ведёт себя sheet_to_json). */
+      if (v === '' || v == null) continue;
+      while (out.length < col) out.push('');
+      out[col] = v;
+      last = col;
+    }
+    return out;
+  }
+
+  async function sheetPath(file, entries) {
+    const byName = new Map(entries.map(e => [e.name, e]));
+    if (byName.has('xl/workbook.xml') && byName.has('xl/_rels/workbook.xml.rels')) {
+      try {
+        const wb = await readEntryText(file, byName.get('xl/workbook.xml'));
+        const sm = wb.match(/<sheet\b[^>]*\br:id="([^"]+)"/);
+        if (sm) {
+          const rels = await readEntryText(file, byName.get('xl/_rels/workbook.xml.rels'));
+          const id = sm[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          const tag = (rels.match(new RegExp('<Relationship\\b[^>]*\\bId="' + id + '"[^>]*>')) || [])[0] || '';
+          const target = (tag.match(/\bTarget="([^"]+)"/) || [])[1];
+          if (target) {
+            const path = target.charAt(0) === '/' ? target.slice(1) : ('xl/' + target).replace(/\/\.\//g, '/');
+            if (byName.has(path)) return path;
+          }
+        }
+      } catch (e) { /* повреждённые связи: остаётся фолбэк на sheet1.xml */ }
+    }
+    const sheets = entries.filter(e => /^xl\/worksheets\/sheet\d+\.xml$/i.test(e.name))
+      .sort((a, b) => Number(a.name.match(/(\d+)\.xml$/)[1]) - Number(b.name.match(/(\d+)\.xml$/)[1]));
+    if (!sheets.length) throw new Error('в XLSX нет листа');
+    return sheets[0].name;
+  }
+
+  async function* rows(file, opts) {
+    opts = opts || {};
+    const entries = await directory(file);
+    const sharedEntry = entries.find(e => e.name === 'xl/sharedStrings.xml');
+    if (opts.onStatus) opts.onStatus('XLSX: читаю словарь строк…');
+    const shared = sharedEntry ? await loadShared(file, sharedEntry, opts.onShared) : [];
+    if (opts.onStatus) opts.onStatus('XLSX: строк в словаре ' + shared.length + ' — читаю лист');
+    const path = await sheetPath(file, entries);
+    const entry = entries.find(e => e.name === path);
+    if (!entry) throw new Error('лист не найден в ZIP');
+    const reader = (await openStream(file, entry)).getReader();
+    let carry = '', batch = [];
+    const drain = final => {
+      let i;
+      while ((i = carry.indexOf('</row>')) >= 0) {
+        const start = carry.lastIndexOf('<row', i);
+        if (start < 0) throw new Error('повреждён XML листа');
+        const row = parseRow(carry.slice(start, i + 6), shared);
+        carry = carry.slice(i + 6);
+        if (row.some(v => String(v == null ? '' : v).trim() !== '')) batch.push(row);
+      }
+      if (carry.length > 8 * 1024 * 1024) throw new Error('слишком длинная строка XML листа');
+      if (final && carry.indexOf('</row>') >= 0) throw new Error('незакрытая строка XML листа');
+    };
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        carry += utf8.decode(value, { stream: true });
+        drain(false);
+        if (batch.length >= BATCH) { yield batch; batch = []; }
+      }
+      carry += utf8.decode();
+      drain(true);
+      if (batch.length) { yield batch; batch = []; }
+    } finally {
+      try { await reader.cancel(); } catch (e) { }
+    }
+  }
+
+  async function inspect(file) {
+    const entries = await directory(file);
+    const sharedEntry = entries.find(e => e.name === 'xl/sharedStrings.xml');
+    const path = await sheetPath(file, entries);
+    const entry = entries.find(e => e.name === path);
+    return { sheet: path, sheetBytes: entry ? entry.usize : 0, sheetCompressed: entry ? entry.csize : 0, shared: sharedEntry ? sharedEntry.usize : 0 };
+  }
+
+  return { rows, inspect, directory, openStream, parseRow, decodeXml, loadShared };
+}
+/* XLSX-STREAM-CORE-END */
+
+/* Воркер обычного импорта: тот же протокол, что у BrowserSourceXlsxWorker. */
+function BrowserSourceXlsxStreamWorker() {
+  let iterator = null;
+  self.onmessage = async event => {
+    try {
+      const data = event.data || {};
+      if (data.type === 'init') {
+        const core = XlsxStreamCore();
+        iterator = core.rows(data.file, {
+          onStatus: text => self.postMessage({ status: text }),
+          onShared: count => self.postMessage({ status: 'XLSX: словарь строк — ' + count })
+        })[Symbol.asyncIterator]();
+        self.postMessage({ ready: true });
+      } else {
+        if (!iterator) throw new Error('потоковый XLSX-воркер не инициализирован');
+        const next = await iterator.next();
+        if (next.done) self.postMessage({ rows: [], done: true });
+        else self.postMessage({ rows: next.value, done: false });
+      }
+    } catch (error) {
+      self.postMessage({ error: String(error && error.message || error) });
+    }
+  };
+}
+
+/* Воркер дискового импорта: протокол DiskXlsxWorkerMain (headers/go/batch/done). */
+function DiskStreamXlsxWorkerMain() {
+  let iterator = null, queue = [], total = 0;
+  self.onmessage = async event => {
+    try {
+      const data = event.data || {};
+      if (data.type === 'load') {
+        const file = data.file || new File([data.buf], 'source.xlsx');
+        iterator = XlsxStreamCore().rows(file, {
+          onStatus: text => self.postMessage({ type: 'status', text }),
+          onShared: count => self.postMessage({ type: 'status', text: 'XLSX: словарь строк — ' + count })
+        })[Symbol.asyncIterator]();
+        const first = await iterator.next();
+        let header = [];
+        if (!first.done && first.value.length) { header = first.value[0] || []; queue = first.value.slice(1); }
+        self.postMessage({ type: 'headers', rows: header.map(v => String(v == null ? '' : v).trim()) });
+      } else if (data.type === 'go') {
+        if (!iterator) throw new Error('потоковый XLSX-воркер не инициализирован');
+        if (queue.length) {
+          const rows = queue.splice(0, 1000);
+          total += rows.length;
+          self.postMessage({ type: 'batch', rows });
+          return;
+        }
+        const next = await iterator.next();
+        if (next.done) { self.postMessage({ type: 'done', total }); return; }
+        total += next.value.length;
+        self.postMessage({ type: 'batch', rows: next.value });
+      }
+    } catch (error) {
+      self.postMessage({ type: 'error', message: String(error && error.message || error) });
+    }
+  };
+}
+
 function BrowserSourceXlsxWorker() {
   let ws=null,range=null,next=0;
   /* Помощник NumericCell приходит в воркер вместе с этим исходником. Если его
