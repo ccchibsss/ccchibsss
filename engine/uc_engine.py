@@ -6666,6 +6666,1132 @@ def _app_catalog_state(conn, action, body):
     return {'revision':token,'total':upload[1]}
 
 
+# ---------------------------------------------------------------- обогащение
+# Папка маркетплейса «для загрузки»: прайс задаёт каталог, справочники только
+# обогащают. Ключи — артикул+бренд и уникальный OE (без аналогов), заполняются
+# только пустые поля, стандартные ОВХ идут лишь в расчёт и выгрузку.
+# Всё одной функцией: архитектурный тест требует единственный runtime-файл.
+
+def enrich_marketplace_folder(src, out_dir, db_path=None, settings_path=None,
+                              calc_std_dims=False, target_margin=None,
+                              vat='Не облагается', std_dims_file=None):
+    """Прогнать папку «для загрузки»; вернуть статистику, выгрузки — в out_dir.
+
+    Распознаёт файлы по шапкам, наполняет каталог прайсом, импортирует
+    справочники донорами, обогащает по двум ключам кодом движка, считает
+    экономику и пишет каталог CSV, шаблон Ozon XLSX и отчёт Markdown.
+    """
+    import csv as _csv
+    import io as _io
+    import json as _json
+    import re as _re
+    import tempfile as _tempfile
+    import time as _time
+    import zipfile as _zipfile
+    from pathlib import Path as _Path
+
+    U = sys.modules[__name__]
+    limit_files = None
+    if settings_path is None:
+        settings_path = str(_Path(__file__).resolve().parent.parent
+                            / 'arena-project' / 'settings.snapshot.json')
+
+    def _rows_of(path, name):
+        for sheet_name, headers, mapping, kind, rows in iterate_tables(path):
+            if sheet_name == name:
+                return headers, rows
+        raise KeyError(name)
+
+
+    def _dictionary_records(rows, headers, mapping):
+        """Строки словаря категорий: артикула нет, нужны категория и ОВХ."""
+        for row in rows:
+            if not row:
+                continue
+            rec = {f: (row[c] if c < len(row) else '') for f, c in mapping.items()}
+            _units(rec, headers, mapping, None)
+            if str(rec.get('category', '')).strip():
+                yield rec
+
+
+    def _record(row, headers, mapping):
+        """Одна запись источника с приведением единиц (см/кг/л)."""
+        if not row:
+            return None
+        rec = {}
+        for field, col in mapping.items():
+            rec[field] = row[col] if col < len(row) else ''
+        _units(rec, headers, mapping, None)
+        art = str(rec.get('article', '')).strip().lstrip("'")
+        if not art:
+            return None
+        rec['article'] = art
+        for field in ('barcode', 'oe_numbers', 'brand', 'barcode', 'tnved'):
+            if field in rec:
+                rec[field] = str(rec[field]).strip().lstrip("'")
+        if not rec.get('barcode') and rec.get('gtin'):
+            rec['barcode'] = str(rec['gtin']).strip().lstrip("'")
+        return rec
+
+
+    class _Rows:
+        """Итератор строк с закрытием источника (zip хранится открытым)."""
+
+        def __init__(self, rows):
+            self.rows = rows
+
+        def __iter__(self):
+            return self.rows
+
+        def close(self):
+            close = getattr(self.rows, 'close', None)
+            if close:
+                try:
+                    close()
+                except Exception:
+                    pass
+
+
+    def _open_streams(src, plan):
+        """Открыть книгу один раз на файл: {id(item): (headers, row_iter)}."""
+        out, cache = {}, {}
+        for item in plan:
+            path = item['path']
+            if path not in cache:
+                cache[path] = list(iterate_tables(path))
+            for name, headers, mapping, kind, rows in cache[path]:
+                if name == item['name']:
+                    out[id(item)] = (headers, _Rows(rows))
+                    break
+        return out
+
+
+    def extract_archive(archive):
+        """Распаковать zip письма/папки во временный каталог (xlsx, csv, вложенные zip)."""
+        target = _Path(_tempfile.mkdtemp(prefix='uc-src-'))
+        with _zipfile.ZipFile(archive) as z:
+            for info in z.infolist():
+                name = info.filename
+                if name.endswith('/') or '__MACOSX' in name:
+                    continue
+                if _Path(name).suffix.lower() not in ('.xlsx', '.csv', '.zip'):
+                    continue
+                safe = _Path(name).name
+                (target / safe).write_bytes(z.read(info))
+        for nested in list(target.glob('*.zip')):
+            inner = extract_archive(nested)
+            for item in inner.iterdir():
+                item.replace(target / item.name)
+            nested.unlink()
+        return target
+
+
+    def _std_rows_from_app():
+        """Словарь стандартных ОВХ приложения: fallback, если файла владельца нет."""
+        data = U._asset('std_dims.json') or []
+        return [{'c': d.get('c'), 'l': U.num(d.get('l')), 'w': U.num(d.get('w')),
+                 'h': U.num(d.get('h')), 'wt': U.num(d.get('wt')), 'src': 'приложение'} for d in data]
+
+    # ---------------------------------------------------------------- классификация
+    # Алиасы колонок по видам файлов папки «для загрузки». Сверка: сначала точное
+    # совпадение нормализованного заголовка, затем вхождение — как guessField.
+    _NORM = lambda v: _re.sub(r'\s+', ' ', str(v or '').strip().lower().replace('ё', 'е'))
+
+    FILE_KINDS = {
+        'price': {  # ОПТ РФ ноябрь 02.11.xlsx — прайс поставщика
+            'required': ('article', 'brand', 'price'),
+            'aliases': {
+                'article': ('номер 2', 'номер'),
+                'brand': ('торговая марка', 'бренд', 'производитель'),
+                'tnved': ('тнвэд', 'тн вэд'),
+                'name': ('описание',),
+                'applicability': ('примечание',),
+                'name': ('описание',),
+                'category_type': ('описание',),  # для подбора стандартных ОВХ
+                'barcode': ('gtin',),
+                'currency': ('валюта',),
+                'price': ('ррц мп', 'ррц'),
+                'old_price': ('роц',),
+                'opt_price': ('дистрибьютор', 'дилер', 'торговый'),
+                'cost': ('база new', 'база old'),
+                'multiplicity': ('кратность',),
+            },
+        },
+        'barcodes': {  # Штрих кода и кратность.xlsx
+            'required': ('article', 'brand', 'barcode'),
+            'aliases': {
+                'article': ('артикул',), 'brand': ('бренд',),
+                'barcode': ('штрих код', 'штрихкод'), 'multiplicity': ('кратность',),
+            },
+        },
+        'master': {  # «Основные данные»: OE, наименование, применимость, страна
+            'required': ('article', 'brand', 'name'),
+            'aliases': {
+                'article': ('артикул',), 'brand': ('бренд',),
+                'oe_numbers': ('oe',), 'name': ('наименование', 'название'),
+                'applicability': ('применимость',), 'country': ('страна',),
+                'vehicle_make': ('марка',),
+            },
+        },
+        'categories': {  # «Катег.2»: категория, вид категории, ТН ВЭД
+            'required': ('article', 'brand', 'category'),
+            'aliases': {
+                'article': ('артикул',), 'brand': ('бренд',),
+                'category': ('категория',), 'category_type': ('вид категории',),
+                'tnved': ('тнвэд', 'тн вэд', 'тнвд'),
+            },
+        },
+        'price_bridge': {  # «Основные данные»/«Катег.2»: себестоимость и цена по паре
+            'required': ('article', 'brand', 'cost'),
+            'aliases': {
+                'article': ('артикул', 'номер 2'), 'brand': ('бренд', 'торговая марка'),
+                'cost': ('себестоимость', 'закупка', 'цена закупки', 'цена, руб'),
+                'price': ('цена продажи', 'цена, руб', 'ррц'),
+            },
+        },
+        'dimensions': {  # Весогабариты.xlsx
+            'required': ('article', 'length', 'width', 'height', 'weight'),
+            'aliases': {
+                'article': ('артикул',), 'brand': ('бренд',),
+                'length': ('длина',), 'width': ('ширина',), 'height': ('высота',),
+                'weight': ('вес (кг)', 'вес, кг', 'вес'),
+                'volume': ('объем, л', 'объём, л'),
+                'dimensions_str': ('весогабариты',),
+            },
+        },
+        'photos': {  # Ссылки на фото.xlsx
+            'required': ('article', 'image_url'),
+            'aliases': {'article': ('артикул',), 'brand': ('бренд',),
+                        'image_url': ('ссылка на изображение', 'ссылка на фото')},
+        },
+        'crosses': {  # Кросс листы.xlsx / Кросс доп*.xlsx
+            'required': ('article', 'oe_numbers'),
+            'aliases': {'article': ('артикул', 'артикул 1'), 'brand': ('бренд', 'бренд 1'),
+                        'oe_numbers': ('oe', 'oem', 'ое')},
+        },
+        'std_dims': {  # стандартные весогабариты.xlsx
+            'required': ('category', 'length', 'width', 'height', 'weight'),
+            'aliases': {'category': ('категория',), 'length': ('длина',),
+                        'width': ('ширина',), 'height': ('высота',), 'weight': ('вес',),
+                        'length_unit': ('ед. длины',), 'weight_unit': ('ед. веса',)},
+        },
+        'catalog_export': {  # экспорт самого приложения (повторная загрузка)
+            'required': ('article', 'name', 'price'),
+            'aliases': {k: v for k, v in U.ALIASES.items()},
+        },
+    }
+
+    # Приоритет: прайс задаёт каталог, справочники идут в этом порядке.
+    # Порядок импорта: прайс → мосты цен → OE-кроссы → прочие справочники.
+    KIND_ORDER = ('price', 'price_bridge', 'catalog_export', 'master', 'categories',
+                  'crosses', 'barcodes', 'dimensions', 'photos', 'std_dims')
+    # Порядок распознавания (при равном числе полей выигрывает более конкретный вид).
+    DETECT_ORDER = ('price', 'master', 'categories', 'barcodes', 'crosses', 'dimensions',
+                    'photos', 'std_dims', 'price_bridge', 'catalog_export')
+    PRICE_KINDS = ('price', 'catalog_export')
+
+
+    def normalize_header(h):
+        return _NORM(h)
+
+
+    def map_by_aliases(headers, aliases):
+        """Индексы колонок по алиасам: точное совпадение, затем вхождение."""
+        norm = [normalize_header(h) for h in headers]
+        out = {}
+        for field, names in aliases.items():
+            # приоритет алиасов: «номер 2» важнее «номер» — сначала обходим имена
+            for name in names:
+                hit = next((col for col, header in enumerate(norm)
+                            if header and header == name and col not in out.values()), None)
+                if hit is not None:
+                    out[field] = hit
+                    break
+            else:
+                for name in names:
+                    hit = next((col for col, header in enumerate(norm)
+                                if header and name in header and col not in out.values()), None)
+                    if hit is not None:
+                        out[field] = hit
+                        break
+            # алиас, но уже занятый другой колонкой — берём следующий (номер 2)
+            if field in out:
+                continue
+        return out
+
+
+    def _enrich_detect_kind(headers, filename=''):
+        """Вид файла по шапке: (kind, mapping|None). Пустая шапка → (None, None)."""
+        norm = [normalize_header(h) for h in headers]
+        low_name = _NORM(filename)
+        best = None
+        for rank, kind in enumerate(DETECT_ORDER):
+            spec = FILE_KINDS[kind]
+            mapping = map_by_aliases(headers, spec['aliases'])
+            if not all(f in mapping for f in spec['required']):
+                continue
+            score = len(mapping)
+            # имя файла помогает там, где шапки похожи (стандартные ОВХ / весогабариты)
+            if kind == 'std_dims' and 'стандарт' not in low_name:
+                continue
+            if kind == 'dimensions' and 'стандарт' in low_name:
+                continue
+            if best is None or score > best[0]:
+                best = (score, kind, mapping)
+        return (best[1], best[2]) if best else (None, None)
+
+
+    # ---------------------------------------------------------------- чтение таблиц
+    def read_tables(path):
+        """[(sheet_name, headers, rows_iterator)] из CSV/XLSX/ZIP-архива.
+
+        Книги читаются потоково (SAX): «Катег.2» 30 МБ не влезает в память целиком.
+        """
+        data = _Path(path).read_bytes()
+        blobs = U.files_from_zip(data) if str(path).lower().endswith('.zip') else \
+            [(_Path(path).name, data)]
+        out = []
+        for name, blob in blobs:
+            if name.lower().endswith('.xlsx'):
+                out.append((name, stream_xlsx(blob)))
+            else:
+                out.append((name, iter(_csv_sheet(blob))))
+        return out
+
+
+    def stream_xlsx_sheets(data):
+        """Потоково все листы книги: [(sheet_name, row_iterator)].
+
+        Книги большие («Катег.2» 30 МБ, «Кросс листы» 22 МБ), поэтому XML не
+        загружается целиком: строки отдаются итератором, sharedStrings — один раз.
+        """
+        import xml.etree.ElementTree as ET
+        import posixpath
+        NS = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
+        RNS = '{http://schemas.openxmlformats.org/officeDocument/2006/relationships}'
+        z = _zipfile.ZipFile(_io.BytesIO(data))
+        names = set(z.namelist())
+        sheets = []
+        try:
+            wbroot = ET.fromstring(z.read('xl/workbook.xml'))
+            rels = ET.fromstring(z.read('xl/_rels/workbook.xml.rels'))
+            relmap = {r.get('Id'): r.get('Target') for r in rels}
+            for sheet in wbroot.iter(NS + 'sheet'):
+                target = relmap.get(sheet.get(RNS + 'id'), '')
+                if not target:
+                    continue
+                path = posixpath.normpath(
+                    target.lstrip('/') if target.startswith('/') else posixpath.join('xl', target))
+                if path in names:
+                    sheets.append((sheet.get('name') or path, path))
+        except Exception:
+            sheets = []
+        if not sheets:
+            sheets = [(n.rsplit('/', 1)[-1], n) for n in sorted(names)
+                      if n.startswith('xl/worksheets/sheet')]
+
+        shared = []
+        if 'xl/sharedStrings.xml' in names:
+            with z.open('xl/sharedStrings.xml') as fh:
+                for _, elem in ET.iterparse(fh, events=('end',)):
+                    if elem.tag == NS + 'si':
+                        shared.append(''.join(t.text or '' for t in elem.iter(NS + 't')))
+                        elem.clear()
+
+        def col_idx(ref):
+            n = 0
+            for ch in ref:
+                if ch.isalpha():
+                    n = n * 26 + (ord(ch.upper()) - 64)
+                else:
+                    break
+            return n - 1
+
+        def rows_of(path):
+            with z.open(path) as fh:
+                for _, elem in ET.iterparse(fh, events=('end',)):
+                    if elem.tag != NS + 'row':
+                        continue
+                    cells, maxc = {}, -1
+                    for c in elem.findall(NS + 'c'):
+                        idx = col_idx(c.get('r', 'A1'))
+                        t = c.get('t')
+                        v = c.find(NS + 'v')
+                        val = None
+                        if t == 'inlineStr':
+                            is_el = c.find(NS + 'is')
+                            val = ''.join(x.text or '' for x in is_el.iter(NS + 't')) \
+                                if is_el is not None else ''
+                        elif v is not None and v.text is not None:
+                            if t == 's':
+                                try:
+                                    val = shared[int(v.text)]
+                                except Exception:
+                                    val = ''
+                            elif t in ('str', 'e'):
+                                val = v.text
+                            else:
+                                try:
+                                    fv = float(v.text)
+                                    val = int(fv) if fv == int(fv) and '.' not in v.text else fv
+                                except Exception:
+                                    val = v.text
+                        if val is not None:
+                            cells[idx] = val
+                            maxc = max(maxc, idx)
+                    elem.clear()
+                    if maxc >= 0:
+                        yield [cells.get(i, '') for i in range(maxc + 1)]
+
+        for title, path in sheets:
+            yield title, rows_of(path)
+
+
+    def _csv_sheet(blob):
+        try:
+            body = blob.decode('utf-8-sig')
+        except UnicodeDecodeError:
+            body = blob.decode('cp1251')
+        first = body.split('\n', 1)[0]
+        delim = ';' if first.count(';') >= first.count(',') else ','
+        try:
+            delim = _csv.Sniffer().sniff(body[:2048], delimiters=';,\t|').delimiter
+        except Exception:
+            pass
+        rows = [r for r in _csv.reader(_io.StringIO(body), delimiter=delim)
+                if any(str(c).strip() for c in r)]
+        return rows
+
+
+    def split_header(rows):
+        """Шапка + остаток строк. Если данных на листе нет, шапкой считаем самую
+        широкую из первых строк (лист-оглавление «стандартных весогабаритов»)."""
+        buffered = []
+        for row in rows:
+            buffered.append(row)
+            idx = U.import_header_index(buffered)
+            if idx is not None and len(buffered) > idx and _plausible_header(buffered, idx):
+                return buffered[idx], _chain(buffered[idx + 1:], rows)
+            if len(buffered) >= 9:
+                break
+        if not buffered:
+            return [], iter(())
+        idx = max(range(len(buffered)), key=lambda i: len(buffered[i]))
+        return buffered[idx], _chain(buffered[idx + 1:], rows)
+
+
+    def _plausible_header(buffered, idx):
+        row = buffered[idx]
+        filled = sum(bool(str(c).strip()) for c in row)
+        alpha = sum(bool(_re.search('[а-яa-z]', str(c), _re.I)) for c in row)
+        # шапка не бывает последней строкой листа с данными, но лист-оглавление — да
+        return filled >= 2 and alpha >= filled * 0.4
+
+
+    def _chain(prefix, rest):
+        for row in prefix:
+            if any(str(c).strip() for c in row):
+                yield row
+        for row in rest:
+            if any(str(c).strip() for c in row):
+                yield row
+
+
+    def table_records(headers, rows, mapping, limits, step=500):
+        """Записи {field: value}; значения приводятся к базовым единицам (см/кг/л)."""
+        for row in rows:
+            rec = {}
+            if row:
+                for field, col in mapping.items():
+                    rec[field] = row[col] if col < len(row) else ''
+            _units(rec, headers, mapping, limits)
+            art = str(rec.get('article', '')).strip().lstrip("'")
+            if not art:
+                continue
+            rec['article'] = art  # «'CB0020» — экранирование CSV
+            for field in ('barcode', 'oe_numbers', 'brand'):
+                if field in rec:
+                    rec[field] = str(rec[field]).strip().lstrip("'")
+            if not rec.get('barcode') and rec.get('gtin'):
+                rec['barcode'] = str(rec['gtin']).strip().lstrip("'")
+            yield rec
+
+
+    def table_to_records(headers, rows, mapping, limits):
+        """Список записей (для тестов и небольших справочников)."""
+        return list(table_records(headers, rows, mapping, limits))
+
+
+    def _units(rec, headers, mapping, limits):
+        def hdr(field):
+            col = mapping.get(field)
+            return _NORM(headers[col]) if col is not None and col < len(headers) else ''
+
+        for field in ('length', 'width', 'height'):
+            value = U.num(rec.get(field))
+            if value > 0 and ('мм' in hdr(field) or 'mm' in hdr(field)):
+                rec[field] = value / 10
+        for field in ('weight', 'net_weight'):
+            value = U.num(rec.get(field))
+            if value > 0 and ('кг' not in hdr(field)) and ('kg' not in hdr(field)) \
+                    and _re.search(r'(\bг\b|грамм|\(г\)|, г)', hdr(field)):
+                rec[field] = value / 1000
+        if U.num(rec.get('volume')) > 0:
+            if 'кг' in hdr('volume'):          # «Объёмный вес» — не объём
+                rec.pop('volume', None)
+            elif 'мл' in hdr('volume'):
+                rec['volume'] = U.num(rec['volume']) / 1000
+
+
+    def iterate_tables(path):
+        """Потоково: (name, headers, mapping, kind, row_iterator) по каждому листу."""
+        data = _Path(path).read_bytes()
+        blobs = U.files_from_zip(data) if str(path).lower().endswith('.zip') else \
+            [(_Path(path).name, data)]
+        for name, blob in blobs:
+            if name.lower().endswith('.xlsx'):
+                sheets = stream_xlsx_sheets(blob)
+            else:
+                sheets = [(name, iter(_csv_sheet(blob)))]
+            for title, rows in sheets:
+                headers, rest = split_header(rows)
+                if not headers:
+                    continue
+                kind, mapping = _enrich_detect_kind(headers, title)
+                if not kind and 'стандарт' in _NORM(_Path(path).name):
+                    kind = 'std_dims'
+                    mapping = map_by_aliases(headers, FILE_KINDS['std_dims']['aliases'])
+                if not mapping:
+                    continue
+                label = title if title != name else name
+                yield label, headers, mapping, kind, rest
+
+
+    # ---------------------------------------------------------------- каталог
+    CATALOG_COLUMNS = [
+        ('article', 'Артикул'), ('brand', 'Бренд'), ('name', 'Название'),
+        ('category', 'Категория'), ('category_type', 'Вид категории'),
+        ('tnved', 'ТН ВЭД'), ('applicability', 'Применимость'),
+        ('price', 'Цена'), ('old_price', 'Зачёркнутая цена'), ('cost', 'Себестоимость'),
+        ('opt_price', 'Оптовая цена'), ('currency', 'Валюта'),
+        ('multiplicity', 'Кратность'), ('stock', 'Остаток'),
+        ('weight', 'Вес, кг'), ('length', 'Длина, см'), ('width', 'Ширина, см'),
+        ('height', 'Высота, см'), ('volume', 'Объём, л'),
+        ('barcode', 'Штрихкод'), ('image_url', 'Ссылка на фото'),
+        ('oe_numbers', 'OE-номера'), ('analog_list', 'Аналоги'),
+        ('group_articles', 'Группа артикулов'),
+        ('ozon_category', 'Категория Ozon'), ('ozon_type', 'Тип Ozon'),
+        ('break_even', 'Цена безубыточности, ₽'), ('target_price', 'Целевая цена (маржа 20%), ₽'),
+        ('profit', 'Прибыль на единицу, ₽'), ('std_dims_used', 'ОВХ из стандартных при расчёте'),
+    ]
+
+
+    def catalog_columns(conn):
+        """Колонки products (для снимка каталога из БД)."""
+        return [r[1] for r in conn.execute('PRAGMA table_info(products)')]
+
+
+    def load_products(conn):
+        cols = catalog_columns(conn)
+        extra = [c for c in ('break_even', 'target_price', 'profit', 'std_dims_used')
+                 if c in cols and c not in cols]
+        select = ','.join(cols + extra)
+        return [dict(r) for r in conn.execute(f'SELECT {select} FROM products ORDER BY article, brand')]
+
+
+    # ---------------------------------------------------------------- экономика
+    def app_settings(snapshot_path):
+        """Плоские настройки экономики из arena-project/settings.snapshot.json.
+
+        Ключи читаются ровно те, что есть в снимке настроек приложения; чего нет —
+        остаётся дефолтом движка (calc_row/ozon_unit).
+        """
+        snap = _json.loads(_Path(snapshot_path).read_text(encoding='utf-8'))
+        eco = snap.get('economics', {})
+        oz = (snap.get('marketplaces') or {}).get('ozon', {})
+        mp = {k: v for k, v in oz.items() if v not in (None, '')}
+        return {
+            'commission_pct': U.num(oz.get('commissionPct', 14)),
+            'transfer_pct': U.num(oz.get('paymentTransferPct', 1.5)),
+            'tax_regime': eco.get('taxRegime', 'usn_income_6'),
+            'tax_pct': U.num(eco.get('taxPct', 6)),
+            'target_margin': U.num(eco.get('tgtMargin', eco.get('targetMarginPct', 20))),
+            'vol_divisor': U.num(eco.get('volDivisor', 5000)),
+            'last_mile': U.num(oz.get('lastMileRub', 25)),
+            'realfbs_service': U.num(oz.get('realFbsServiceFeeRub', 20)),
+            'ozon': mp,          # полная карта Ozon: формула берётся как в приложении
+            'mp_scope': 'OZON',
+            'calc_std_dims': False,
+        }
+
+
+    def _dim_key(value):
+        """Нормализация имени категории — как normalize в _calculation_dimensions."""
+        return _re.sub(r'\s+', ' ', _re.sub(r'[()\[\]\-_,.„“”«»/\\]', ' ',
+                                         str(value or '').lower())).strip()
+
+
+    def std_dim_index(dictionary):
+        """Индекс словаря стандартных ОВХ: нормализованная категория -> комплект.
+
+        Приложение перебирает словарь на каждую строку (O(строки x словарь)): для
+        экспорта на 78 тыс. SKU это минуты. Индекс строится один раз, правило то же:
+        если у категории несколько разных комплектов — категория не применяется.
+        """
+        buckets = {}
+        for item in dictionary or []:
+            key = _dim_key(item.get('c'))
+            if not key:
+                continue
+            signature = tuple(U.rnd(U.num(item.get(k)), 6) for k in ('l', 'w', 'h', 'wt'))
+            buckets.setdefault(key, []).append((signature, item))
+        return {key: values[0][1] for key, values in buckets.items()
+                if len({sig for sig, _ in values}) == 1}
+
+
+    def std_dims_for(row, index):
+        """Комплект стандартных ОВХ по строке (или None)."""
+        for field in ('category_type', 'name', 'category'):
+            key = _dim_key(row.get(field))
+            if key and key in index:
+                return index[key]
+        return None
+
+
+    def economy(conn, st, target_margin=None, only_missing=False):
+        """Прибыль, безубыточность и целевая цена для каждой строки каталога.
+
+        Считается тем же кодом движка, что и в приложении: calc_row → ozon_unit →
+        solve_prices. Стандартные ОВХ подставляются только если st['calc_std_dims'].
+        """
+        margin = U.num(target_margin if target_margin is not None else st.get('target_margin', 20))
+        st = dict(st)
+        cols = set(catalog_columns(conn))
+        if 'break_even' not in cols:
+            conn.execute('ALTER TABLE products ADD COLUMN break_even REAL DEFAULT 0')
+            conn.execute('ALTER TABLE products ADD COLUMN target_price REAL DEFAULT 0')
+            conn.execute('ALTER TABLE products ADD COLUMN profit REAL DEFAULT 0')
+            conn.execute("ALTER TABLE products ADD COLUMN std_dims_used TEXT DEFAULT ''")
+        where = ' WHERE COALESCE(target_price,0)<=0' if only_missing else ''
+        index = std_dim_index(st.get('std_dims')) if st.get('calc_std_dims') else {}
+        for row in [dict(r) for r in conn.execute(f'SELECT * FROM products{where}')]:
+            row.setdefault('sales', 0)
+            price = U.num(row.get('price'))
+            dims, std_used = row, ''
+            if index:
+                standard = std_dims_for(row, index)
+                if standard:
+                    probe = dict(row)
+                    for field, key in (('length', 'l'), ('width', 'w'),
+                                       ('height', 'h'), ('weight', 'wt')):
+                        if U.num(probe.get(field)) <= 0 and U.num(standard.get(key)) > 0:
+                            probe[field] = U.num(standard[key])
+                    if not U.num(probe.get('volume')):
+                        probe['volume'] = (U.num(probe.get('length')) * U.num(probe.get('width'))
+                                           * U.num(probe.get('height')) / 1000)
+                    dims = probe
+                    std_used = 'да' if any(U.num(probe.get(k)) != U.num(row.get(k))
+                                           for k in ('length', 'width', 'height', 'weight')) else ''
+            st_row = _st_for(dims, st)
+            solved = U.solve_prices(price, U.num(row.get('cost')), st_row, margin,
+                                    max(1.0, U.num(row.get('sales')) or 1.0))
+            unit = U.ozon_unit(price, U.num(row.get('cost')), st_row)
+            net = U._net_unit(price, U.num(row.get('cost')), st_row,
+                              max(1.0, U.num(row.get('sales')) or 1.0), unit)
+            changed = (abs(U.num(row.get('break_even')) - solved['break_even']) >= 0.01
+                       or abs(U.num(row.get('target_price')) - solved['target']) >= 0.01
+                       or abs(U.num(row.get('profit')) - U.rnd(net)) >= 0.01
+                       or str(row.get('std_dims_used') or '') != std_used)
+            if changed:
+                conn.execute('UPDATE products SET break_even=?, target_price=?, profit=?, '
+                             'std_dims_used=? WHERE article=? AND brand=?',
+                             (solved['break_even'], solved['target'], U.rnd(net),
+                              std_used, row['article'], row['brand']))
+        conn.commit()
+
+
+    def _st_for(row, st):
+        """Контекст расчёта строки: объём/вес считаются по её габаритам."""
+        out = dict(st)
+        L, W, H = (U.num(row.get(k)) for k in ('length', 'width', 'height'))
+        out['_volume'] = U.num(row.get('volume')) or (L * W * H / 1000 if L and W and H else 0.0)
+        out['_weight'] = U.num(row.get('weight'))
+        out['_dims'] = (L, W, H)
+        return out
+
+
+    # ---------------------------------------------------------------- обогащение
+    def import_price(conn, records, source):
+        return U.import_rows(conn, records, source)
+
+
+    def ensure_donor_columns(conn):
+        """Barcode и кратность справочников движок не хранит в реестре доноров —
+        добавляем колонки, чтобы эти поля тоже переносились по паре."""
+        cols = {r[1] for r in conn.execute('PRAGMA table_info(donors)')}
+        for col, kind in (('barcode', "TEXT DEFAULT ''"), ('multiplicity', 'REAL DEFAULT 0'),
+                          ('category_type', "TEXT DEFAULT ''")):
+            if col not in cols:
+                conn.execute(f'ALTER TABLE donors ADD COLUMN {col} {kind}')
+        conn.commit()
+
+
+    def import_donors(conn, records, source):
+        """Справочники: только доноры (реестр donors), ключ артикул+бренд."""
+        ensure_donor_columns(conn)
+        rows = [r for r in records if str(r.get('article', '')).strip()]
+        count = 0
+        for start in range(0, len(rows), 500):
+            chunk = rows[start:start + 500]
+            count += U.import_donors(conn, chunk, source)
+            conn.executemany(
+                'UPDATE donors SET barcode=CASE WHEN ?<>\'\' THEN ? ELSE barcode END, '
+                'multiplicity=CASE WHEN ?>0 THEN ? ELSE multiplicity END, '
+                'category_type=CASE WHEN ?<>\'\' THEN ? ELSE category_type END '
+                'WHERE article=? AND brand=? AND source=?',
+                [(str(r.get('barcode', '') or ''), str(r.get('barcode', '') or ''),
+                  U.num(r.get('multiplicity')), U.num(r.get('multiplicity')),
+                  str(r.get('category_type', '') or ''), str(r.get('category_type', '') or ''),
+                  r['article'], str(r.get('brand', '') or ''), source) for r in chunk])
+            conn.commit()
+        return count
+
+
+    def attach_oe(conn, records, source, known=None):
+        """OE-номера из кросс-листов: только донорам, каталог не расширяется.
+
+        Строка попадает в каталог лишь если её артикул+бренд уже есть в прайсе —
+        это importEnrichOnly: справочник не создаёт SKU.
+        """
+        if known is None:
+            known = pair_registry(conn)
+        norm = known
+        kept, outside = [], 0
+        for rec in records:
+            key = U._norm_pair(rec.get('article'), rec.get('brand'))
+            pair = norm.get(key)
+            if not pair:
+                outside += 1
+                continue
+            kept.append(dict(rec, article=pair[0], brand=pair[1]))
+        if kept:
+            U.import_rows(conn, kept, source, rebuild_fts=False, commit=True, history=False)
+        return len(kept), outside
+
+
+    def pair_registry(conn):
+        """{норм. пара: (артикул, бренд)} по каталогу — один раз на прогон."""
+        return {U._norm_pair(r['article'], r['brand']): (r['article'], r['brand'])
+                for r in conn.execute('SELECT article,brand FROM products')}
+
+
+    def prune_donors(conn):
+        """Оставить только доноров, полезных каталогу.
+
+        enrich_full поднимает всех доноров в память, а справочники дают миллионы
+        строк. Полезен донор, у которого (а) та же пара артикул+бренд, что в
+        каталоге, либо (б) есть OE-номер товара каталога. Строки с неполным
+        комплектом ОВХ бесполезны: габариты переносятся только комплектом.
+        Транзитивные цепочки OE намеренно не раскрываются — аналоги не ищем.
+        """
+        pairs = {U._norm_pair(r['article'], r['brand'])
+                 for r in conn.execute('SELECT article,brand FROM products')}
+        keep_oe = set()
+        for row in conn.execute('SELECT oe_numbers FROM products'):
+            keep_oe.update(_oe_codes(row['oe_numbers']))
+        before = conn.execute('SELECT COUNT(*) FROM donors').fetchone()[0]
+        doomed = []
+        for row in conn.execute('SELECT rowid AS id, article, brand, oe_numbers, '
+                                'length, width, height, weight FROM donors'):
+            useful = U._norm_pair(row['article'], row['brand']) in pairs \
+                or bool(_oe_codes(row['oe_numbers']) & keep_oe)
+            complete = all(U.num(row[k]) > 0 for k in ('length', 'width', 'height', 'weight'))
+            if not (useful and (complete or not any(row[k] for k in
+                                                   ('length', 'width', 'height', 'weight')))):
+                doomed.append((row['id'],))
+            if len(doomed) >= 5000:
+                conn.executemany('DELETE FROM donors WHERE rowid=?', doomed)
+                doomed = []
+        if doomed:
+            conn.executemany('DELETE FROM donors WHERE rowid=?', doomed)
+        conn.commit()
+        return before - conn.execute('SELECT COUNT(*) FROM donors').fetchone()[0]
+
+
+    def _oe_codes(text):
+        return {code for code in _re.split(r'[,;/|\s]+', str(text or '').upper())
+                if len(code) >= 4 and any(ch.isdigit() for ch in code)}
+
+
+    def apply_donors(conn, st, enrich_mode='auto'):
+        """Обогащение по двум ключам движком: OE-граф + поле-в-поле по паре."""
+        ensure_donor_columns(conn)
+        oe = U.enrich_oe(conn)
+        full = U.enrich_full(conn, cat_mode='artbrand', enrich_mode=enrich_mode,
+                             dimension_policy={'limits': []})
+        full['filled']['barcode'] = fill_scalar(conn, 'barcode', '')
+        full['filled']['multiplicity'] = fill_scalar(conn, 'multiplicity', 0)
+        full['filled']['category_type'] = fill_scalar(conn, 'category_type', '')
+        return oe, full
+
+
+    def fill_scalar(conn, field, empty):
+        """Перенос скалярного поля донора (штрихкод, кратность) по паре.
+
+        Заполняется только пустое поле каталога, значение берётся у донора той же
+        пары артикул+бренд. Других ключей нет.
+        """
+        numeric = isinstance(empty, (int, float))
+        blank = f"{field} IS NULL OR {field}<=0" if numeric else \
+            f"COALESCE({field},'')=''"
+        donor_ok = f"d.{field}>0" if numeric else f"COALESCE(d.{field},'')<>''"
+        missing = conn.execute(
+            f'SELECT COUNT(*) FROM products p WHERE ({blank}) AND EXISTS ('
+            f'SELECT 1 FROM donors d WHERE d.article=p.article AND d.brand=p.brand '
+            f'AND {donor_ok})').fetchone()[0]
+        if missing:
+            conn.execute(
+                f'UPDATE products SET {field}=(SELECT d.{field} FROM donors d '
+                f'WHERE d.article=products.article AND d.brand=products.brand AND {donor_ok} '
+                f'LIMIT 1) WHERE rowid IN (SELECT p.rowid FROM products p WHERE ({blank}) '
+                f'AND EXISTS (SELECT 1 FROM donors d WHERE d.article=p.article '
+                f'AND d.brand=p.brand AND {donor_ok}))')
+        conn.commit()
+        return missing
+
+
+    def fallback_std_dims(conn, dictionary):
+        """Если категории нет, «Вид категории» берём из словаря по названию товара.
+
+        Значение пишется в каталог только как подпись «Вид категории» и только в
+        пустое поле; сами ОВХ по-прежнему не записываются (v12.9.67).
+        """
+        normalize = lambda v: _re.sub(r'\s+', ' ',
+                                     _re.sub(r'[()\[\]\-_,.„“”«»/\\\\]', ' ', str(v or '').lower())).strip()
+        by_key = {}
+        for item in dictionary:
+            by_key.setdefault(normalize(item.get('c')), item.get('c'))
+        rows = [dict(r) for r in conn.execute(
+            "SELECT article,brand,name,category_type FROM products "
+            "WHERE COALESCE(category_type,'')=''")]
+        filled = 0
+        for row in rows:
+            match = by_key.get(normalize(row.get('name')))
+            if match:
+                conn.execute('UPDATE products SET category_type=? WHERE article=? AND brand=?',
+                             (match, row['article'], row['brand']))
+                filled += 1
+        conn.commit()
+        return filled
+
+
+    def standard_dims_dictionary(path):
+        """Словарь стандартных ОВХ из файла владельца (категория → см/кг)."""
+        data = []
+        for name, headers, mapping, kind, rows in iterate_tables(path):
+            if kind != 'std_dims':
+                continue
+            for rec in table_records(headers, rows, mapping, None):
+                dims = {k: U.num(rec.get(k)) for k in ('length', 'width', 'height', 'weight')}
+                if rec.get('category') and all(v > 0 for v in dims.values()):
+                    data.append(dict(c={'category': rec['category'], 'l': dims['length'],
+                                        'w': dims['width'], 'h': dims['height'],
+                                        'wt': dims['weight'], 'src': 'файл владельца'}))
+        return data
+
+
+    # ---------------------------------------------------------------- выгрузки
+    def write_catalog_csv(conn, path):
+        rows = load_products(conn)
+        headers = [title for _, title in CATALOG_COLUMNS]
+        with open(path, 'w', encoding='utf-8-sig', newline='') as fh:
+            writer = _csv.writer(fh, delimiter=';')
+            writer.writerow(headers)
+            for row in rows:
+                writer.writerow([_cell(row.get(field)) for field, _ in CATALOG_COLUMNS])
+        return len(rows)
+
+
+    def _cell(value):
+        if isinstance(value, float):
+            return U.rnd(value, 4) if value == value else ''
+        return '' if value is None else value
+
+
+    def write_ozon_template(conn, path, pairs=None, vat='Не облагается'):
+        """Шаблон Ozon: 4 служебные строки официального шаблона + жёлтые ОВХ."""
+        header_rows = U.ozon_template_rows()
+        headers = header_rows[1] if header_rows else None
+        if not headers:
+            raise SystemExit('Шаблон Ozon (engine/ozon_template.json) не найден')
+        lead = [header_rows[0], header_rows[2], header_rows[3]]
+        rows, yellow, problems, summary = [], set(), [], {}  # summary — сводка ошибок
+        for idx, product in enumerate(load_products(conn), start=1):
+            if not U.num(product.get('cost')) > 0:
+                continue  # без себестоимости экономика не считается (лёгкий импорт)
+            row, marks = U.ozon_row_meta(product, idx, vat=vat, pairs=pairs)
+            rows.append(row)
+            for col in marks:
+                yellow.add((len(rows) - 1, col))
+            err = row[-2] if len(row) >= 2 else ''
+            note = row[-1] if row else ''
+            if err or note:
+                problems.append({'article': product.get('article'), 'errors': err, 'notes': note})
+                for key in (str(err or '').split(';') + str(note or '').split(';')):
+                    key_text = key.strip()
+                    if key_text:
+                        summary[key_text] = summary.get(key_text, 0) + 1
+        with U._xlsx_from_rows_file(headers, rows, 'Товары', header_rows=lead,
+                                    yellow=yellow) as output:
+            _Path(path).write_bytes(output.read())
+        return {'rows': len(rows), 'yellow': len(yellow), 'problems': problems,
+                'summary': summary}
+
+
+    # ---------------------------------------------------------------- отчёт
+    def write_report(path, stats):
+        ozon = stats.get('ozon') or {}
+        summary = ozon.get('summary') or {}
+        lines = ['# Обогащение каталога «Маркетплейс / Для загрузки»', '',
+                 f"Дата прогона: {stats['when']}", '',
+                 '## Итог', '',
+                 f"- Строк в прайсе (каталог): **{stats['products']}**",
+                 f"- Доноры справочников: {stats.get('donor_rows', 0)} строк "
+                 f"→ после отсечения неиспользуемых: {stats.get('donor_rows_kept', 0)}",
+                 f"- Обогащено: категория {stats['filled'].get('category', 0)}, "
+                 f"страна {stats['filled'].get('country', 0)}, "
+                 f"применимость {stats['filled'].get('applicability', 0)}, "
+                 f"название {stats['filled'].get('name', 0)}, "
+                 f"ТН ВЭД {stats['filled'].get('tnved', 0)}",
+                 f"- Заполнено ОВХ комплектом: {stats['filled'].get('dims', 0)}, "
+                 f"фото {stats['filled'].get('image_url', 0)}, "
+                 f"штрихкод {stats['filled'].get('barcode', 0)}, "
+                 f"кратность {stats['filled'].get('multiplicity', 0)}",
+                 f"- Аналоги по OE: {stats['filled'].get('analog_list', 0)} SKU, "
+                 f"OE-групп {stats['oe'].get('groups', 0)}, OE-связей {stats['oe'].get('oe_links', 0)}",
+                 f"- Группы артикулов: {stats['filled'].get('group_articles', 0)}",
+                 f"- Карантин идентичностей (не обогащались): {stats['full'].get('quarantined', 0)}",
+                 f"- Конфликты категория/ТН ВЭД: {stats['full'].get('conflicts', {})}",
+                 f"- Стандартных ОВХ в словаре: {stats.get('std_dictionary', 0)} категорий; "
+                 f"подставлены при расчёте: {stats['std_used']} SKU "
+                 f"(в каталог не записаны, в шаблоне Ozon — жёлтым)",
+                 f"- Экономика посчитана: {stats['economy_rows']} SKU", '',
+                 '## Файлы', '']
+        for item in stats['files']:
+            line = (f"- `{item['name']}` → **{item['kind'] or 'не распознан'}**: "
+                    f"{item['rows']} строк, принято {item['accepted']}")
+            if item.get('outside'):
+                line += f", вне прайса {item['outside']}"
+            lines.append(line)
+        if stats.get('unmatched'):
+            lines += ['', '## Пропущенные листы', '']
+            lines += [f"- `{name}`: {reason}" for name, reason in stats['unmatched']]
+        if summary:
+            lines += ['', '## Сводка проверки при выгрузке шаблона Ozon', '',
+                      f"Строк в шаблоне: {ozon.get('rows', 0)}, "
+                      f"ячеек с жёлтой подсветкой (стандартные ОВХ): {ozon.get('yellow', 0)}.", '']
+            for text, count in sorted(summary.items(), key=lambda kv: -kv[1])[:25]:
+                lines.append(f"- {text} — {count} строк")
+        lines += ['', '## Правила, по которым обогащали', '',
+                  '1. Ключи — только **артикул+бренд** и **уникальный OE-номер**; '
+                  'поиск по аналогам запрещён (v12.9.85), аналоги только дописываются '
+                  'из явных OE-связей.',
+                  '2. Прайс («ОПТ РФ») задаёт состав каталога; справочники новых SKU '
+                  'не создают — кроссы присоединяются только к существующим парам.',
+                  '3. Заполняются только пустые поля; заполненные значения не перетираются.',
+                  '4. Стандартные ОВХ в каталог не пишутся: применяются при расчёте и в '
+                  'шаблоне Ozon с пометкой «СТАНДАРТ» и жёлтой заливкой #FFA07A.',
+                  '5. Категория/ТН ВЭД — только по паре артикул+бренд, конфликт доноров = '
+                  'пропуск (cat_mode=artbrand).',
+                  '6. Экономика — код движка приложения: Ozon FBS, УСН «доходы» 6%, '
+                  'объёмный делитель 5000 (calc_row → ozon_unit → solve_prices). '
+                  'Цена — «РРЦ МП», себестоимость — «БАЗА NEW»; если в прайсе это '
+                  'закупочная цена, замените себестоимость в приложении.', '']
+        if stats.get('notes'):
+            lines += ['', '## Ограничения прогона', ''] + [f'- {n}' for n in stats['notes']]
+        _Path(path).write_text('\n'.join(lines), encoding='utf-8')
+
+
+    # ---------------------------------------------------------------- оркестрация
+    # ---- прогон: параметры — у публичной функции
+    src, out_dir = _Path(src), _Path(out_dir)
+    if not src.exists():
+        raise SystemExit(f'Папка не найдена: {src}')
+    if src.is_file():
+        # в песочнице папку Drive удобно забрать одним zip-архивом
+        src = extract_archive(src)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    if db_path is None:
+        db_path = _Path(_tempfile.mkdtemp(prefix='uc-enrich-')) / 'catalog.db'
+    U.DB_PATH = _Path(db_path)
+    if U.DB_PATH.exists():
+        U.DB_PATH.unlink()
+        for suffix in ('-wal', '-shm'):
+            _Path(str(U.DB_PATH) + suffix).unlink(missing_ok=True)
+    conn = U.db()
+
+    st = app_settings(settings_path)
+    st['calc_std_dims'] = bool(calc_std_dims)
+    stats = {'when': _time.strftime('%Y-%m-%d %H:%M'), 'files': [], 'unmatched': [],
+             'filled': {}, 'oe': {}, 'full': {}, 'std_used': 0, 'economy_rows': 0,
+             'ozon': {}}
+
+    # 1) раскладка файлов по видам (потоково, шапка читается один раз)
+    order = {k: i for i, k in enumerate(KIND_ORDER)}
+    devices, price_devices, errors = [], [], []
+    for path in sorted(src.iterdir()):
+        if path.suffix.lower() not in ('.xlsx', '.csv', '.zip'):
+            continue
+        found = 0
+        try:
+            for name, headers, mapping, kind, rows in iterate_tables(path):
+                if not kind:
+                    errors.append((name, 'шапка не распознана'))
+                    continue
+                item = {'name': name, 'path': path, 'kind': kind, 'mapping': mapping,
+                        'headers': headers, 'factory': (lambda p=path, n=name: _rows_of(p, n))}
+                devices.append(item)
+                found += 1
+        except MemoryError:
+            errors.append((path.name, 'не хватает памяти на разбор книги'))
+            continue
+        except Exception as exc:
+            errors.append((path.name, f'не читается: {exc}'))
+            continue
+        if not found:
+            errors.append((path.name, 'шапка не распознана'))
+    stats['unmatched'] = errors
+
+    # первым всегда прайс: он задаёт состав каталога
+    priced = [d for d in devices if d['kind'] in PRICE_KINDS]
+    if not priced:
+        raise SystemExit('В папке нет прайса (артикул + бренд + цена) — каталог не из чего строить')
+    priced.sort(key=lambda d: (order.get(d['kind'], 99), d['name']))
+    rest = [d for d in devices if d['kind'] not in PRICE_KINDS]
+    rest.sort(key=lambda d: (order.get(d['kind'], 99), d['name']))
+    plan = priced + rest
+    if limit_files:
+        plan = plan[:limit_files]
+
+    # 2) прайс → каталог, справочники → доноры, кроссы → OE-связи
+    def rows_for(item):
+        for row in item['rows']:
+            rec = _record(row, item['headers'], item['mapping'])
+            if rec:
+                yield rec
+
+    # потоковое наполнение: шапка и итератор строк берутся из одного открытия книги
+    streams = _open_streams(src, plan)
+    std_rows = []
+    for item in plan:
+        stream = streams.get(id(item))
+        if stream is None:
+            continue
+        headers, rows_iter = stream
+        records = (rec for rec in (_record(r, headers, item['mapping']) for r in rows_iter) if rec)
+        seen = 0
+        accepted = outside = 0
+        if item['kind'] in PRICE_KINDS:
+            batch, raw = [], 0
+            for rec in records:
+                seen += 1
+                batch.append(rec)
+                raw += 1
+                if len(batch) >= 2000:
+                    U.import_rows(conn, batch, f"прайс:{item['name']}", rebuild_fts=False,
+                                  commit=True, history=False)
+                    batch = []
+            if batch:
+                U.import_rows(conn, batch, f"прайс:{item['name']}", rebuild_fts=False,
+                              commit=True, history=False)
+            accepted = raw
+        elif item['kind'] == 'price_bridge':
+            batch = []
+            for rec in records:
+                seen += 1
+                batch.append(rec)
+                if len(batch) >= 2000:
+                    accepted += fill_price(conn, batch, cache=False)
+                    batch = []
+            if batch:
+                accepted += fill_price(conn, batch, cache=False)
+        elif item['kind'] == 'std_dims':
+            for rec in _dictionary_records(rows_iter, headers, item['mapping']):
+                seen += 1
+                dims = {k: U.num(rec.get(k)) for k in ('length', 'width', 'height', 'weight')}
+                if rec.get('category') and all(v > 0 for v in dims.values()):
+                    std_rows.append({'c': rec['category'], 'l': dims['length'],
+                                     'w': dims['width'], 'h': dims['height'],
+                                     'wt': dims['weight'], 'src': 'файл владельца'})
+                    accepted += 1
+        else:
+            batch, oe_batch = [], []
+            registry = pair_registry(conn) if item['kind'] == 'crosses' else None
+            for rec in records:
+                seen += 1
+                batch.append(rec)
+                if item['kind'] == 'crosses':
+                    oe_batch.append(rec)
+                if len(batch) >= 2000:
+                    accepted += import_donors(conn, batch, f"справочник:{item['name']}")
+                    if item['kind'] == 'crosses':
+                        kept, out = attach_oe(conn, oe_batch, f"кроссы:{item['name']}",
+                                              known=registry)
+                        outside += out
+                        oe_batch = []
+                    batch = []
+            if batch:
+                accepted += import_donors(conn, batch, f"справочник:{item['name']}")
+            if oe_batch:
+                _, out = attach_oe(conn, oe_batch, f"кроссы:{item['name']}", known=registry)
+                outside += out
+        stats['files'].append({'name': item['name'], 'kind': item['kind'],
+                               'rows': seen, 'accepted': accepted,
+                               'outside': outside})
+        streams[id(item)][1].close() if hasattr(streams[id(item)][1], 'close') else None
+
+    if std_dims_file:
+        std_rows.extend(standard_dims_dictionary(std_dims_file))
+    std_rows.extend(_std_rows_from_app())
+    stats['std_dictionary'] = len(std_rows)
+
+    # 3) обогащение по двум ключам (артикул+бренд, уникальный OE), без аналогов
+    stats['donor_rows'] = conn.execute('SELECT COUNT(*) FROM donors').fetchone()[0]
+    stats['donors_removed'] = prune_donors(conn)
+    stats['donor_rows_kept'] = conn.execute('SELECT COUNT(*) FROM donors').fetchone()[0]
+    conn.execute('VACUUM')
+    oe, full = apply_donors(conn, st)
+    stats['oe'], stats['full'] = oe, full
+    stats['filled'] = full.get('filled', {})
+    stats['products'] = conn.execute('SELECT COUNT(*) FROM products').fetchone()[0]
+
+    # 4) стандартные ОВХ — только для расчёта/выгрузки, не в каталог
+    stats['category_type_filled'] = fallback_std_dims(
+        conn, _std_rows_from_app() + (standard_dims_dictionary(std_dims_file)
+                                      if std_dims_file else []))
+    stats['std_dictionary'] = len(std_rows)
+    st_for_calc = dict(st)
+    if std_rows:
+        st_for_calc['std_dims'] = std_rows
+    st_for_calc['calc_std_dims'] = bool(calc_std_dims)
+    # без словаря досчитываем только пустые строки; со словарём — пересчёт всех
+    economy(conn, st_for_calc, target_margin, only_missing=not calc_std_dims)
+    conn.commit()
+    stats['std_used'] = conn.execute(
+        "SELECT COUNT(*) FROM products WHERE COALESCE(std_dims_used,'')<>''").fetchone()[0]
+    stats['economy_rows'] = conn.execute(
+        'SELECT COUNT(*) FROM products WHERE COALESCE(target_price,0)>0').fetchone()[0]
+
+    # 5) выгрузки
+    write_catalog_csv(conn, out_dir / 'обогащённый_каталог.csv')
+    pairs = U._pairs_map(conn)
+    stats['ozon'] = write_ozon_template(conn, out_dir / 'ozon_шаблон_обогащённый.xlsx',
+                                        pairs=pairs, vat=vat)
+    write_report(out_dir / 'отчёт_обогащения.md', stats)
+    conn.close()
+    return stats
+
+
 def run_sqlite_poc():
     """Run the historical standalone SQLite experiment explicitly, never on import."""
     # -*- coding: utf-8 -*-
@@ -6804,15 +7930,35 @@ def run_sqlite_poc():
 if __name__ == '__main__':
     ap = argparse.ArgumentParser()
     if FROZEN and len(sys.argv) == 1: sys.argv.append('serve')  # двойной клик по exe
-    ap.add_argument('cmd', choices=['serve', 'watch', 'mail', 'folder', 'outbox', 'backup', 'calc', 'poc'])
+    ap.add_argument('cmd', choices=['serve', 'watch', 'mail', 'folder', 'outbox', 'backup', 'calc', 'poc', 'enrich'])
     ap.add_argument('--port', type=int, default=8765)
     ap.add_argument('--once', action='store_true')
+    # enrich: папка «для загрузки» → обогащённый каталог + шаблон Ozon + отчёт
+    ap.add_argument('--src', help='папка/архив с прайсом и справочниками (cmd=enrich)')
+    ap.add_argument('--out', default='отчёт-обогащение', help='папка выгрузок (cmd=enrich)')
+    ap.add_argument('--db', help='SQLite для прогона (cmd=enrich, по умолчанию временная)')
+    ap.add_argument('--settings', help='снимок настроек приложения (cmd=enrich)')
+    ap.add_argument('--std-dims', help='файл стандартных весогабаритов (cmd=enrich)')
+    ap.add_argument('--calc-std-dims', action='store_true',
+                    help='подставлять стандартные ОВХ при расчёте, в каталог не писать')
+    ap.add_argument('--target-margin', type=float, help='целевая маржа, %% (cmd=enrich)')
+    ap.add_argument('--vat', default='Не облагается', help='НДС для шаблона Ozon')
     args = ap.parse_args()
     try:
         import multiprocessing as _mp
         _mp.freeze_support()  # Windows spawn / PyInstaller: дочерние процессы не должны стартовать сервер
     except Exception: pass
-    if args.cmd == 'poc': run_sqlite_poc()
+    if args.cmd == 'enrich':
+        if not args.src:
+            ap.error('cmd=enrich требует --src (папка «для загрузки»)')
+        stats = enrich_marketplace_folder(args.src, args.out, args.db, args.settings,
+                                          calc_std_dims=args.calc_std_dims,
+                                          target_margin=args.target_margin, vat=args.vat,
+                                          std_dims_file=args.std_dims)
+        summary = {k: stats.get(k) for k in ('products', 'filled', 'std_used', 'economy_rows')}
+        print(json.dumps({'ok': True, 'out': str(Path(args.out).resolve()), **summary},
+                         ensure_ascii=False, indent=2))
+    elif args.cmd == 'poc': run_sqlite_poc()
     elif args.cmd == 'serve': serve(args.port)
     elif args.cmd == 'watch': watch_loop()
     elif args.cmd == 'mail': print(mail_check_once(get_settings(db())))

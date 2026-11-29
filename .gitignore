@@ -1,2 +1,6 @@
 # Disposable local test dependencies and scratch environment.
 .arena/
+
+# Исходные файлы и результаты прогонов обогащения (локальные, не в Git).
+маркетплейс/
+отчёт-обогащение/
