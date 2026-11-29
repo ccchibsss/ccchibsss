@@ -44,10 +44,12 @@ jobs:
           node tests/import-apply-status-client.js
           node tests/product-byte-batches-client.js
           node tests/csv-encoding-and-identity-bulk-client.js
+          node tests/xlsx-stream-client.js
       - name: IndexedDB источники — встроенный Dexie
         run: |
           npm install --prefix .arena/idb-tests fake-indexeddb@6.2.8 --no-save --no-audit --no-fund
           NODE_PATH=.arena/idb-tests/node_modules node tests/browser-import-sources-indexeddb.js
+          NODE_PATH=.arena/idb-tests/node_modules node tests/browser-import-sources-xlsx-stream.js
           NODE_PATH=.arena/idb-tests/node_modules node tests/browser-key-pages-indexeddb.js
           NODE_PATH=.arena/idb-tests/node_modules node tests/hvc-stream-load-indexeddb.js
           NODE_PATH=.arena/idb-tests/node_modules node tests/hvc-pages-indexeddb.js
