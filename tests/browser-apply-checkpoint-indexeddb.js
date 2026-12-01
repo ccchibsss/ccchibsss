@@ -4,6 +4,7 @@ const h=fs.readFileSync(__dirname+'/../index.html','utf8');let seq=0,cancel=fals
 const c={...fidb,console,setTimeout,clearTimeout,queueMicrotask,AbortController,structuredClone,performance,CustomEvent:class{constructor(type){this.type=type}},location:{protocol:'http:'},navigator:{},S:{_volatileStorage:false},uid:()=>String(++seq),persistNow:async()=>true,UCCancel:{check(){if(cancel)throw Error('cancelled')}},askConfirm:async()=>confirm};c.window=c;c.self=c;vm.createContext(c);
 vm.runInContext(h.slice(h.indexOf('const BrowserImportIO = {'),h.indexOf('const BrowserApplyCheckpoint = {')),c);
 vm.runInContext([...h.matchAll(/<script>([\s\S]*?)<\/script>/g)][0][1],c);
+vm.runInContext([...h.matchAll(/<script>([\s\S]*?)<\/script>/g)][3][1],c);
 const a=h.indexOf('const BrowserApplyCheckpoint = {'),b=h.indexOf('const BrowserImportSources = {',a);vm.runInContext(h.slice(a,b)+';this.C=BrowserApplyCheckpoint;',c);
 vm.runInContext("this.db=new Dexie('checkpoint-test');db.version(6).stores({products:'++id',products_stage:'++id',meta:'key',cats:'++id',rules:'++id',excs:'++id',imports:'++id',hvcOe:'++id,&oeNorm',hvcParts:'++id,&key',hvcCross:'++id,&key',hvcPrices:'++id,&key'});",c);
 const schemaStart=h.indexOf('db.version(7).stores('),schemaEnd=h.indexOf('db.version(7).upgrade(() => {});',schemaStart)+'db.version(7).upgrade(() => {});'.length;vm.runInContext(h.slice(schemaStart,schemaEnd),c);
@@ -22,9 +23,24 @@ async function readAll(){const out={};for(const n of C.TABLES)out[n]=plain((awai
  const wideBefore=await readAll();const wideOwner=await C.begin();
  const widePages=await db.applyUndo.where('table').equals('products').sortBy('pos');
  assert(widePages.length>3,'wide rows must split by estimated bytes');
- assert(widePages.every(p=>JSON.stringify(p.values).length*2<=C.PAGE_BYTES),'bounded checkpoint values');
+ assert(widePages.every(p=>JSON.stringify(C.pageValues(p)).length*2<=C.PAGE_BYTES),'bounded checkpoint values');
+ assert(widePages.some(p=>p.encoding==='gzip-json-v1'),'repetitive wide checkpoint must actually use gzip');
  await db.products.clear();await C.restore(wideOwner);assert.deepEqual(await readAll(),wideBefore);
- await db.products.bulkPut(Array.from({length:30},(_,i)=>({id:i+1,article:String(i).padStart(8,'0'),custom:{value:'text'},oe_numbers:'A / B'})));
+ // Tagged JSON preserves undefined/non-finite numbers/-0/BigInt instead of
+ // disabling compression for the ordinary catalog's optional properties.
+ await db.products.clear();await db.products.bulkAdd(Array.from({length:40},(_,i)=>({id:i+1,article:'TAGGED',missing:undefined,nan:NaN,inf:Infinity,ninf:-Infinity,negZero:-0,big:12345678901234567890n})));
+ const taggedOwner=await C.begin(),taggedPages=await db.applyUndo.where('table').equals('products').toArray();assert(taggedPages.some(p=>p.encoding==='gzip-json-v2'));
+ await db.products.clear();await C.restore(taggedOwner);const tagged=await db.products.get(1);
+ assert('missing' in tagged&&tagged.missing===undefined);assert(Number.isNaN(tagged.nan)&&tagged.inf===Infinity&&tagged.ninf===-Infinity&&Object.is(tagged.negZero,-0));assert.equal(tagged.big,12345678901234567890n);
+ const collision=C.storedPage('products',0,[{__ucIndexedDbPageType:'undefined'}]);assert(!collision.encoding,'user tag collision must use structured clone');
+ // Other structured-clone values must never be coerced by compression.
+ await db.products.clear();await db.products.add({id:1,article:'SPECIAL',when:new Date('2026-01-02T03:04:05.000Z'),missing:undefined,nan:NaN,negZero:-0,bytes:new Uint8Array([1,2,255])});
+ const specialOwner=await C.begin(),specialPages=await db.applyUndo.where('table').equals('products').toArray();
+ assert(specialPages.length&&specialPages.every(p=>!p.encoding&&Array.isArray(p.values)),'unsafe values must retain structured clone');
+ await db.products.clear();await C.restore(specialOwner);const special=await db.products.get(1);
+ assert(special.when instanceof Date&&special.when.toISOString()==='2026-01-02T03:04:05.000Z');assert('missing' in special&&special.missing===undefined);
+ assert(Number.isNaN(special.nan)&&Object.is(special.negZero,-0));assert.deepEqual([...special.bytes],[1,2,255]);
+ await db.products.clear();await db.products.bulkPut(Array.from({length:2503},(_,i)=>({id:i+1,article:String(i).padStart(8,'0'),custom:{value:'text'},oe_numbers:'A / B'})));
  const before=await readAll();
  vm.runInContext("if(BrowserImportIO.transient({name:'DatabaseClosedError',message:'AbortError DataError: Failed to read large IndexedDB value'}))throw Error('permanent large-value error retried');",c);
  // A stale baseline must fail BEFORE persist or backup writes and retain the
@@ -49,8 +65,8 @@ async function readAll(){const out={};for(const n of C.TABLES)out[n]=plain((awai
  // taken from the real first page instead of being hard-coded.
  let firstPageLen=0,failedPos=0,failedPageRows=0;
  const failingAdd=async rows=>{
-   if(rows[0].table==='products'&&rows[0].values){
-     const len=rows[0].values.length;
+   if(rows[0].table==='products'){
+     const len=rows[0].count??rows[0].values.length;
      if(!firstPageLen){firstPageLen=len;failedPos=len;}
      else if(rows[0].pos===failedPos){failedPageRows=len;throw io;}
    }
@@ -73,11 +89,11 @@ async function readAll(){const out={};for(const n of C.TABLES)out[n]=plain((awai
  const marker=(await db.meta.get(C.KEY)).value;assert.equal(marker.storage,'pages-v2');assert.equal(marker.pageSize,1000);
  const pages=await db.applyUndo.where('table').equals('products').sortBy('pos');
  // Page boundaries are byte/`BATCH` bounded, not a fixed 32-row read window.
- assert.equal(pages.reduce((n,p)=>n+p.values.length,0),2503);
- assert(pages.every(p=>p.values.length<=C.BATCH));
+ assert.equal(pages.reduce((n,p)=>n+C.pageValues(p).length,0),2503);
+ assert(pages.every(p=>C.pageValues(p).length<=C.BATCH));assert(pages.some(p=>p.encoding==='gzip-json-v1'),'ordinary checkpoint must use gzip');
  // Positions are cumulative offsets of the real page sizes.
- let expectPos=0;for(const page of pages){assert.equal(page.pos,expectPos);expectPos+=page.values.length;}
- assert((await db.applyUndo.toArray()).every(p=>p.values.length<=1000));
+ let expectPos=0;for(const page of pages){assert.equal(page.pos,expectPos);expectPos+=C.pageValues(page).length;}
+ assert((await db.applyUndo.toArray()).every(p=>C.pageValues(p).length<=1000));
  await assert.rejects(()=>C.begin(),/уже используется/);
  // Guard rejects a second tab's writer and never changes its catalog token.
  C.owner=null;await assert.rejects(()=>C.assertWriter(),/другой вкладке/);C.owner=owner;await C.assertWriter();
@@ -133,7 +149,7 @@ async function readAll(){const out={};for(const n of C.TABLES)out[n]=plain((awai
  owner=await C.begin();
  await db.transaction('rw',db.applyUndo,db.meta,async()=>{
   const pages=await db.applyUndo.toArray();await db.applyUndo.clear();
-  for(const page of pages)await db.applyUndo.bulkAdd(page.values.map((value,i)=>({table:page.table,pos:page.pos+i,value})));
+  for(const page of pages)await db.applyUndo.bulkAdd(C.pageValues(page).map((value,i)=>({table:page.table,pos:page.pos+i,value})));
   const marker=await db.meta.get(C.KEY);delete marker.value.storage;delete marker.value.pageSize;await db.meta.put(marker);
  });
  await db.products.clear();C.owner=null;db.close();await db.open();await C.restore(owner);assert.deepEqual(await readAll(),preApply);
@@ -143,9 +159,15 @@ async function readAll(){const out={};for(const n of C.TABLES)out[n]=plain((awai
  invalid.value.storage='pages-v1';invalid.value.pageSize=0;await db.meta.put(invalid);await assert.rejects(()=>C.restore(owner),/размер страницы/);
  invalid.value.storage='pages-v2';invalid.value.pageSize=1000;await db.meta.put(invalid);await C.restore(owner);
  // A shortened page has the correct record count, but must still fail closed.
- owner=await C.begin();let page=await db.applyUndo.where('table').equals('products').first();const intact=plain(page);page.values.pop();await db.applyUndo.put(page);
+ owner=await C.begin();let page=await db.applyUndo.where('table').equals('products').first();const intact=structuredClone(page),shortened=C.pageValues(page);shortened.pop();
+ await db.applyUndo.put({id:page.id,table:page.table,pos:page.pos,values:shortened});
  const damagedPage=await readAll();await assert.rejects(()=>C.restore(owner),/Повреждена/);assert.deepEqual(await readAll(),damagedPage);assert(await db.meta.get(C.KEY));
  await db.applyUndo.put(intact);await C.restore(owner);
+ // Malformed gzip is a recovery failure, never an empty/partial restore.
+ owner=await C.begin();page=(await db.applyUndo.where('table').equals('products').toArray()).find(p=>p.encoding==='gzip-json-v1');assert(page);
+ const intactGzip=structuredClone(page);page.payload=new Uint8Array([1,2,3,4]).buffer;await db.applyUndo.put(page);
+ const damagedGzip=await readAll();await assert.rejects(()=>C.restore(owner),/Повреждена/);assert.deepEqual(await readAll(),damagedGzip);assert(await db.meta.get(C.KEY));
+ await db.applyUndo.put(intactGzip);await C.restore(owner);
  // A shifted page also preserves record count; exact page positions are required.
  owner=await C.begin();page=await db.applyUndo.where('table').equals('products').first();page.pos=1;await db.applyUndo.put(page);
  const shifted=await readAll();await assert.rejects(()=>C.restore(owner),/Повреждена/);assert.deepEqual(await readAll(),shifted);page.pos=0;await db.applyUndo.put(page);await C.restore(owner);

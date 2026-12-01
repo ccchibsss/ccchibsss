@@ -18,9 +18,11 @@ class Worker {
   postMessage(m){this.ready.then(()=>new Promise(r=>setTimeout(r,0))).then(()=>{if(!this.dead)this.ctx.self.onmessage({data:m});});}
   terminate(){this.dead=true;}
 }
-const c={...fidb,console,setTimeout,clearTimeout,setInterval,clearInterval,queueMicrotask,AbortController,structuredClone,TextDecoder,Blob,File,DecompressionStream,performance,CustomEvent:class{constructor(t){this.type=t}},location:{protocol:'http:'},navigator:{},uid:p=>p+'-'+(++seq),PyEngine:{processingMode:()=>'browser'},UCCancel:{check(){}},Prog:{msg(){},step(){}},Worker,URL:{createObjectURL:src=>{const u='blob:'+(++seq);urls.set(u,src);return u;},revokeObjectURL:u=>urls.delete(u)}};
+const c={...fidb,console,setTimeout,clearTimeout,setInterval,clearInterval,queueMicrotask,AbortController,structuredClone,TextDecoder,TextEncoder,Blob,File,CompressionStream,DecompressionStream,performance,CustomEvent:class{constructor(t){this.type=t}},location:{protocol:'http:'},navigator:{},StorageCtl:{},uid:p=>p+'-'+(++seq),PyEngine:{processingMode:()=>'browser'},UCCancel:{check(){}},Prog:{msg(){},step(){}},Worker,URL:{createObjectURL:src=>{const u='blob:'+(++seq);urls.set(u,src);return u;},revokeObjectURL:u=>urls.delete(u)}};
 c.window=c;c.self=c;
 vm.createContext(c);
+const recordBytesStart=h.indexOf('  recordBytes(',h.indexOf('const StorageCtl')),recordBytesEnd=h.indexOf('\n  *productBatches',recordBytesStart);
+vm.runInContext('Object.assign(StorageCtl,{'+h.slice(recordBytesStart,recordBytesEnd)+'})',c);
 vm.runInContext(h.slice(h.indexOf('const BrowserImportIO = {'),h.indexOf('const BrowserApplyCheckpoint = {')),c);
 vm.runInContext(lib,c);
 const ca=h.indexOf('const CsvStream = {'),cb=h.indexOf('\n/* Воркер XLSX',ca);vm.runInContext(h.slice(ca,cb)+';this.Csv=CsvStream;',c);
@@ -43,7 +45,7 @@ const B=c.B;
   assert.strictEqual(sheetjsCalls,0,'большой XLSX должен читаться потоково');
   assert.deepStrictEqual([...s.headers],['Артикул','Бренд','Название']);
   assert.strictEqual(s.total,3,'строк данных');
-  assert.strictEqual(s.storage,'pages-v1');
+  assert.strictEqual(s.storage,'pages-v2');
   assert.strictEqual(s.preview.length,3);
   const rows=await B.page(s.id,0,3);
   assert.deepStrictEqual(Array.from(rows,r=>Array.from(r)),[

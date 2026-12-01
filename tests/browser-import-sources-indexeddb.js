@@ -3,8 +3,11 @@
 const fs=require('fs'),vm=require('vm'),assert=require('assert'),fidb=require('fake-indexeddb');
 const h=fs.readFileSync(__dirname+'/../index.html','utf8'),lib=[...h.matchAll(/<script>([\s\S]*?)<\/script>/g)][0][1];
 let seq=0,cancel=false,sql=false;
-const c={...fidb,console,setTimeout,clearTimeout,queueMicrotask,AbortController,structuredClone,TextDecoder,Blob,performance,CustomEvent:class{constructor(t){this.type=t}},location:{protocol:'http:'},navigator:{},uid:p=>p+'-'+(++seq),PyEngine:{processingMode:()=>sql?'sql':'browser'},UCCancel:{check(){if(cancel)throw Error('cancelled')}},Prog:{msg(){},step(){}}};c.window=c;c.self=c;
-vm.createContext(c);vm.runInContext(h.slice(h.indexOf('const BrowserImportIO = {'),h.indexOf('const BrowserApplyCheckpoint = {')),c);
+const c={...fidb,console,setTimeout,clearTimeout,queueMicrotask,AbortController,structuredClone,TextDecoder,TextEncoder,CompressionStream,DecompressionStream,Blob,performance,CustomEvent:class{constructor(t){this.type=t}},location:{protocol:'http:'},navigator:{},StorageCtl:{recordBytes:value=>Buffer.byteLength(JSON.stringify(value))},uid:p=>p+'-'+(++seq),PyEngine:{processingMode:()=>sql?'sql':'browser'},UCCancel:{check(){if(cancel)throw Error('cancelled')}},Prog:{msg(){},step(){}}};c.window=c;c.self=c;
+vm.createContext(c);
+const recordBytesStart=h.indexOf('  recordBytes(',h.indexOf('const StorageCtl')),recordBytesEnd=h.indexOf('\n  *productBatches',recordBytesStart);
+vm.runInContext('Object.assign(StorageCtl,{'+h.slice(recordBytesStart,recordBytesEnd)+'})',c);
+vm.runInContext(h.slice(h.indexOf('const BrowserImportIO = {'),h.indexOf('const BrowserApplyCheckpoint = {')),c);
 vm.runInContext(lib,c);
 // CSV decoding lives next to normArticle, outside the CsvStream slice.
 const da=h.indexOf('function decodeCsvText(bytes, opts) {'),db_=h.indexOf('const normArticle = s => {',da);
@@ -44,8 +47,19 @@ const plain=v=>JSON.parse(JSON.stringify(v));
  const first=await B.stage(file('one.csv',text)),second=await B.stage(file('two.csv','Артикул;Бренд;OE\nA0;B;"OE1\nOE2"\n'));
  assert.equal(first.total,n+1);assert.equal(first.preview.length,200);assert.equal(second.total,1);
  assert.equal(await B.database().rows.where('source').equals(first.id).count(),0);
- assert.equal(first.storage,'pages-v1');assert(await B.database().rowPages.where('source').equals(first.id).count()<Math.ceil((n+1)/1000)+Math.ceil(text.length/(256*1024))+2);
+ assert.equal(first.storage,'pages-v2');assert(await B.database().rowPages.where('source').equals(first.id).count()<Math.ceil((n+1)/1000)+Math.ceil(text.length/(256*1024))+2);
+ const firstPages=await B.database().rowPages.where('source').equals(first.id).toArray(),compressed=firstPages.filter(p=>p.encoding==='gzip-json-v1');
+ assert(compressed.length>0,'повторяющиеся исходные строки должны сжиматься');
+ const rawBytes=compressed.reduce((sum,p)=>sum+p.rawBytes,0),storedBytes=compressed.reduce((sum,p)=>sum+p.payload.byteLength,0);
+ assert(storedBytes*2<rawBytes,'gzip должен реально уменьшить повторяющийся CSV: '+storedBytes+' из '+rawBytes);
  assert.deepEqual(plain(await B.page(second.id,0,1)),[['A0','B','OE1\nOE2']]);
+ // Without the browser streams API the previous byte/row-paged writer remains
+ // fully functional. Special numeric/undefined values never pass through JSON.
+ const CS=c.CompressionStream,DS=c.DecompressionStream;c.CompressionStream=undefined;c.DecompressionStream=undefined;
+ const uncompressed=await B.stage(file('uncompressed.csv','article;brand\nU1;B\nU2;B\n'));
+ assert.equal(uncompressed.storage,'pages-v1');assert.deepEqual(plain(await B.page(uncompressed.id,0,2)),[['U1','B'],['U2','B']]);await B.remove(uncompressed.id);
+ c.CompressionStream=CS;c.DecompressionStream=DS;
+ const special=await B.packPage('special',0,[[NaN],[undefined],[-0],[Infinity],[new Date(0)]]);assert(Array.isArray(special.cells),'специальные значения нельзя терять через JSON');
  const body=B.facade(first,first.preview);assert.equal(body.length,n+1);assert(!Array.isArray(body));assert.equal(body.slice(0,5).length,5);assert.equal(Object.keys(body).length,202);
  const describe=row=>({key:row[0],brand:row[1],signature:''});
  await B.prepareKeys(first.id,'run1',describe);
@@ -120,6 +134,13 @@ const plain=v=>JSON.parse(JSON.stringify(v));
  await B.database().rowPages.add({source:'variable',start:2,cells:[['2']]});await B.database().rowPages.add({source:'variable',start:1,cells:[['overlap']]});await assert.rejects(()=>B.page('variable',0,7),/повреждён/);await B.database().rowPages.delete(['variable',1]);
  await assert.rejects(()=>B.page('variable',6,2),/повреждён/);await assert.rejects(()=>B.page('variable',-1,2),/повреждён/);
  await B.database().sources.update('variable',{storage:'unknown-version'});await assert.rejects(()=>B.page('variable',0,1),/повреждён/);await B.remove('variable');
+ // A compressed source is validated on every read; lack of a decoder is an
+ // explicit compatibility error, corrupt bytes never become an empty input.
+ const longValue='сжатие-'.repeat(2000),packed=await B.packPage('compressed-check',0,[['A',longValue]]);
+ assert.equal(packed.encoding,'gzip-json-v1');await B.database().sources.add({id:'compressed-check',status:'ready',total:1,headers:['a','b'],storage:'pages-v2'});await B.database().rowPages.add(packed);
+ c.DecompressionStream=undefined;await assert.rejects(()=>B.page('compressed-check',0,1),e=>e.name==='SourceCompressionSupportError');c.DecompressionStream=DS;
+ assert.deepEqual(plain(await B.page('compressed-check',0,1)),[['A',longValue]]);
+ packed.payload=new Uint8Array([1,2,3,4]).buffer;await B.database().rowPages.put(packed);await assert.rejects(()=>B.page('compressed-check',0,1),/повреждён/);await B.remove('compressed-check');
  // Reopen source after closing the DB: no file reread, no missing tail rows.
  B.database().close();await B.database().open();assert.equal((await B.source(first.id)).total,n+1);
  assert.equal((await B.page(first.id,n,1))[0][1],'OTHER');
@@ -160,14 +181,23 @@ const plain=v=>JSON.parse(JSON.stringify(v));
  const wideText='Ж'.repeat(20000),wide=await B.stage(file('wide.csv','article;brand;name\n'+Array.from({length:40},(_,i)=>'W'+i+';B;'+wideText).join('\n')));
  assert.equal(B.lastFailure,null,'successful stage clears stale diagnostics');
  const widePages=await B.database().rowPages.where('source').equals(wide.id).sortBy('start');
- assert(widePages.length>1);assert(widePages.every(p=>JSON.stringify(p.cells).length*2<=512*1024));
+ assert(widePages.length>1);for(const p of widePages){const cells=await B.unpackPage(p);assert(JSON.stringify(cells).length*2<=512*1024);}
  B.database().close();await B.database().open();
  const wideRows=await B.page(wide.id,3,35);assert.equal(wideRows.length,35);assert.equal(wideRows[34][0],'W37');assert(wideRows.every(row=>row[2]===wideText));
  await B.remove(wide.id);
+ // Explicit cleanup releases only already-applied immutable input tables. A
+ // ready source and the source open in the current mapping must survive.
+ const appliedA=await B.stage(file('applied-a.csv','article;brand\nAA;B\n')),appliedB=await B.stage(file('applied-b.csv','article;brand\nAB;B\n')),current=await B.stage(file('current.csv','article;brand\nAC;B\n'));
+ for(const source of [appliedA,appliedB,current])await B.database().sources.update(source.id,{status:'applied'});
+ c.S={pending:{sourceId:current.id}};c.confirm=()=>false;
+ let cleanup=await B.cleanupApplied();assert(cleanup.cancelled);assert(await B.database().sources.get(appliedA.id));
+ c.confirm=()=>true;cleanup=await B.cleanupApplied();assert.equal(cleanup.removed,2);assert.equal(cleanup.rows,2);assert.equal(cleanup.skipped,1);
+ assert(!await B.database().sources.get(appliedA.id));assert(!await B.database().sources.get(appliedB.id));assert(await B.database().sources.get(current.id));assert.equal((await B.source(second.id)).total,1);
+ delete c.S;await B.remove(current.id);
  await B.remove(second.id);await B.database().delete();
  // Execute the production unique-touched membership check for repeated OE rows.
  const markStart=h.indexOf('          const firstChange=rowChanged&&!changedRows.has(p);'),markEnd=h.indexOf('          if (!keepVisibility',markStart);
  const pushStart=h.indexOf('          if (firstChange) touched.push(p);',markEnd),pushEnd=h.indexOf('\n',pushStart);
  vm.runInContext('this.uniqueTouched=()=>{const changedRows=new WeakSet(),touched=[],p={};for(let i=0;i<10000;i++){const rowChanged=true;'+h.slice(markStart,markEnd)+h.slice(pushStart,pushEnd)+'}return touched.length;};',c);assert.equal(c.uniqueTouched(),1);
- console.log('OK: operation locks, reusable indexes, unique touched rows; embedded Dexie source staging, bounded preview, independent tables, cross-batch conflicts, remapping, reopen, failure cleanup and SQL isolation; rows',n+2);
+ console.log('OK: operation locks, reusable indexes, unique touched rows; embedded Dexie source staging, gzip/legacy source pages, bounded preview, independent tables, cross-batch conflicts, remapping, reopen, failure/applied-source cleanup and SQL isolation; rows',n+2);
 })().catch(e=>{console.error(e);process.exitCode=1});
