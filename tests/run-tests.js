@@ -11,7 +11,7 @@ const app = scripts[scripts.length - 1];
 // v12.9.171: единственная строгая проверка версии. Раньше каждая проверка
 // перечисляла «или старая, или новая» строку — такая проверка проходит и на
 // необновлённой сборке, то есть ничего не гарантирует.
-const VERSION_OK = /const APP_VERSION = '12\.9\.177-xlsx-stream-reader';/.test(app);
+const VERSION_OK = /const APP_VERSION = '12\.9\.179-browser-apply-compression';/.test(app);
 new vm.Script(app); // синтаксис клиентского скрипта
 const gas = html.match(/<script type="text\/plain" id="gas-backend">([\s\S]*?)<\/script>/)[1];
 new vm.Script(gas); // синтаксис GAS-бэкенда
@@ -167,7 +167,7 @@ assert(app.includes("grp === 'cat'"), 'раздельные проходы об�
 assert(app.includes('catConflict'), 'флаг конфликта категорий OE-доноров');
 assert(VERSION_OK, 'версия клиента обновлена');
 {
-  const hvcSrc = app.match(/const HVC = \{[\s\S]*?\n\};\n/)[0];
+  const hvcSrc = app.slice(app.indexOf('class BrowserCompactSetRef'),app.indexOf('\n};\n',app.indexOf('const HVC = {'))+3);
   const c2 = {
     console, Set, Map, WeakMap, WeakSet, JSON, Math, Number, String, Array, Object, Date, RegExp, Error, Promise, performance,
     S: { settings: { enrichMode: 'oe' }, rows: [], catalogVersion: 0 },
@@ -426,8 +426,8 @@ assert(!/\n        HVC\.rebuildIndex\(S\.rows\);\n        rowsChanged/.test(app)
      несовпадении числа строк она выходит по одному count(). */
   assert(!app.includes("StorageCtl._verifiedReason !== 'rows'"),
     'пропуска сверки по состоянию прошлого сохранения нет');
-  assert(app.includes('if(verifyUnchanged&&await StorageCtl.saveVerifiedMetadata(S.rows,withId)){'),
-    'сверка с диском выполняется всегда, даже сразу после полной перезаписи');
+  assert(app.includes('if(verifyUnchanged&&!(needsPaged&&!alreadyPaged)&&await StorageCtl.saveVerifiedMetadata(S.rows,withId)){'),
+    'сверка с диском выполняется всегда, кроме явной first-time миграции большого legacy-каталога в paged format');
   assert(app.includes("if(count!==rows.length){reason='count';return false;}"), 'причина «не совпало» видна вызывающему коду');
 }
 
@@ -677,6 +677,10 @@ assert(app.includes('запись каталога одной порцией'), 
 assert(VERSION_OK, 'версия клиента обновлена');
 assert(app.includes('warnQuarantinedBeforeExport'), 'карантин: предупреждение перед выгрузкой');
 assert(app.includes('source=await BrowserImportSources.stage(file)'), 'обычный браузерный импорт: отдельная таблица IndexedDB');
+assert(app.includes('const BrowserPageCodec = {'), 'v12.9.179: общий кодек служебных страниц');
+assert(app.includes("BrowserPageCodec.record({table,pos},values,'values')"), 'v12.9.179: undo сжимается внутри транзакции');
+assert(app.includes("BrowserPageCodec.record({run,first:records[0].key},records,'records')"), 'v12.9.179: точные сигнатуры не хешируются');
+assert(app.includes("BrowserPageCodec.values(row,'values')"), 'v12.9.179: HVC читает gzip и старые страницы');
 assert(app.includes('onChunk:flush'), 'браузерный CSV: backpressure при записи источника');
 assert(app.includes('let first = true;'), 'дисковый импорт: заголовок файла не попадает в данные');
 assert(app.includes('покрытие OE: '), 'дисковый импорт: отчёт о покрытии кроссами');

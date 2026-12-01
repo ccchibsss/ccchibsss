@@ -157,6 +157,23 @@
   нет. Малые файлы (<8 МБ) идут прежним путём; ZIP64 и файл с паролем дают
   понятную ошибку, а не тихий неверный импорт. Дисковый импорт использует тот
   же reader. Подробности и границы: docs/xlsx-stream-import-12.9.177.md.
+  v12.9.179 — МЕНЬШЕ ВРЕМЕННЫХ КОПИЙ ПОЛНОГО APPLY.
+  Точные сигнатуры keyPages, контрольная копия applyUndo и большие страницы HVC
+  теперь тоже используют gzip(JSON UTF-8), если это уменьшает запись. Сжатие
+  синхронное на границе транзакции IndexedDB, старые/несжатые страницы смешанно
+  читаются без миграции. Вариант gzip-json-v2 явно сохраняет undefined, NaN,
+  бесконечности, -0 и BigInt тегами; Date, ArrayBuffer, циклы и нестандартные
+  объекты остаются structured clone. Хеширования ключей нет: точные конфликты,
+  атомарный откат и смена поколений HVC не изменены.
+  v12.9.178 — МЕНЬШЕ КВОТА БРАУЗЕРНЫХ ИСТОЧНИКОВ + БЕЗОПАСНАЯ ОЧИСТКА.
+  Исходные CSV/XLSX раньше целиком оставались в IndexedDB несжатыми страницами
+  даже после Apply. Теперь новые страницы pages-v2 хранят gzip(JSON UTF-8), если
+  CompressionStream доступен и это уменьшает запись; несжимаемые и специальные
+  значения остаются в точном structured-clone формате. Старые pages-v1 читаются
+  без миграции. В «Таблицах источников» и «Хранилище и квота» можно явно удалить
+  применённые источники: каталог/обогащения сохраняются, текущий источник и
+  незавершённые загрузки не затрагиваются. Это уменьшает расход квоты, но не
+  отменяет ограничения диска/браузера и не чинит физический сбой записи.
   v12.9.176 — КНОПКА «ПОДСТАВИТЬ СТАНДАРТНЫЕ ОВХ» ПИШЕТ В КАТАЛОГ.
   Раньше стандартные весогабариты подставлялись только при выгрузке, а
   кнопки в окне стандартов упирались в «в каталог не записываем». Теперь
@@ -9314,6 +9331,7 @@ try {
         <button type="button" class="btn sm gh" id="cacheCheckDb">Проверить базу IndexedDB</button>
         <button type="button" class="btn sm gh" id="cachePersist">Запросить постоянное хранилище</button>
         <button type="button" class="btn sm gh" id="cacheClearExportTemp" title="Временные файлы прежних выгрузок Excel/CSV. Они держат квоту браузера, из-за чего новая выгрузка может упасть с ошибкой места.">Удалить временные файлы выгрузок</button>
+        <button type="button" class="btn sm gh" id="cacheCleanSources" title="Освобождает место, удаляя только исходные таблицы после успешного Apply. Текущий открытый источник пропускается; товары и результаты обогащения не удаляются.">Удалить применённые источники…</button>
       </div>
       <div class="hint">Проверка базы открывает её и читает счётчик без замены каталога. Если вкладка уже работает в памяти, проверка не переключит её автоматически, чтобы не затереть изменения. Постоянное хранилище снижает риск автоматического удаления браузером, но не исправляет ошибку открытия IndexedDB и не является резервной копией. Квоту и разрешение определяет браузер.</div>
       <div><label class="f" for="cacheWriteMode">Способ записи больших каталогов</label>
@@ -9334,7 +9352,9 @@ try {
 </div>
 <div class="modal" id="mBrowserSources" role="dialog" aria-modal="true" aria-label="Таблицы источников"><div class="mbox" style="width:900px">
 <div class="mhead"><h3>Исходные файлы · IndexedDB</h3><div class="sp"></div><button type="button" class="btn sm" data-close>Закрыть</button></div>
-<div class="mbody"><p class="hint">Каждый файл хранится отдельно. Маппинг можно открыть без повторного чтения файла. Удаление источника не удаляет каталог. Сохранение зависит от квоты хранилища браузера; это не резервная копия.</p><div id="browserSourcesList"></div></div></div></div>
+<div class="mbody"><p class="hint">Каждый файл хранится отдельно; новые страницы сжимаются gzip, если это уменьшает их размер. Маппинг можно открыть без повторного чтения файла. Удаление источника не удаляет каталог. Сохранение зависит от квоты хранилища браузера; это не резервная копия.</p>
+<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px"><button type="button" class="btn sm gh" id="browserSourcesCleanApplied" title="Удаляет только исходные таблицы после успешного Apply. Товары и результаты обогащения остаются, но повторно открыть маппинг без исходного файла будет нельзя.">Удалить применённые источники…</button></div>
+<div id="browserSourcesList"></div></div></div></div>
 <div class="modal" id="mImport" role="dialog" aria-modal="true" aria-label="Мастер импорта"><div class="mbox" style="width:1120px">
   <div class="mhead"><i class="fa-solid fa-right-left" style="color:var(--amber)"></i><h3>Мастер импорта · маппинг колонок</h3>
     <div class="sp" style="flex:1"></div>
@@ -13836,7 +13856,7 @@ const ROWH = 34, PAGE = 60;
 /* ================== ЕДИНЫЙ РЕЕСТР ЛИМИТОВ (без магических чисел) ==================
    Все пороги производительности/квот собраны здесь; меняются в одном месте. */
 /* v10.4: единая версия приложения (зеркало APP_VERSION в GAS-бэкенде) */
-const APP_VERSION = '12.9.177-xlsx-stream-reader';
+const APP_VERSION = '12.9.179-browser-apply-compression';
 const CONST = {
   WORKER_THRESHOLD: 20000,    // с этого размера filter/sort уходят в Web Worker
   GAS_SYNC_MAX: 20000,        // клиентский предел синхронизации в GAS (лимит 6 мин)
@@ -14386,6 +14406,12 @@ db.version(6).upgrade(() => {});
 // Apply undo lives in the same DB so restore is a single atomic transaction.
 db.version(7).stores({applyUndo:'++id,table,[table+pos]'});
 db.version(7).upgrade(() => {});
+/* v12.9.180: большой основной каталог хранится gzip-страницами. Старые строки
+   products остаются совместимым fallback; указатель на поколение живёт в meta,
+   поэтому публикация и Apply-откат атомарны, а неизменённые страницы можно
+   использовать повторно без второй полной логической копии. */
+db.version(8).stores({productPages:'id'});
+db.version(8).upgrade(() => {});
 
 /* ------------------------------- 2. КОНСТАНТЫ --------------------------- */
 const STD = [
@@ -18377,17 +18403,18 @@ const StorageCtl = {
     const ordered=rows.slice().sort((a,b)=>a.id-b.id);
     for(let i=1;i<ordered.length;i++)if(ordered[i-1].id===ordered[i].id)return false;
     let catalog=null, reason='';
-    const equal=await db.transaction('rw',db.products,db.products_stage,db.meta,async()=>{
+    const equal=await db.transaction('rw',db.products,db.products_stage,db.productPages,db.meta,async()=>{
       const current=await this.assertCatalogFresh();
       /* v12.9.170: причина «не совпало» видна снаружи — по ней вызывающий код
          решает, полная ли это перезапись (тогда сравнивать было нечего). */
-      const count=await db.products.count();
+      const productPointer=await BrowserProductStore.pointer();
+      const count=productPointer?productPointer.count:await db.products.count();
       if(count!==rows.length){reason='count';return false;}
       if(await db.products_stage.count()){reason='stage';return false;}
       if(await db.meta.get('incomplete')||await db.meta.get('stageOwner')){reason='incomplete';return false;}
       for(const batch of this.productBatches({rowCount:ordered.length,chunk:1000,slimChunk:(a,b)=>ordered.slice(a,b)})){
         if(typeof UCCancel!=='undefined')UCCancel.check();
-        const stored=await db.products.bulkGet(batch.map(p=>p.id));
+        const stored=await BrowserProductStore.bulkGet(batch.map(p=>p.id),productPointer);
         if(batch.some((p,i)=>!stored[i]||!this.same(withId(p),stored[i]))){reason='rows';return false;}
       }
       const settings={...S.settings,lastPersistError:''};
@@ -18414,6 +18441,53 @@ const StorageCtl = {
     let entered = false;
     try { return await locks.request(this.LOCK, { mode: 'exclusive' }, () => { entered = true; return task(); }); }
     catch (e) { if (entered) throw e; console.warn('[UC] Web Locks недоступны:', e); return task(); }
+  },
+  isPhysicalIOError(error) {
+    const todo=[error],seen=new Set();
+    while(todo.length){
+      const e=todo.shift();if(!e||seen.has(e))continue;if(typeof e==='object')seen.add(e);
+      if(/(?:\bIOError\b|\bI\/O\b|Failed to (?:read|write) blobs|disk (?:error|failure)|corrupt(?:ed|ion)?|поврежд(?:ена|ено|ение) (?:диска|профиля|хранилища))/i.test(String(e.name||'')+' '+String(e.message||e)))return true;
+      if(e.inner)todo.push(e.inner);if(e.cause)todo.push(e.cause);if(e.failures)todo.push(...Object.values(e.failures));
+    }
+    return false;
+  },
+  async preflightApply({inputRows=0,sourceId=''}={}) {
+    const report={at:nowISO(),inputRows,sourceId,persistent:null,requiredBytes:null,freeBytes:null};
+    let sourceStored=0,sourceRaw=0;
+    if(sourceId&&typeof BrowserImportSources!=='undefined'){
+      const source=await BrowserImportSources.source(sourceId);
+      sourceStored=Number(source.storedBytes)||0;sourceRaw=Number(source.rawBytes)||0;
+      if(!sourceStored){
+        const d=BrowserImportSources.database(),pages=await d.rowPages.where('source').equals(sourceId).limit(8).toArray();
+        const total=await d.rowPages.where('source').equals(sourceId).count();
+        if(pages.length)for(const page of pages){sourceStored+=page.payload?.byteLength||StorageCtl.recordBytes(page.values);sourceRaw+=page.rawBytes||StorageCtl.recordBytes(page.values);}
+        if(pages.length&&total>pages.length){sourceStored=Math.ceil(sourceStored*total/pages.length);sourceRaw=Math.ceil(sourceRaw*total/pages.length);}
+      }
+    }
+    if(!sourceStored)sourceStored=Math.max(0,inputRows)*512;
+    if(!sourceRaw)sourceRaw=sourceStored;
+    const pointer=await BrowserProductStore.pointer();
+    /* Источник уже входит в usage. Резерв нужен для products + четырёх HVC,
+       временных индексов и COW-поколения. Это оценка ёмкости, не обещание RSS. */
+    const required=128*1048576+Math.max(sourceStored*10,sourceRaw*3)+(pointer?.storedBytes||0);
+    report.requiredBytes=required;
+    try{
+      if(navigator.storage){report.persistent=typeof navigator.storage.persisted==='function'?await navigator.storage.persisted():null;
+        if(report.persistent===false&&typeof navigator.storage.persist==='function')report.persistent=await navigator.storage.persist();}
+    }catch(e){report.persistenceError=storageErrorText(e);}
+    /* persist() меняет саму квоту origin. Estimate, взятый до запроса, описывал
+       маленький temporary-бюджет и ошибочно запрещал большой импорт на пустом
+       диске. Проверяем только свежие usage/quota после ответа браузера. */
+    const info=await storageFreeInfo();
+    if(info){
+      report.freeBytes=info.free;report.quota=info.quota;report.usage=info.usage;
+      if(info.free<required){
+        const error=new Error('Импорт остановлен ДО изменения каталога: по оценке нужно '+this.bytes(required)+' свободно, доступно '+this.bytes(info.free)+
+          '. Освободите место на системном диске или уменьшите файл. Не очищайте IndexedDB и не повторяйте запись вслепую; текущий каталог не изменён.');
+        error.name='QuotaExceededError';error._ucImportNotStarted=true;error.preflight={...report};throw error;
+      }
+    }else report.estimateUnavailable=true;
+    S._lastStoragePreflight=report;return report;
   },
   isQuotaError(error) {
     const todo = [error], seen = new Set();
@@ -18636,7 +18710,7 @@ const StorageCtl = {
           lastErr = eChunk;
           // Retrying quota, invalid data, cancellation or a stale revision
           // cannot repair the cause and only prolongs a blocked Apply.
-          if(this.isQuotaError(eChunk)||eChunk?.name==='CatalogConflictError'||
+          if(this.isQuotaError(eChunk)||this.isPhysicalIOError(eChunk)||eChunk?.name==='CatalogConflictError'||
             /^(DataCloneError|DataError|ConstraintError)$/.test(eChunk?.name||'')||
             eChunk?._ucCancelled)throw eChunk;
           console.warn('[UC] порция записи ' + fmt(i) + '–' + fmt(i + rows.length) + ' прервана (' + (attempt + 1) + '/3):', eChunk && eChunk.name);
@@ -18751,7 +18825,7 @@ const StorageCtl = {
     const [estimate, permanent, saved, draft, stageOwner] = await Promise.all([
       st && typeof st.estimate === 'function' ? safely(() => st.estimate(), null) : null,
       st && typeof st.persisted === 'function' ? safely(() => st.persisted(), null) : null,
-      S._dbReady && !S._volatileStorage ? safely(() => db.products.count(), null) : null,
+      S._dbReady && !S._volatileStorage ? safely(() => BrowserProductStore.count(), null) : null,
       S._dbReady && !S._volatileStorage ? safely(() => db.products_stage.count(), null) : null,
       S._dbReady && !S._volatileStorage ? safely(() => db.meta.get('stageOwner'), null) : null
     ]);
@@ -18817,6 +18891,16 @@ const StorageCtl = {
         : 'Временных файлов не было — квота занята каталогом и другими данными.');
       this.refresh();
     };
+    const cleanSources = $('#cacheCleanSources');
+    if (cleanSources) cleanSources.onclick = async () => {
+      try {
+        const result = await BrowserImportSources.cleanupApplied();
+        if (!result.cancelled) Toast.ok('Очистка источников завершена', result.removed
+          ? 'Удалено применённых таблиц: '+result.removed+'. Товары и результаты обогащения не изменены.'
+          : 'Нет применённых источников, доступных для удаления. Незавершённые и текущий открытый источник не удаляются автоматически.');
+      } catch (e) { Toast.err('Очистка источников', storageErrorText(e)); }
+      await this.refresh();
+    };
     $('#cacheRefresh').onclick = () => this.refresh();
     $('#cacheCheckDb').onclick = async () => {
       if (this._checkingDb) return;
@@ -18861,7 +18945,7 @@ const StorageCtl = {
     };
     $('#cacheRetry').onclick = async () => {
       if (S._volatileStorage) { Toast.warn('IndexedDB недоступен', 'Данные остаются только в памяти. Сначала выполните экспорт.'); return; }
-      if (!S.rows.length && await db.products.count()) { Toast.warn('Каталог в памяти пуст', 'Повторная запись отменена, чтобы не заменить существующие данные пустым каталогом.'); return; }
+      if (!S.rows.length && await BrowserProductStore.count()) { Toast.warn('Каталог в памяти пуст', 'Повторная запись отменена, чтобы не заменить существующие данные пустым каталогом.'); return; }
       const ok = await withProgress('Сохранение каталога', 'Не закрывайте вкладку до завершения', () => persistNow());
       if (ok) Toast.ok('Каталог сохранён', 'Запись каталога в IndexedDB завершена. Сохраняйте отдельные резервные копии.');
       await this.refresh();
@@ -21856,6 +21940,14 @@ function runPipeline(full, options) {
      экономика пересчитывается только для них. */
   const changedRows = options.changedRows || null;
   const compactReplacement = new WeakMap();
+  /* Индексы changedList не удерживают объекты и позволяют сразу заменить
+     исходную ссылку при финальной пересборке, не оставляя старый миллион
+     строк живым до persistNow. */
+  const changedListSlots = new WeakMap();
+  if (Array.isArray(options.changedList)) for (let i = 0; i < options.changedList.length; i++) {
+    const row = options.changedList[i];
+    if (row && typeof row === 'object' && !changedListSlots.has(row)) changedListSlots.set(row, i);
+  }
   /* v12.9.56: упаковка строки выполняется ДО расчёта, поэтому объект-замена
      должна уметь отвечать «это та же изменившаяся строка». */
   const sourceOf = new WeakMap();
@@ -22107,6 +22199,27 @@ function runPipeline(full, options) {
     if (!preserveView && !options.smallDelta && !options.skipGroups) { try { await rebuildGroups(); } catch (e) { console.error('[UC] OE-группы:', e); Toast.err('Ошибка группировки OE', String(e.message || e).slice(0, 160)); } }
     await _pipelineYield();
     if (typeof AnomalyDetector !== 'undefined') AnomalyDetector.finishQuarantine();
+    /* После add/delete служебных полей V8 оставляет property backing store с
+       большим запасом. До фильтра/HVC-save пересобираем конечные строки через
+       CreateDataProperty. changedList обновляется по месту, WeakMap сохраняет
+       связь identity для changedRows и persistChangedOnly. preserveView не
+       трогаем: его S.view намеренно содержит прежние ссылки. */
+    if (!preserveView) for (let i = 0; i < S.rows.length; i++) {
+      const row = S.rows[i];
+      if (!row || typeof row !== 'object' || Array.isArray(row) || (changedRows && !isChangedRow(row))) continue;
+      const original = sourceOf.get(row) || row;
+      let next;
+      if (Object.getPrototypeOf(row) === ROW_PROTO) next = compactRowNumeric(cloneRowForCalc(row));
+      else next = { ...row };
+      internRowStrings(next);
+      compactReplacement.set(original, next);
+      if (original !== row) compactReplacement.set(row, next);
+      sourceOf.set(next, original);
+      const slot = changedListSlots.get(original);
+      if (slot !== undefined) { options.changedList[slot] = next; changedListSlots.set(next, slot); }
+      S.rows[i] = next;
+      if ((i + 1) % 10000 === 0) await _pipelineYield();
+    }
     /* v10.7: версия каталога инкрементируется ДО applyFilter: пайплайн мутирует все
        строки in-place (excluded/категории/экономика), и без инкремента
        Worker-фильтр каталогов >20K SKU продолжал бы работать на СТАРОЙ копии строк. */
@@ -22290,13 +22403,21 @@ async function releaseEconomics() {
    Значения не меняются — устраняются только копии одинаковых строк в памяти. */
 const INTERN_FIELDS = ['status','recommendation','tariffQuality','tariffSourceUsed','tariffCategoryPath',
   'tariffQuoteReasons','policyReason','policyAction','visibleReason','markStatus','bestMpName',
-  'markCompliance','ozon_sync_status','ozon_category','ozon_type','category_type'];
+  'markCompliance','ozon_sync_status','ozon_category','ozon_type','category_type',
+  /* Эти значения повторяются на десятках тысяч SKU. Интернируются только
+     перечисленные служебные поля — уникальные артикулы/OE в глобальный пул не
+     попадают и не удерживаются навсегда. */
+  'brand','category','_categoryNameSource','_categoryNameBrand','_categoryNameRevision',
+  '_categoryNameStatus','_categoryNameMethod','_categoryKindStatus','_categoryKindReason',
+  'ozon_type_src','ozon_type_conf','ozon_type_basis','ozon_error',
+  '_ozonNameSourceName','_ozonNameSourceBrand','_ozonNameVersion','_ozonNameCategorySignature',
+  '_ozonNameReason','_ozonNameStatus','_ozonNameSuggestedType'];
 const _rowTextPool = new Map();
 function internRowStrings(p) {
   if (!p) return p;
   for (let i = 0; i < INTERN_FIELDS.length; i++) {
     const k = INTERN_FIELDS[i], v = p[k];
-    if (typeof v !== 'string' || v.length < 12) continue;
+    if (typeof v !== 'string') continue;
     const hit = _rowTextPool.get(v);
     if (hit !== undefined) p[k] = hit;
     else if (_rowTextPool.size < 50000) _rowTextPool.set(v, v);
@@ -22333,15 +22454,17 @@ CALC_NUM_FIELDS.forEach((k, i) => {
     },
     set(v) {
       let c = this._c;
-      if (!c) {
-        c = new Float64Array(CALC_N); c.fill(NaN);
-        Object.defineProperty(this, '_c', { value: c, enumerable: false, writable: true, configurable: true });
-      }
       if (typeof v === 'number' && isFinite(v)) {
+        /* Только конечное число требует частного блока. Запись undefined/NaN в
+           общий all-NaN template не должна выделять 186 doubles на строку. */
+        if (!c || c === CALC_NAN_TEMPLATE) {
+          c = CALC_NAN_TEMPLATE.slice();
+          Object.defineProperty(this, '_c', { value: c, enumerable: false, writable: true, configurable: true });
+        }
         c[i] = v;
         const nv = this.__nv; if (nv) delete nv[k];
       } else {
-        c[i] = NaN;
+        if (c && c !== CALC_NAN_TEMPLATE) c[i] = NaN;
         if (v === undefined) { const nv0 = this.__nv; if (nv0) delete nv0[k]; return; }
         let nv = this.__nv;
         if (!nv) { nv = {}; Object.defineProperty(this, '__nv', { value: nv, enumerable: false, writable: true, configurable: true }); }
@@ -22359,7 +22482,7 @@ const CALC_NAN_TEMPLATE = new Float64Array(CALC_N).fill(NaN);
 function compactRowNumeric(p) {
   if (!p || Object.getPrototypeOf(p) === ROW_PROTO) return p;
   const np = Object.create(ROW_PROTO);
-  const c = CALC_NAN_TEMPLATE.slice();
+  let c = CALC_NAN_TEMPLATE, hasNum = false;
   let nonNum = null;
   /* v12.9.56: Object.keys вместо for..in + hasOwnProperty (на строку ~70 ключей),
      без лишнего флага packed. Порядок обхода тот же. */
@@ -22368,8 +22491,10 @@ function compactRowNumeric(p) {
     const k = keys[i], v = p[k];
     const ix = CALC_IDX[k];
     if (ix === undefined) { np[k] = v; continue; }
-    if (typeof v === 'number' && v === v && v !== Infinity && v !== -Infinity) c[ix] = v;
-    else if (v !== undefined) { nonNum = nonNum || {}; nonNum[k] = v; }
+    if (typeof v === 'number' && v === v && v !== Infinity && v !== -Infinity) {
+      if (!hasNum) { c = CALC_NAN_TEMPLATE.slice(); hasNum = true; }
+      c[ix] = v;
+    } else if (v !== undefined) { nonNum = nonNum || {}; nonNum[k] = v; }
   }
   Object.defineProperty(np, '_c', { value: c, enumerable: false, writable: true, configurable: true });
   if (nonNum) Object.defineProperty(np, '__nv', { value: nonNum, enumerable: false, writable: true, configurable: true });
@@ -22390,17 +22515,22 @@ function cloneRowForCalc(p) {
    сеттер (проверки типа, __nv, delete). Здесь поле пишется прямо в массив по
    заранее известному индексу. На обычной строке (первый проход) — обычная запись. */
 function setRowNum(p, key, v) {
-  const c = p._c;
+  let c = p._c;
   if (c === undefined) { p[key] = v; return; }
   const ix = CALC_IDX[key];
   if (ix === undefined) { p[key] = v; return; }
+  const finite = typeof v === 'number' && v === v && v !== Infinity && v !== -Infinity;
+  if (finite && c === CALC_NAN_TEMPLATE) {
+    c = CALC_NAN_TEMPLATE.slice();
+    Object.defineProperty(p, '_c', { value: c, enumerable: false, writable: true, configurable: true });
+  }
   const nv = p.__nv;
-  if (typeof v === 'number' && v === v && v !== Infinity && v !== -Infinity) {
+  if (finite) {
     c[ix] = v;
     if (nv !== undefined && nv[key] !== undefined) delete nv[key];
     return;
   }
-  c[ix] = NaN;
+  if (c !== CALC_NAN_TEMPLATE) c[ix] = NaN;
   /* Как и сеттер прототипа: null сохраняется (не «теряется»), стирается только
      undefined — иначе поля непосчитанных площадок меняли бы тип null → undefined. */
   if (v === undefined) { if (nv !== undefined && nv[key] !== undefined) delete nv[key]; return; }
@@ -23422,10 +23552,13 @@ async function _persistNowImpl(changedList, forceBrowserStorage=false, verifyUnc
     };
     /* v12.9.7-mem: стабильный первичный ключ записи. Без него частичное сохранение
        (bulkPut) создавало новые строки вместо обновления существующих. */
+    const ensureId = src => {
+      if (src.id === undefined || src.id === null) src.id = nextProductId++;
+      return src.id;
+    };
     const withId = (src, fallback) => {
       const o = slimOf(src);
-      if (src.id === undefined || src.id === null) { src.id = nextProductId++; }
-      o.id = src.id;
+      o.id = ensureId(src);
       return o;
     };
     const slimChunk = (a, b) => {
@@ -23455,9 +23588,14 @@ async function _persistNowImpl(changedList, forceBrowserStorage=false, verifyUnc
        Сама сверка дешёвая: при несовпадении числа строк / незавершённой записи
        / чужом черновике она выходит из транзакции по одному count(), до чтения
        и сравнения строк дело не доходит. */
-    if(verifyUnchanged&&await StorageCtl.saveVerifiedMetadata(S.rows,withId)){
+    const alreadyPaged=await BrowserProductStore.isPaged();
+    const needsPaged=alreadyPaged||rowCount>=BrowserProductStore.THRESHOLD;
+    if(verifyUnchanged&&!(needsPaged&&!alreadyPaged)&&await StorageCtl.saveVerifiedMetadata(S.rows,withId)){
       // Metadata committed above; no product writes are needed. Aux tables
-      // still go through their own awaited saves below.
+      // still go through their own awaited saves below. A large legacy catalog
+      // is the exception: equal rows are migrated to gzip before Apply starts.
+    }else if(needsPaged){
+      await BrowserProductStore.save(S.rows,withId,ensureId,{changedList,fullWrite:_fullWrite});
     }else if (StorageCtl.mode() === 'economy') {
       const _writeArgs = { rowCount, chunk: CH, changedList, withId, slimChunk, fullWrite: _fullWrite };
       if (_bigWrite) {
@@ -23471,7 +23609,7 @@ async function _persistNowImpl(changedList, forceBrowserStorage=false, verifyUnc
         /* AbortError/BulkError на большом каталоге: один повтор уменьшенными
            чанками после переоткрытия базы. Иначе весь импорт остаётся только в
            памяти — именно это и видел пользователь на 94 325 строках. */
-        const _abort = eWrite && (eWrite.name === 'AbortError' || eWrite.name === 'BulkError' ||
+        const _abort = eWrite && !StorageCtl.isPhysicalIOError(eWrite) && (eWrite.name === 'AbortError' || eWrite.name === 'BulkError' ||
           /abort|transaction/i.test(String(eWrite.name || '') + ' ' + String(eWrite.message || '')) ||
           (eWrite.failures && Object.keys(eWrite.failures).length > 0));
         console.warn('[UC] запись каталога прервана:', eWrite && eWrite.name, eWrite && eWrite.message);
@@ -23582,13 +23720,13 @@ async function _persistNowImpl(changedList, forceBrowserStorage=false, verifyUnc
     const text = storageErrorText(e);
     S._lastPersistFailure={at:nowISO(),engine:'browser',phase:writePhase,message:text};
     S.settings.lastPersistError = text; S._cacheWriteError = text;
-    const quota = StorageCtl.isQuotaError(e), conflict = e && e.name === 'CatalogConflictError';
-    Toast.err(conflict ? 'Версия каталога устарела' : quota ? 'Недостаточно места для кэша' : 'Кэш не сохранён',
-      (conflict ? 'Сохранённый каталог не заменён. ' : quota ? 'Браузер или диск отклонил запись по квоте. ' : 'IndexedDB отклонил запись (' + text.slice(0, 90) + '). ') +
+    const quota = StorageCtl.isQuotaError(e), physical = StorageCtl.isPhysicalIOError(e), conflict = e && e.name === 'CatalogConflictError';
+    Toast.err(conflict ? 'Версия каталога устарела' : quota ? 'Недостаточно места для кэша' : physical ? 'Ошибка диска или профиля браузера' : 'Кэш не сохранён',
+      (conflict ? 'Сохранённый каталог не заменён. ' : quota ? 'Браузер или диск отклонил запись по квоте. ' : physical ? 'Запись остановлена без автоматических повторов. Приложение не может чинить физический диск/профиль и не очищает базу. Сохраните экспорт, проверьте диск и браузерный профиль. ' : 'IndexedDB отклонил запись (' + text.slice(0, 90) + '). ') +
       'Часть изменений может быть только в памяти: не закрывайте вкладку, сначала сделайте экспорт. Откройте «Хранилище и квота».');
     /* Даже если каталог не записался, справочник и правила должны сохраниться:
        именно из них обогащаются следующие файлы. */
-    try { if(!conflict&&!quota&&!/Failed to read large IndexedDB value|Connection is closing|DatabaseClosedError/i.test(text))await _auxPersist(); } catch (eAux) { console.warn('[UC] aux persist:', eAux); }
+    try { if(!conflict&&!quota&&!physical&&!/Failed to read large IndexedDB value|Connection is closing|DatabaseClosedError/i.test(text))await _auxPersist(); } catch (eAux) { console.warn('[UC] aux persist:', eAux); }
     StorageCtl.refresh(); return false;
   }
   try {
@@ -23795,12 +23933,46 @@ async function exportGuard(name, fn) {
    Браузер показывает своё стандартное подтверждение и может его не показать
    без недавнего действия пользователя; при аварии страницы оно не гарантировано. */
 window.addEventListener('beforeunload', event => {
+  /* Clean navigation has no cancellation warning in this application.  Dirty
+     or active writes fail the guard and keep both the graph and warning. */
+  try{releaseCatalogMemoryOnUnload();}catch(e){console.warn('[UC] освобождение памяти перед reload:',e);}
   if (S._bootReady === true && (persistSoon.pending() || _persistPending > 0 || S._catalogConflict || S._cacheWriteError || S._cacheAuxError || S._hvcPersistError || (S._volatileStorage && S.rows.length))) {
     event.preventDefault(); event.returnValue = '';
   }
 });
+/* A normal reload destroys the realm, but Chromium may keep its detached heap
+   alive while the new realm boots.  Release the large catalog graphs only when
+   there can be no write in flight.  _bootReady is closed first: a late autosave
+   must never mistake the deliberately emptied RAM for a new empty catalog. */
+function releaseCatalogMemoryOnUnload() {
+  const clean=S._bootReady===true&&!S._pipeActive&&!_persistDirty&&!_persistPending&&
+    !persistSoon.pending()&&!S._catalogConflict&&!S._cacheWriteError&&!S._cacheAuxError&&
+    !S._hvcPersistError&&!S._volatileStorage&&
+    (typeof BrowserApplyCheckpoint==='undefined'||!BrowserApplyCheckpoint.owner)&&
+    (typeof BrowserImportSources==='undefined'||!BrowserImportSources.busy);
+  if(!clean)return false;
+  S._bootReady=false;
+  const rows=S.rows,view=S.view;S.rows=[];S.view=[];
+  if(Array.isArray(rows))rows.length=0;if(Array.isArray(view))view.length=0;
+  if(S.sel&&typeof S.sel.clear==='function')S.sel.clear();
+  if(typeof HVC!=='undefined'){
+    HVC._identityCache=null;
+    for(const key of ['oe','parts','prices','bySku','oeEnrich','ozonApplicability'])HVC[key].clear();
+    HVC.cross.clear();HVC._agg.clear();HVC._graph.clear();HVC._clearEnrichCaches();HVC._kCache=null;
+  }
+  if(typeof AnomalyDetector!=='undefined'&&Array.isArray(AnomalyDetector.found))AnomalyDetector.found.length=0;
+  if(typeof AnomalyOE!=='undefined'&&Array.isArray(AnomalyOE.preview))AnomalyOE.preview.length=0;
+  if(typeof SourceRegistry!=='undefined')SourceRegistry.reset([]);
+  if(typeof _rowTextPool!=='undefined')_rowTextPool.clear();
+  if(typeof _normArticleCache!=='undefined')_normArticleCache.clear();
+  console.info('[UC] RAM каталога освобождена перед unload; IndexedDB не изменён');
+  return true;
+}
 /* pagehide остаётся запасной попыткой, но браузер не обязан ждать IndexedDB. */
-window.addEventListener('pagehide', () => { try { persistNow(); } catch (e) {} });
+window.addEventListener('pagehide', event => {
+  let released=false;if(!event.persisted)try{released=releaseCatalogMemoryOnUnload();}catch(e){console.warn('[UC] освобождение памяти при закрытии:',e);}
+  if(!released)try { persistNow(); } catch (e) {}
+});
 /* v10.8.6 (миноp #1): раньше нечитаемая Dexie молча удалялась (db.delete();
    db.open()) — каталог исчезал без следа. Теперь: попытка спасти содержимое
    всех таблиц, блокирующее критическое уведомление, аварийный JSON-архив и
@@ -23938,14 +24110,39 @@ async function loadAll(legacySqlMigration=false) {
     inc = await db.meta.get('incomplete');
     stageOwner = await db.meta.get('stageOwner');
   } catch (e) { console.warn('[UC] incomplete-check:', e); }
-  let stored = [];
+  let stored = [], storedSettings = null, storedNormalized = false, storedOrphans = 0;
   let _savedCatFp = '';
   try {
-    const snapshot = await db.transaction('r', db.products, db.meta, async () => {
-      const rows = await db.products.toArray(), catalog = await db.meta.get('catalog');
-      return { rows, catalog };
+    const snapshot = await db.transaction('r', db.products, db.productPages, db.meta, async () => {
+      const catalog = await db.meta.get('catalog'), settings = await db.meta.get('settings');
+      const pointer = await BrowserProductStore.pointer();
+      if(!pointer){const rows=await BrowserProductStore.toArray();return {rows,catalog,settings,normalized:false,orphans:0};}
+      /* Build the final row while its packed page is the only raw page alive.
+         A private registry and the settings from this same read transaction keep
+         a corrupt-read failure from publishing partial boot state. */
+      const registry=Object.create(SourceRegistry);registry.reset(catalog&&catalog.value&&catalog.value.sources);
+      const delimiter=oeMode(settings&&settings.value&&settings.value.oeDelimiter);let orphans=0;
+      const rows=await BrowserProductStore.toArray(pointer,row=>{
+        if(!row||typeof row!=='object'||Array.isArray(row))return row;
+        if(row._src!==undefined){
+          const full=registry.expand(row._src);
+          if(full){row._sources=full;delete row._src;}
+          else if(row._sources===undefined){row._sources={};orphans++;}
+        }
+        codeFieldsToStr(row);
+        if((row.oe_list===undefined||row.oe_norm===undefined)&&row.oe_numbers){
+          if(row.oe_list===undefined)row.oe_list=row.oe_numbers;
+          if(row.oe_norm===undefined)row.oe_norm=codeList(row.oe_numbers,delimiter).map(t=>normArticle(t)).filter(Boolean).join(OE_DELIMITERS[delimiter].join);
+        }
+        if(row._src===undefined&&row._sources&&typeof row._sources==='object'){
+          const id=registry.idOf(row._sources);if(id)row._src=id;
+        }
+        return internRowStrings({...row});
+      });
+      return {rows,catalog,settings,normalized:true,orphans};
     });
-    stored = snapshot.rows; S._catalogToken = StorageCtl.catalogToken(snapshot.catalog);
+    stored=snapshot.rows;storedSettings=snapshot.settings;storedNormalized=snapshot.normalized;storedOrphans=snapshot.orphans;
+    S._catalogToken = StorageCtl.catalogToken(snapshot.catalog);
     _savedCatFp = (snapshot.catalog && snapshot.catalog.value && snapshot.catalog.value.fp) || '';
   }
   catch (e) {
@@ -23981,22 +24178,27 @@ async function loadAll(legacySqlMigration=false) {
     try {
       const catRec = await db.meta.get('catalog');
       SourceRegistry.reset(catRec && catRec.value && catRec.value.sources);
-      let orphan = 0;
-      for (const p of S.rows) {
-        if (!p || typeof p !== 'object' || p._src === undefined) continue;
-        const full = SourceRegistry.expand(p._src);
-        if (full) { p._sources = full; delete p._src; }
-        else if (p._sources === undefined) { p._sources = {}; orphan++; }
+      let orphan = storedNormalized ? storedOrphans : 0;
+      if(!storedNormalized)for (let i = 0; i < S.rows.length; i++) {
+        const p = S.rows[i];
+        if (p && typeof p === 'object' && p._src !== undefined) {
+          const full = SourceRegistry.expand(p._src);
+          if (full) { p._sources = full; delete p._src; }
+          else if (p._sources === undefined) { p._sources = {}; orphan++; }
+        }
+        /* Не блокируем GC/event loop на миллионном add/delete проходе. */
+        if ((i + 1) % 20000 === 0) await new Promise(resolve => setTimeout(resolve, 0));
       }
       if (orphan) console.warn('[UC] происхождение полей: набор не найден в meta.catalog у '+orphan+' строк — значение источника не стёрто, при следующей записи оно сохранится заново');
       /* Строки из старого формата сразу получают номер набора: иначе запись
          дельты пересобирала бы набор для каждой неизменённой строки. */
       SourceRegistry.adopt(S.rows);
     } catch (e) { console.warn('[UC] происхождение полей:', e); }
-    S.rows.forEach(codeFieldsToStr); /* кодовые поля из кэша — строками */
+    if(!storedNormalized)S.rows.forEach(codeFieldsToStr); /* кодовые поля из кэша — строками */
     /* v10.4: было 15 последовательных await — грузим параллельно одним Promise.all. */
-    const [mc, ms, mt] = await Promise.all([
-      safe(() => db.meta.get('custom'), null), safe(() => db.meta.get('settings'), null), safe(() => db.meta.get('tariffs'), null)]);
+    const [mc, mt] = await Promise.all([
+      safe(() => db.meta.get('custom'), null), safe(() => db.meta.get('tariffs'), null)]);
+    const ms=storedSettings;
     if (mc) S.custom = mc.value || [];
     if (ms) { const keep = S.settings.secretMemoryOnly ? { secret: S.settings.secret, manualToken: S.settings.manualToken } : {}; S.settings = { ...S.settings, ...ms.value, ...keep }; }
     if (mt) S.tariffs = { ...S.tariffs, ...mt.value };
@@ -24014,7 +24216,7 @@ async function loadAll(legacySqlMigration=false) {
        который уже лежит на диске. Замер на 400k строк: пересчёт article_norm —
        140 мс, вся проверка двух полей — 36 мс. Обычно оба поля на месте, и
        строка отсекается первой же проверкой. */
-    try {
+    if(!storedNormalized)try {
       for (const p of S.rows) {
         if (!p || typeof p !== 'object') continue;
         /* Пустой список не восстанавливаем: «нет поля» и «пустая строка» в
@@ -24030,6 +24232,19 @@ async function loadAll(legacySqlMigration=false) {
         if (p.oe_norm === undefined) p.oe_norm = codeList(oe).map(t => normArticle(t)).filter(Boolean).join(OE_DELIMITERS[oeMode()].join);
       }
     } catch (e) { console.warn('[UC] восстановление OE-полей:', e); }
+    /* Structured Clone и add/delete (_src → _sources, OE-поля) раздувают V8
+       property backing store. Пересобираем конечную форму через spread, но не
+       одним непрерывным циклом: после каждой порции старые 20 000 объектов
+       доступны GC, а event loop/CDP продолжают работать. HVC.load ещё впереди,
+       поэтому никакие индексы не удерживают прежние identity. */
+    if(!storedNormalized){
+      for (let i = 0; i < S.rows.length; i++) {
+        const row = S.rows[i];
+        if (row && typeof row === 'object' && !Array.isArray(row)) S.rows[i] = { ...row };
+        if ((i + 1) % 20000 === 0) await new Promise(resolve => setTimeout(resolve, 0));
+      }
+      internLoadedRows(S.rows);
+    }
     /* Дедупликация — только после загрузки разделителя: mergeCodeLists использует его.
        v12.9.94: если отпечаток загруженного каталога совпал с сохранённым при
        записи — дублей с тех пор появиться не могло, полный проход пропускаем. */
@@ -24116,6 +24331,10 @@ const DIM_FIELDS = ['weight', 'length', 'width', 'height', 'volume'];
 function codeFieldsToStr(p) {
   if (!p) return;
   for (const k of CODE_FIELDS) {
+    /* Не создаём barcode/markCode=undefined у каждого SKU: на миллионе строк
+       два несуществующих собственных свойства — десятки МБ heap. Явно
+       присутствующее undefined (старый/широкий формат) сохраняем как прежде. */
+    if (!Object.prototype.hasOwnProperty.call(p, k) && p[k] === undefined) continue;
     let v = p[k];
     /* Кодовое поле, пришедшее из Excel датой: храним и печатаем текстом
        (ДД.ММ.ГГГГ), иначе артикул выглядел как «янв. 97». */
@@ -24974,14 +25193,115 @@ async function applyDimensionUnit(unit, options) {
    enrich (dims/text/price/enrichAsync) · exportRow · stats · delete* · save/load.
    Память: Map'ы в ОЗУ дублируют Dexie. На каталогах >200k строк запускайте обогащение
    явно кнопкой, а не на каждый пересчёт (в runPipeline оно уже не входит). */
+/* Компактный Map<key, Set<value>> для HVC. В большинстве карточек один OE или
+   одна связка: постоянный Set на каждый ключ был чистым расходом памяти.
+   Внутри лежит string / Array / Set (для длинных списков), а наружу get()
+   возвращает настоящий Set-совместимый view с записью изменений обратно. */
+class BrowserCompactSetRef extends Set {
+  constructor(owner,key){super();this.owner=owner;this.key=key;}
+  get size(){const raw=this.owner._raw(this.key);return raw===undefined?0:typeof raw==='string'?1:raw.size!==undefined?raw.size:raw.length;}
+  has(value){const raw=this.owner._raw(this.key);return typeof raw==='string'?raw===value:!!raw&&raw.has!==undefined?raw.has(value):Array.isArray(raw)&&raw.includes(value);}
+  add(value){this.owner.add(this.key,value);return this;}
+  delete(value){return this.owner.deleteValue(this.key,value);}
+  clear(){if(this.owner.has(this.key))this.owner._store(this.key,[]);}
+  forEach(fn,thisArg){for(const value of this)fn.call(thisArg,value,value,this);}
+  *values(){const raw=this.owner._raw(this.key);if(raw===undefined)return;if(typeof raw==='string')yield raw;else yield* raw;}
+  keys(){return this.values();}
+  entries(){return function*(){for(const value of this.values())yield [value,value];}.call(this);}
+  [Symbol.iterator](){return this.values();}
+}
+class BrowserCompactSetIndex extends Map {
+  _raw(key){return Map.prototype.get.call(this,key);}
+  _store(key,value){Map.prototype.set.call(this,key,value);}
+  _compact(values){const a=Array.from(values||[]);return a.length===0?[]:a.length===1?a[0]:a.length<=8?a:new Set(a);}
+  get(key){return this.has(key)?new BrowserCompactSetRef(this,key):undefined;}
+  set(key,values){this._store(key,this._compact(values));return this;}
+  add(key,value){
+    const raw=this._raw(key);
+    if(raw===undefined){this._store(key,value);return true;}
+    if(typeof raw==='string'){if(raw===value)return false;this._store(key,[raw,value]);return true;}
+    if(raw instanceof Set){const n=raw.size;raw.add(value);return raw.size!==n;}
+    if(raw.includes(value))return false;raw.push(value);if(raw.length>8)this._store(key,new Set(raw));return true;
+  }
+  deleteValue(key,value){
+    const raw=this._raw(key);if(raw===undefined)return false;
+    if(typeof raw==='string'){if(raw!==value)return false;this._store(key,[]);return true;}
+    if(raw instanceof Set)return raw.delete(value);
+    const pos=raw.indexOf(value);if(pos<0)return false;raw.splice(pos,1);return true;
+  }
+  forEach(fn,thisArg){Map.prototype.forEach.call(this,(raw,key)=>fn.call(thisArg,this.get(key),key,this));}
+  *entries(){for(const key of Map.prototype.keys.call(this))yield [key,this.get(key)];}
+  *values(){for(const key of Map.prototype.keys.call(this))yield this.get(key);}
+  keys(){return Map.prototype.keys.call(this);}
+  [Symbol.iterator](){return this.entries();}
+}
+/* A cross link is already represented by both reverse indexes.  Keeping a third
+   Map with a concatenated copy of every OE/article key costs more than the link
+   itself on a million-row catalogue.  This Map-compatible view stores only the
+   two canonical sides; persistence still iterates the same {key,oeNorm,artKey}
+   records and direct callers retain get/has/set/delete semantics. */
+class BrowserCrossIndex {
+  constructor(byArt,byOe){this.byArt=byArt;this.byOe=byOe;this._size=0;}
+  get size(){return this._size;}
+  has(key){const p=HVC.crossParts(key),values=this.byArt._raw(p.artKey);return typeof values==='string'?values===p.oeNorm:!!(values&&values.has?values.has(p.oeNorm):values&&values.includes(p.oeNorm));}
+  get(key){return this.has(key)?1:undefined;}
+  set(key,value){
+    const p=HVC.crossParts(key),had=this.has(key);
+    if(p.oeNorm&&p.artKey){this.byArt.add(p.artKey,p.oeNorm);this.byOe.add(p.oeNorm,p.artKey);}
+    if(!had)this._size++;return this;
+  }
+  delete(key){
+    const p=HVC.crossParts(key),had=this.has(key);if(!had)return false;
+    this.byArt.deleteValue(p.artKey,p.oeNorm);this.byOe.deleteValue(p.oeNorm,p.artKey);
+    const a=this.byArt._raw(p.artKey),o=this.byOe._raw(p.oeNorm);
+    if(Array.isArray(a)&&!a.length)this.byArt.delete(p.artKey);
+    if(Array.isArray(o)&&!o.length)this.byOe.delete(p.oeNorm);
+    this._size--;return true;
+  }
+  clear(){this._size=0;this.byArt.clear();this.byOe.clear();}
+  *entries(){
+    for(const artKey of Map.prototype.keys.call(this.byArt)){
+      const values=this.byArt._raw(artKey);
+      if(typeof values==='string')yield [HVC.crossKey(values,artKey),1];
+      else if(values)for(const oeNorm of values)yield [HVC.crossKey(oeNorm,artKey),1];
+    }
+  }
+  *keys(){for(const pair of this.entries())yield pair[0];}
+  *values(){for(const pair of this.entries())yield pair[1];}
+  forEach(fn,thisArg){for(const [key,value] of this.entries())fn.call(thisArg,value,key,this);}
+  [Symbol.iterator](){return this.entries();}
+}
+const BrowserHvcRecords = {
+  maskKey:Symbol('hvc-default-fields'),
+  partDefaults:{artikul:'',brand:'',name:'',applicability:'',category:'',multiplicity:1,barcode:'',tnved:'',length:0,width:0,height:0,weight:0,image_url:'',dimensions_str:'',_dimensionEvidence:null},
+  oeDefaults:{oe:'',name:'',applicability:'',category:'',ozon_category:'',ozon_type:'',ozon_conflict:false,tnved:'',length:0,width:0,height:0,weight:0,dimensions_str:''},
+  prototype(defaults){const proto={};for(const [key,value] of Object.entries(defaults))Object.defineProperty(proto,key,{value,writable:true,enumerable:false,configurable:false});return proto;},
+  compact(value,kind){
+    const defaults=kind==='parts'?this.partDefaults:this.oeDefaults,proto=kind==='parts'?this.partProto:this.oeProto,out=Object.create(proto),names=Object.keys(defaults);
+    let mask=0;for(let i=0;i<names.length;i++)if(Object.prototype.hasOwnProperty.call(value,names[i]))mask|=1<<i;
+    Object.defineProperty(out,this.maskKey,{value:mask,enumerable:false});
+    for(const key of Object.keys(value||{}))if(!Object.prototype.hasOwnProperty.call(defaults,key)||!Object.is(value[key],defaults[key]))out[key]=value[key];
+    return out;
+  },
+  materialize(value,kind){
+    const defaults=kind==='parts'?this.partDefaults:this.oeDefaults,proto=kind==='parts'?this.partProto:this.oeProto;
+    if(!value||Object.getPrototypeOf(value)!==proto)return {...value};
+    const out={},names=Object.keys(defaults),mask=value[this.maskKey]||0;
+    for(let i=0;i<names.length;i++)if((mask&(1<<i))||Object.prototype.hasOwnProperty.call(value,names[i]))out[names[i]]=value[names[i]];
+    for(const key of Object.keys(value))out[key]=value[key];return out;
+  }
+};
+BrowserHvcRecords.partProto=BrowserHvcRecords.prototype(BrowserHvcRecords.partDefaults);
+BrowserHvcRecords.oeProto=BrowserHvcRecords.prototype(BrowserHvcRecords.oeDefaults);
+const browserHvcByArt=new BrowserCompactSetIndex(),browserHvcByOe=new BrowserCompactSetIndex();
 const HVC = {
   oe: new Map(),        // oeNorm → { oe, name, applicability, category, length, width, height, weight, dimensions_str }
   parts: new Map(),     // artNorm|brandNorm → { artikul, brand, multiplicity, barcode, length..weight, image_url, dimensions_str }
-  cross: new Map(),     // oeNorm\u001FartKey → 1 (обе части восстанавливаются из ключа)
+  cross: new BrowserCrossIndex(browserHvcByArt,browserHvcByOe), // производный oeNorm\u001FartKey → 1
   prices: new Map(),    // artKey → { price, currency }
-  byArt: new Map(),     // artKey → Set(oeNorm)
-  byOe: new Map(),      // oeNorm → Set(artKey)
-  bySku: new Map(),     // нормализованный SKU → Set(artKey), независимо от бренда
+  byArt: browserHvcByArt,     // artKey → Set(oeNorm), singleton без постоянного Set
+  byOe: browserHvcByOe,      // oeNorm → Set(artKey)
+  bySku: new BrowserCompactSetIndex(),     // нормализованный SKU → Set(artKey), независимо от бренда
   oeEnrich: new Map(),  // oeNorm → { name, applicability, category, length, width, height, weight, dimensions_str }
   /* Эталон OZON привязан к реестру, а не к названию SKU. */
   ozonApplicability: new Map(), // norm(applicability) → {category,type} | {conflict:true}
@@ -25361,7 +25681,7 @@ const HVC = {
         const oneRow=typeof AnomalyOE!=='undefined' ? AnomalyOE.autoEvidence(p) : null;
         evidence={...dimInput,file:oneRow ? oneRow.file : origin,at:nowISO(),singleRow:!!oneRow,...(oneRow ? {row:oneRow.row,identity:oneRow.identity,oeCodes:AnomalyOE.codes(p,true)} : {})};
       } else if (evidence && dimKeys.some(k=>dimInput[k]!==null && dimInput[k]>0 && dimInput[k]!==num(evidence[k]))) evidence=null;
-      HVC.parts.set(key, {
+      HVC.parts.set(key, BrowserHvcRecords.compact({
         artikul: p.article, brand: p.brand || prev.brand || '',
         name: String(p.name || prev.name || '').trim(),
         applicability: String(p.applicability || prev.applicability || '').trim(),
@@ -25374,7 +25694,7 @@ const HVC = {
         height: (dimensionTrusted && HVC.safeNum(p.height, true)) || prev.height || 0, weight: (dimensionTrusted && HVC.safeNum(p.weight, true)) || prev.weight || 0,
         image_url: p.image_url || prev.image_url || '', dimensions_str: (dimensionTrusted && p.dimensions_str) || prev.dimensions_str || '',
         _dimensionEvidence: evidence
-      });
+      }, 'parts'));
       if (num(p.price) > 0) { HVC.prices.set(key, { price: num(p.price), currency: p.currency || 'RUB' }); prN++; }
       /* Все OE одного SKU НАКАПЛИВАЮТСЯ; последняя строка файла больше не затирает предыдущие. */
       const oes = codeList(mergeCodeLists(p.oe_numbers, p.oe_list));
@@ -25394,7 +25714,7 @@ const HVC = {
           (normOz(oldOe.ozon_category) !== normOz(ozonPair.category) || normOz(oldOe.ozon_type) !== normOz(ozonPair.type)));
         const oldCat = oldOe.category && !['Без категории','Разное','Прочее','Не определено'].includes(String(oldOe.category).trim()) ? oldOe.category : '';
         if (!HVC.oe.has(on)) oeN++;
-        HVC.oe.set(on, {
+        HVC.oe.set(on, BrowserHvcRecords.compact({
           oe: oldOe.oe || oe,
           name: oldOe.name || p.name || '',
           applicability: oldOe.applicability || p.applicability || '',
@@ -25406,7 +25726,7 @@ const HVC = {
           length: oldOe.length || (dimensionTrusted && HVC.safeNum(p.length, true)) || 0, width: oldOe.width || (dimensionTrusted && HVC.safeNum(p.width, true)) || 0,
           height: oldOe.height || (dimensionTrusted && HVC.safeNum(p.height, true)) || 0, weight: oldOe.weight || (dimensionTrusted && HVC.safeNum(p.weight, true)) || 0,
           dimensions_str: oldOe.dimensions_str || (dimensionTrusted && p.dimensions_str) || ''
-        });
+        }, 'oe'));
       }
       /* список OE в ячейке — строго через выбранный разделитель (требование специфики автозапчастей) */
       if (oes.length) { p.oe_list = oes.join(OE_DELIMITERS[oeMode()].join); p.oe_numbers = p.oe_list; }
@@ -25589,11 +25909,11 @@ const HVC = {
       const artSet = HVC.byArt.get(key);
       for (const t of out) {
         const on = normArticle(t);
-        if (!artSet.has(on)) { artSet.add(on); newLinks++; }
+        const had=artSet.has(on);HVC.cross.set(HVC.crossKey(on, key), 1);
+        if (!had) { artSet.add(on); newLinks++; }
         if (!HVC.byOe.has(on)) HVC.byOe.set(on, new Set());
         HVC.byOe.get(on).add(key);
         if (!HVC.oe.has(on)) HVC.oe.set(on, { oe: t, name: '', applicability: '', category: '', length: 0, width: 0, height: 0, weight: 0, dimensions_str: '' });
-        HVC.cross.set(HVC.crossKey(on, key), 1);
       }
       const joined = out.join(OE_DELIMITERS[oeMode()].join);
       if (joined !== String(p.oe_numbers || '') || joined !== String(p.oe_list || '')) {
@@ -26181,9 +26501,39 @@ const HVC = {
     const pending=(this._saveQueue||Promise.resolve()).catch(()=>{}).then(task);
     this._saveQueue=pending;return pending;
   },
+  GC_KEY:'hvcPageGc',
+  async collectPagedGarbage() {
+    const job=await db.meta.get(this.GC_KEY);if(!job)return false;
+    const expected=job.value&&job.value.expected;
+    const expectedRecord={key:'hvcStorage',value:expected};
+    this.storageFormats(expectedRecord); // corrupt jobs never authorize deletion
+    const names=['hvcOe','hvcParts','hvcCross','hvcPrices'];
+    for(const name of names){
+      const keep=new Set((expected[name]&&expected[name].keys||[]).map(key=>JSON.stringify(key)));let last;
+      for(;;){
+        const result=await db.transaction('rw',db.table(name),db.meta,async()=>{
+          const currentJob=await db.meta.get(this.GC_KEY),current=await db.meta.get('hvcStorage');
+          if(!StorageCtl.same(currentJob,job)||!StorageCtl.same(current,expectedRecord))return null;
+          const table=db.table(name),ids=await(last===undefined?table.orderBy(':id'):table.where(':id').above(last)).limit(100).primaryKeys();
+          await table.bulkDelete(ids.filter(key=>!keep.has(JSON.stringify(key))));return ids;
+        });
+        if(!result)return false; // a newer generation owns the tables now
+        if(!result.length)break;last=result[result.length-1];await new Promise(resolve=>setTimeout(resolve,0));
+      }
+    }
+    await db.transaction('rw',db.meta,async()=>{if(StorageCtl.same(await db.meta.get(this.GC_KEY),job))await db.meta.delete(this.GC_KEY);});
+    return true;
+  },
+  async resumePagedGarbage() {
+    if(!await db.meta.get(this.GC_KEY))return false;
+    const task=()=>this.collectPagedGarbage();
+    const locks=typeof navigator!=='undefined'&&navigator.locks;
+    if(locks?.request)return locks.request('UC-hvc-write',{mode:'exclusive'},task);
+    return task();
+  },
   async savePaged() {
     const names=['hvcOe','hvcParts','hvcCross','hvcPrices'];
-    const specs=[[HVC.oe,(oeNorm,v)=>({oeNorm,...v}),'oeNorm'],[HVC.parts,(key,v)=>({key,...v}),'key'],[HVC.cross,(key)=>{const p=HVC.crossParts(key);return {key,oeNorm:p.oeNorm,artKey:p.artKey};},'key'],[HVC.prices,(key,v)=>({key,...v}),'key']];
+    const specs=[[HVC.oe,(oeNorm,v)=>({oeNorm,...BrowserHvcRecords.materialize(v,'oe')}),'oeNorm'],[HVC.parts,(key,v)=>({key,...BrowserHvcRecords.materialize(v,'parts')}),'key'],[HVC.cross,(key)=>{const p=HVC.crossParts(key);return {key,oeNorm:p.oeNorm,artKey:p.artKey};},'key'],[HVC.prices,(key,v)=>({key,...v}),'key']];
     const baseline=await db.meta.get('hvcStorage'),old=this.storageFormats(baseline),next={};
     const generation=StorageCtl.newRevision(),created=[];
     const report=text=>{if(typeof Prog!=='undefined')Prog.msg(text);};
@@ -26202,12 +26552,14 @@ const HVC = {
           if(typeof UCCancel!=='undefined')UCCancel.check();
           const pos=keys.length,prior=old[name],priorKey=prior?.format==='pages-v2'?prior.keys[pos]:prior?pos+1:null;
           const previous=priorKey==null?null:await table.get(priorKey);
-          if(previous&&StorageCtl.same(values,previous.values)){keys.push(priorKey);}
+          const previousValues=previous?BrowserPageCodec.values(previous,'values'):null;
+          if(previous&&StorageCtl.same(values,previousValues)){keys.push(priorKey);}
           else{
             const id=['hvc',generation,t,pos];
+            const stored=BrowserPageCodec.record({id,__ucHvcPage:'v1'},values,'values');
             await db.transaction('rw',table,db.meta,async()=>{
               await StorageCtl.assertCatalogFresh();
-              await table.put({id,__ucHvcPage:'v1',values});
+              await table.put(stored);
             });
             created.push([name,id]);keys.push(id);
           }
@@ -26225,6 +26577,9 @@ const HVC = {
         await StorageCtl.assertCatalogFresh();
         if(!StorageCtl.same(await db.meta.get('hvcStorage'),baseline))throw new Error('Реестры изменены другой вкладкой');
         await db.meta.put({key:'hvcStorage',value:next});
+        /* GC — восстанавливаемая часть публикации, а не необязательный finally.
+           При аварии эта запись останется и продолжит удаление под HVC-lock. */
+        await db.meta.put({key:this.GC_KEY,value:{expected:next,started:Date.now()}});
         await db.meta.put({key:'hvcRules',value:{rules:HVC.rules,exclusions:HVC.exclusions,descTemplate:HVC.descTemplate}});
         await db.meta.put({key:'ozonApplicability',value:[...HVC.ozonApplicability.entries()]});
       });
@@ -26232,21 +26587,10 @@ const HVC = {
       for(let i=0;i<created.length;i+=100){const batch=created.slice(i,i+100);for(const name of names)try{await db.table(name).bulkDelete(batch.filter(x=>x[0]===name).map(x=>x[1]));}catch(_){} }
       throw e;
     }
-    // Garbage collection is deliberately after publication and bounded.
-    // Check the pointer in every transaction: never delete a newer writer's pages.
-    try{for(const name of names){
-      let last;const keep=new Set(next[name].keys.map(k=>JSON.stringify(k)));
-      for(;;){
-        const result=await db.transaction('rw',db.table(name),db.meta,async()=>{
-          if(!StorageCtl.same(await db.meta.get('hvcStorage'),{key:'hvcStorage',value:next}))return null;
-          const table=db.table(name),ids=await(last===undefined?table.orderBy(':id'):table.where(':id').above(last)).limit(100).primaryKeys();
-          await table.bulkDelete(ids.filter(k=>!keep.has(JSON.stringify(k))));return ids;
-        });
-        if(!result?.length)break;last=result[result.length-1];
-        await new Promise(r=>setTimeout(r,0));
-      }
-    }
-    }catch(e){console.warn('[UC] отложена очистка прежних страниц реестров',e);}
+    // Every batch rechecks both the published pointer and the persistent job.
+    // A crash leaves the job for HVC.load()/the next save instead of forgetting
+    // old generations or deleting a newer writer's unpublished pages.
+    try{await this.collectPagedGarbage();}catch(e){console.warn('[UC] отложена очистка прежних страниц реестров; задача сохранена',e);}
     return true;
   },
   async _saveImpl() {
@@ -26265,6 +26609,7 @@ const HVC = {
       StorageCtl.refresh(); return false;
     }
     try {
+      if(await db.meta.get(this.GC_KEY))await this.collectPagedGarbage();
       const formats=HVC.storageFormats(await db.meta.get('hvcStorage'));
       let registryBytes=0;
       for(const source of [HVC.oe,HVC.parts,HVC.cross,HVC.prices]){
@@ -26336,8 +26681,8 @@ const HVC = {
           }
           if(batch.length)await flush();
         };
-        await sync(db.hvcOe, HVC.oe, (oeNorm, v) => ({ oeNorm, ...v }), 'oeNorm');
-        await sync(db.hvcParts, HVC.parts, (key, v) => ({ key, ...v }), 'key');
+        await sync(db.hvcOe, HVC.oe, (oeNorm, v) => ({ oeNorm, ...BrowserHvcRecords.materialize(v,'oe') }), 'oeNorm');
+        await sync(db.hvcParts, HVC.parts, (key, v) => ({ key, ...BrowserHvcRecords.materialize(v,'parts') }), 'key');
         await sync(db.hvcCross, HVC.cross, (key) => ({ key, ...HVC.crossParts(key) }), 'key');
         await sync(db.hvcPrices, HVC.prices, (key, v) => ({ key, ...v }), 'key');
         if(Object.keys(storage).length)await db.meta.put({key:'hvcStorage',value:storage});
@@ -26379,6 +26724,8 @@ const HVC = {
       // half a graph or erase a previously loaded registry.
       const names=['oe','parts','cross','prices','byArt','byOe','bySku','ozonApplicability'];
       const staged=Object.fromEntries(names.map(name=>[name,new Map()]));
+      staged.byArt=new BrowserCompactSetIndex();staged.byOe=new BrowserCompactSetIndex();staged.bySku=new BrowserCompactSetIndex();
+      staged.cross=new BrowserCrossIndex(staged.byArt,staged.byOe);
       let rules=HVC.rules,exclusions=HVC.exclusions,descTemplate=HVC.descTemplate;
       let storage={};
       const read=async(table,accept)=>{
@@ -26389,8 +26736,10 @@ const HVC = {
           const pk=table.name==='hvcOe'?'oeNorm':'key',seen=new Set();
           for(let page=1;page<=pages;page++){
             const row=await table.get(format.format==='pages-v2'?format.keys[page-1]:page),length=Math.min(pageSize,count-(page-1)*pageSize);
-            if(!row||row.__ucHvcPage!=='v1'||!Array.isArray(row.values)||row.values.length!==length)throw new Error('Повреждена страница реестра Каталога V: '+table.name);
-            for(const value of row.values){
+            if(!row||row.__ucHvcPage!=='v1')throw new Error('Повреждена страница реестра Каталога V: '+table.name);
+            const values=BrowserPageCodec.values(row,'values');
+            if(!Array.isArray(values)||values.length!==length||(row.count!==undefined&&(!Number.isSafeInteger(row.count)||row.count!==values.length)))throw new Error('Повреждена страница реестра Каталога V: '+table.name);
+            for(const value of values){
               const key=value&&value[pk];
               if(typeof key!=='string'||!key||seen.has(key))throw new Error('Повреждён ключ страницы реестра Каталога V: '+table.name);
               seen.add(key);accept(value);
@@ -26425,11 +26774,11 @@ const HVC = {
         };
         await read(db.hvcOe,r => {
           const { oeNorm, ...v } = r, on = normArticle(oeNorm || v.oe); if (!on) return;
-          staged.oe.set(on, mergeRecord(staged.oe.get(on), v));
+          staged.oe.set(on, BrowserHvcRecords.compact(mergeRecord(staged.oe.get(on), v), 'oe'));
         });
         await read(db.hvcParts,r => {
           const { key:rawKey, ...v } = r, key = canonicalArtKey(rawKey, v); if (!key || key === '|') return;
-          staged.parts.set(key, mergeRecord(staged.parts.get(key), v));
+          staged.parts.set(key, BrowserHvcRecords.compact(mergeRecord(staged.parts.get(key), v), 'parts'));
           const sku = key.split('|')[0];
           if (sku) { if (!staged.bySku.has(sku)) staged.bySku.set(sku, new Set()); staged.bySku.get(sku).add(key); }
         });
@@ -26462,10 +26811,20 @@ const HVC = {
         });
       });
       // Synchronous publication preserves Map identities held by callers.
+      // byArt/byOe already ARE the derived cross graph: do not build a second
+      // destination graph from cross and then clear/copy it again.  Move compact
+      // raw values (string/array/Set) rather than cloning every singleton/ref.
+      const crossSize=staged.cross.size;
       for(const name of names){
-        const destination=HVC[name];destination.clear();
-        for(const [key,value] of staged[name]){destination.set(key,value);staged[name].delete(key);}
+        if(name==='cross')continue;
+        const destination=HVC[name],source=staged[name];destination.clear();
+        if(source instanceof BrowserCompactSetIndex&&destination instanceof BrowserCompactSetIndex){
+          for(const key of Map.prototype.keys.call(source)){
+            destination._store(key,source._raw(key));Map.prototype.delete.call(source,key);
+          }
+        }else for(const [key,value] of source){destination.set(key,value);source.delete(key);}
       }
+      HVC.cross._size=crossSize;
       HVC.rules=rules;HVC.exclusions=exclusions;HVC.descTemplate=descTemplate;
       HVC._identityCache=null;HVC._agg.clear();HVC._graph.clear();HVC._clearEnrichCaches();
       HVC.ozonRevision++;
@@ -26477,6 +26836,7 @@ const HVC = {
       /* §11.6: реестры только что прочитаны с диска — первый ensureIndex после
          старта обязан построить индекс из строк, а не пропустить его. */
       HVC._indexVersion = -1; HVC._indexRows = null;
+      await HVC.resumePagedGarbage();
       return HVC.parts.size;
     } catch (e) {
       S._hvcLoadError = String(e && (e.message || e.name) || e).slice(0, 160);
@@ -28670,7 +29030,7 @@ const PyEngine = {
     if(!data.exists){
       // One explicit migration for installations that selected SQL before it
       // owned persistence. Keep the legacy browser copy intact as a backup.
-      const legacyCount=await db.products.count();
+      const legacyCount=await BrowserProductStore.count();
       if(legacyCount){
         if(!await askConfirm('Перенести прежний каталог в SQLite?', 'Найден браузерный каталог: '+legacyCount+' строк. Перенести его в SQL-хранилище? Старая копия останется нетронутой.', 'Перенести'))throw new Error('Перенос каталога отменён. Для прежнего хранилища выберите браузерный режим.');
         await loadAll(true);
@@ -30528,6 +30888,7 @@ const DiskImport = {
         const staged = await db.products_stage.count();
         if (staged !== unique) throw new Error('Черновик не совпал с прайсом (' + fmt(staged) + ' из ' + fmt(unique) + '); каталог не заменён.');
         await db.products.clear();
+        await db.meta.delete(BrowserProductStore.KEY);
         let done = 0;
         while (done < unique) {
           const part = await db.products_stage.limit(2500).toArray();
@@ -30549,7 +30910,7 @@ const DiskImport = {
       await db.imports.add(S.imports[S.imports.length - 1]).catch(e => console.warn('[UC] imports log:', e));
       /* --- каталог поднимаем из хранилища один раз, как при старте --- */
       prog('каталог загружается из приложения…');
-      S.rows = await db.products.toArray();
+      S.rows = await BrowserProductStore.toArray();
       S.rows.forEach(codeFieldsToStr);
       S.catalogVersion = (S.catalogVersion || 0) + 1;
       /* v12.9.94: persist пайплайна здесь — вторая полная запись каталога
@@ -30576,7 +30937,9 @@ const DiskImport = {
       }
         return o;
       };
-      for (let i = 0; i < S.rows.length; i += 2500) await db.products.bulkPut(S.rows.slice(i, i + 2500).map(slimBack));
+      if(S.rows.length>=BrowserProductStore.THRESHOLD||await BrowserProductStore.isPaged())
+        await BrowserProductStore.save(S.rows,slimBack,p=>p.id,{});
+      else for (let i = 0; i < S.rows.length; i += 2500) await db.products.bulkPut(S.rows.slice(i, i + 2500).map(slimBack));
       try { await HVC.save(); } catch (e) { console.warn('[UC] DiskImport HVC.save:', e); }
       UI.fillFilters(); Table.paint();
       if (document.getElementById('v-dashboard') && document.getElementById('v-dashboard').classList.contains('active')) Dash.render();
@@ -30628,6 +30991,7 @@ const BrowserImportIO = {
     while(todo.length){
       const e=todo.shift();if(!e||seen.has(e))continue;seen.add(e);
       if(/Failed to read large IndexedDB value/i.test(String(e.message||'')))return false;
+      if(typeof StorageCtl!=='undefined'&&StorageCtl.isPhysicalIOError&&StorageCtl.isPhysicalIOError(e))return false;
       if(e._ucCancelled||/^(QuotaExceededError|CatalogConflictError|DataError|DataCloneError|ConstraintError|VersionError|SecurityError)$/.test(e.name||''))return false;
       if(/^(AbortError|DatabaseClosedError|InvalidStateError)$/.test(e.name||''))retry=true;
       if(e.inner)todo.push(e.inner);if(e.cause)todo.push(e.cause);
@@ -30652,6 +31016,265 @@ const BrowserImportIO = {
   }
 };
 
+/* v12.9.179: общий синхронный кодек страниц IndexedDB. Он вызывается внутри
+   живых Dexie-транзакций: никакого CompressionStream/другого внешнего await,
+   который мог бы закрыть транзакцию между чтением и записью. Сжатие всегда
+   опционально; неизвестная или повреждённая упакованная страница — ошибка,
+   а не повод заменить данные пустым массивом. */
+const BrowserPageCodec = {
+  TAG:'__ucIndexedDbPageType',
+  /* 0 — только structured clone, 1 — обычный JSON, 2 — JSON с явными тегами.
+     Повторные ссылки/циклы не сериализуем: JSON потерял бы identity графа. */
+  jsonMode(value,seen=new WeakSet(),depth=0) {
+    if(value===null||typeof value==='string'||typeof value==='boolean')return 1;
+    if(value===undefined||typeof value==='bigint')return 2;
+    if(typeof value==='number')return Number.isFinite(value)&&!Object.is(value,-0)?1:2;
+    if(typeof value!=='object'||depth>64||seen.has(value))return 0;
+    seen.add(value);let mode=1;
+    if(Array.isArray(value)){
+      // Дыры и дополнительные enumerable-свойства не угадываем сериализацией.
+      if(Object.keys(value).length!==value.length)return 0;
+      for(const item of value){const current=this.jsonMode(item,seen,depth+1);if(!current)return 0;mode=Math.max(mode,current);}
+      return mode;
+    }
+    if(Object.prototype.toString.call(value)!=='[object Object]')return 0;
+    // Object.prototype из другого realm тоже допустим; прототип класса — нет.
+    const proto=Object.getPrototypeOf(value);
+    if(proto!==null&&proto!==Object.prototype&&Object.getPrototypeOf(proto)!==null)return 0;
+    // Пользовательский объект с служебным ключом нельзя отличить от тега.
+    if(Object.prototype.hasOwnProperty.call(value,this.TAG))return 0;
+    for(const key of Object.keys(value)){const current=this.jsonMode(value[key],seen,depth+1);if(!current)return 0;mode=Math.max(mode,current);}
+    return mode;
+  },
+  jsonSafe(value) {return this.jsonMode(value)===1;},
+  untag(value) {
+    if(Array.isArray(value)){for(let i=0;i<value.length;i++)value[i]=this.untag(value[i]);return value;}
+    if(!value||typeof value!=='object')return value;
+    if(Object.prototype.hasOwnProperty.call(value,this.TAG)){
+      const kind=value[this.TAG],keys=Object.keys(value);
+      if(kind==='undefined'&&keys.length===1)return undefined;
+      if(kind==='number'&&keys.length===2&&typeof value.value==='string'){
+        if(value.value==='NaN')return NaN;if(value.value==='Infinity')return Infinity;
+        if(value.value==='-Infinity')return -Infinity;if(value.value==='-0')return -0;
+      }
+      if(kind==='bigint'&&keys.length===2&&typeof value.value==='string'&&typeof BigInt==='function')return BigInt(value.value);
+      throw new Error('Неверный тег значения gzip-страницы');
+    }
+    for(const key of Object.keys(value))value[key]=this.untag(value[key]);
+    return value;
+  },
+  available() {
+    return typeof fflate!=='undefined'&&typeof fflate.gzipSync==='function'&&
+      typeof fflate.gunzipSync==='function'&&typeof fflate.strToU8==='function'&&typeof fflate.strFromU8==='function';
+  },
+  encode(value) {
+    if(!this.available())return null;
+    let raw;
+    try{
+      const mode=this.jsonMode(value);if(!mode)return null;
+      const tag=this.TAG,replacer=(key,item)=>{
+        if(item===undefined)return {[tag]:'undefined'};
+        if(typeof item==='number'&&(!Number.isFinite(item)||Object.is(item,-0)))return {[tag]:'number',value:Number.isNaN(item)?'NaN':Object.is(item,-0)?'-0':String(item)};
+        if(typeof item==='bigint')return {[tag]:'bigint',value:String(item)};
+        return item;
+      };
+      raw=fflate.strToU8(JSON.stringify(value,mode===2?replacer:undefined));
+      const packed=fflate.gzipSync(raw,{level:6});
+      if(packed.byteLength>=raw.byteLength)return null;
+      const payload=packed.buffer.slice(packed.byteOffset,packed.byteOffset+packed.byteLength);
+      return {encoding:mode===2?'gzip-json-v2':'gzip-json-v1',rawBytes:raw.byteLength,payload};
+    }catch(error){
+      // Как и gzip источников, это оптимизация, а не новый критерий Apply.
+      if(!this._warned){this._warned=true;console.warn('[UC] gzip служебных страниц недоступен; используется обычная запись:',error);}
+      return null;
+    }
+  },
+  values(page,field) {
+    if(!page||typeof page!=='object')throw new Error('Повреждена страница IndexedDB');
+    if(page.encoding===undefined)return page[field];
+    if(!['gzip-json-v1','gzip-json-v2'].includes(page.encoding)||page[field]!==undefined||page.payload==null||
+      !Number.isSafeInteger(page.rawBytes)||page.rawBytes<0)throw new Error('Неизвестная или повреждённая страница IndexedDB');
+    if(!this.available())throw new Error('Для чтения gzip-страницы нужен встроенный модуль fflate');
+    let value;
+    try{
+      const bytes=fflate.gunzipSync(new Uint8Array(page.payload));
+      if(bytes.byteLength!==page.rawBytes)throw new Error('Размер распакованной страницы не совпадает');
+      value=JSON.parse(fflate.strFromU8(bytes));if(page.encoding==='gzip-json-v2')value=this.untag(value);
+    }catch(error){
+      const failure=new Error('Повреждена gzip-страница IndexedDB: '+String(error?.message||error));failure.cause=error;throw failure;
+    }
+    return value;
+  },
+  record(base,value,field) {
+    const packed=this.encode(value);
+    return packed?{...base,...(Array.isArray(value)?{count:value.length}:{}),...packed}:{...base,[field]:value};
+  }
+};
+
+/* v12.9.179 · основной каталог в gzip-страницах с copy-on-write.
+   Маленькие/старые базы продолжают читаться из products. Большая запись
+   публикует meta.productStorage одной транзакцией с ревизией catalog. Страницы
+   отсортированы по внутреннему ID; lastIds позволяет найти нужную страницу без
+   построчного вторичного индекса. Неизменённые страницы используются повторно.
+   Пока Apply держит контрольную точку, прежние страницы НЕ удаляются: сам
+   указатель является точным undo всего поколения, а не ещё одной копией строк. */
+const BrowserProductStore = {
+  KEY:'productStorage', THRESHOLD:20000, BATCH:1000, PAGE_BYTES:512*1024,
+  pointerRecord(record) {
+    if(!record)return null;
+    const value=record.value;
+    if(!value||value.format!=='pages-v1'||!Number.isSafeInteger(value.count)||value.count<0||
+      !Array.isArray(value.keys)||!Array.isArray(value.lastIds)||value.keys.length!==value.lastIds.length)
+      throw new Error('Повреждён указатель gzip-страниц товаров');
+    if(value.count===0){if(value.keys.length)throw new Error('Повреждён пустой указатель товаров');return value;}
+    if(!value.keys.length||value.keys.length>Math.ceil(value.count/1))throw new Error('Повреждены ссылки на страницы товаров');
+    for(let i=0;i<value.keys.length;i++){
+      const key=value.keys[i];
+      if(!Array.isArray(key)||key.length!==3||key[0]!=='products'||typeof key[1]!=='string'||!Number.isSafeInteger(key[2])||key[2]!==i)
+        throw new Error('Повреждён ключ gzip-страницы товаров');
+      if(i&&Dexie.cmp(value.lastIds[i-1],value.lastIds[i])>=0)throw new Error('Нарушен порядок ID gzip-страниц товаров');
+    }
+    return value;
+  },
+  async pointer() { return this.pointerRecord(await db.meta.get(this.KEY)); },
+  async isPaged() { return !!(await this.pointer()); },
+  async count() { const p=await this.pointer();return p?p.count:db.products.count(); },
+  async readPage(pointer,pos) {
+    const row=await db.productPages.get(pointer.keys[pos]);
+    if(!row||row.__ucProductPage!=='v1')throw new Error('Повреждена gzip-страница товаров: '+(pos+1));
+    const values=BrowserPageCodec.values(row,'values');
+    if(!Array.isArray(values)||!values.length||values.length>this.BATCH||
+      (row.count!==undefined&&(!Number.isSafeInteger(row.count)||row.count!==values.length)))
+      throw new Error('Повреждено число строк gzip-страницы товаров: '+(pos+1));
+    return {row,values};
+  },
+  async toArray(pointer,transform) {
+    const p=pointer||await this.pointer();
+    if(!p)return db.products.toArray();
+    const out=[],total=p.count;let previous;
+    for(let pos=0;pos<p.keys.length;pos++){
+      const {values}=await this.readPage(p,pos);
+      for(const row of values){
+        if(!row||row.id===undefined||row.id===null||(previous!==undefined&&Dexie.cmp(previous,row.id)>=0))
+          throw new Error('Нарушены ID в gzip-странице товаров: '+(pos+1));
+        previous=row.id;out.push(transform?transform(row):row);
+        if(out.length%100000===0)console.info('[UC] gzip-товары прочитаны: '+out.length+' / '+total);
+      }
+      if(Dexie.cmp(previous,p.lastIds[pos])!==0)throw new Error('Не совпал последний ID gzip-страницы товаров: '+(pos+1));
+      if(out.length>total)throw new Error('Gzip-страницы содержат лишние товары');
+    }
+    if(out.length!==total)throw new Error('Неполный gzip-каталог: '+out.length+' из '+total);
+    return out;
+  },
+  pageFor(pointer,id) {
+    let lo=0,hi=pointer.lastIds.length;
+    while(lo<hi){const mid=(lo+hi)>>1;if(Dexie.cmp(pointer.lastIds[mid],id)<0)lo=mid+1;else hi=mid;}
+    return lo<pointer.lastIds.length?lo:-1;
+  },
+  async bulkGet(ids,pointer) {
+    const p=pointer||await this.pointer();if(!p)return db.products.bulkGet(ids);
+    const out=new Array(ids.length).fill(undefined),requests=new Map();
+    for(let i=0;i<ids.length;i++){
+      const pos=this.pageFor(p,ids[i]);if(pos<0)continue;
+      if(!requests.has(pos))requests.set(pos,[]);requests.get(pos).push(i);
+    }
+    for(const [pos,positions] of requests){
+      const {values}=await this.readPage(p,pos),byId=new Map(values.map(row=>[row.id,row]));
+      for(const i of positions)out[i]=byId.get(ids[i]);
+    }
+    return out;
+  },
+  async save(rows,withId,ensureId,options={}) {
+    if(!db.productPages)throw new Error('В этой IndexedDB нет таблицы gzip-страниц товаров; обновите схему, не очищая базу');
+    const baselineRecord=await db.meta.get(this.KEY),baseline=this.pointerRecord(baselineRecord);
+    const generation=StorageCtl.newRevision(),ordered=rows.slice(),created=[];
+    for(const row of ordered)ensureId(row);
+    ordered.sort((a,b)=>Dexie.cmp(a.id,b.id));
+    const keys=[],lastIds=[];let values=[],bytes=64,rawBytes=0,storedBytes=0,written=0,reusedPages=0,newPages=0,published=false;
+    const clearValues=()=>{values=[];bytes=64;};
+    const flush=async()=>{
+      if(!values.length)return;
+      const pos=keys.length,priorKey=baseline&&baseline.keys[pos];
+      let prior=null,previousValues=null;
+      if(priorKey){prior=await db.productPages.get(priorKey);if(prior){
+        if(prior.__ucProductPage!=='v1')throw new Error('Повреждена прежняя gzip-страница товаров');
+        previousValues=BrowserPageCodec.values(prior,'values');
+      }}
+      let key,stored;
+      if(prior&&baseline.lastIds[pos]!==undefined&&Dexie.cmp(baseline.lastIds[pos],values[values.length-1].id)===0&&StorageCtl.same(values,previousValues)){
+        key=priorKey;stored=prior;reusedPages++;
+      }else{
+        key=['products',generation,pos];stored=BrowserPageCodec.record({id:key,__ucProductPage:'v1'},values,'values');
+        await db.transaction('rw',db.productPages,db.meta,async()=>{
+          await StorageCtl.assertCatalogFresh();await db.productPages.put(stored);
+        });
+        created.push(key);newPages++;
+      }
+      keys.push(key);lastIds.push(values[values.length-1].id);written+=values.length;
+      rawBytes+=Number.isSafeInteger(stored.rawBytes)?stored.rawBytes:StorageCtl.recordBytes(values);
+      storedBytes+=stored.payload&&Number.isFinite(stored.payload.byteLength)?stored.payload.byteLength:StorageCtl.recordBytes(stored.values);
+      if(typeof Prog!=='undefined')Prog.msg('IndexedDB · gzip-товары: '+written+' / '+rows.length);
+      clearValues();await new Promise(resolve=>setTimeout(resolve,0));
+    };
+    try{
+      for(const row of ordered){
+        const value=withId(row),size=StorageCtl.recordBytes(value);
+        if(values.length&&(values.length>=this.BATCH||bytes+size>this.PAGE_BYTES))await flush();
+        values.push(value);bytes+=size;
+      }
+      await flush();
+      if(written!==rows.length)throw new Error('Число подготовленных gzip-строк не совпадает с каталогом');
+      const next={format:'pages-v1',count:rows.length,pageSize:this.BATCH,keys,lastIds,rawBytes,storedBytes};
+      let committedCatalog;
+      await db.transaction('rw',db.products,db.products_stage,db.productPages,db.meta,async()=>{
+        await StorageCtl.assertCatalogFresh();
+        if(!StorageCtl.same(await db.meta.get(this.KEY),baselineRecord))throw new Error('Gzip-поколение товаров изменилось другой вкладкой');
+        if(await db.products_stage.count()||await db.meta.get('stageOwner'))throw new Error('Есть незавершённый черновик товаров; сначала решите его судьбу в «Хранилище и квота»');
+        committedCatalog=StorageCtl.catalogValue(rows.length,catFp(rows).fp);
+        await db.meta.put({key:this.KEY,value:next});
+        await db.meta.put({key:'catalog',value:committedCatalog});
+        await db.meta.put({key:'custom',value:S.custom});
+        await db.meta.put({key:'settings',value:{...S.settings,lastPersistError:''}});
+        await db.meta.put({key:'tariffs',value:S.tariffs});
+        await db.meta.delete('incomplete');
+      });
+      published=true;StorageCtl.acceptCatalog(committedCatalog);
+      S._cacheLastWrite={mode:'paged',count:rows.length,written:rows.length,deleted:0,
+        partial:Array.isArray(options.changedList)&&options.changedList.length>0&&options.changedList.length<rows.length,
+        pages:keys.length,newPages,reusedPages,rawBytes,bytes:storedBytes};
+      // A checkpoint owns the old generation until commit/restore. Outside an
+      // Apply, garbage collection is safe only while no new writer has appeared.
+      if(typeof BrowserApplyCheckpoint==='undefined'||!BrowserApplyCheckpoint.owner)await this.collectGarbage();
+      return true;
+    }catch(error){
+      if(!published)for(let i=0;i<created.length;i+=100){
+        try{await db.productPages.bulkDelete(created.slice(i,i+100));}catch(cleanup){console.warn('[UC] очистка неопубликованных gzip-страниц товаров',cleanup);break;}
+      }
+      throw error;
+    }
+  },
+  async collectGarbage() {
+    if(typeof BrowserApplyCheckpoint!=='undefined'&&BrowserApplyCheckpoint.owner)return false;
+    const record=await db.meta.get(this.KEY),pointer=this.pointerRecord(record);if(!pointer)return false;
+    const keep=new Set(pointer.keys.map(key=>JSON.stringify(key)));
+    // Legacy rows and the page pointer may coexist only after a crash between
+    // publication and this cleanup. The pointer wins; never delete page data.
+    await db.transaction('rw',db.products,db.meta,async()=>{
+      if(StorageCtl.same(await db.meta.get(this.KEY),record)&&!(typeof BrowserApplyCheckpoint!=='undefined'&&BrowserApplyCheckpoint.owner))await db.products.clear();
+    });
+    let last;
+    for(;;){
+      const result=await db.transaction('rw',db.productPages,db.meta,async()=>{
+        if(!StorageCtl.same(await db.meta.get(this.KEY),record)||(typeof BrowserApplyCheckpoint!=='undefined'&&BrowserApplyCheckpoint.owner))return null;
+        const ids=await(last===undefined?db.productPages.orderBy(':id'):db.productPages.where(':id').above(last)).limit(100).primaryKeys();
+        await db.productPages.bulkDelete(ids.filter(id=>!keep.has(JSON.stringify(id))));return ids;
+      });
+      if(!result||!result.length)break;last=result[result.length-1];await new Promise(resolve=>setTimeout(resolve,0));
+    }
+    return true;
+  }
+};
+
 const BrowserApplyCheckpoint = {
   KEY:'browserApplyCheckpoint', owner:null, BATCH:1000, PAGE_BYTES:512*1024,
   /* Сколько строк читать за одну транзакцию: память окна ограничена
@@ -30666,6 +31289,14 @@ const BrowserApplyCheckpoint = {
     }
     if(values.length)yield values;
   },
+  storedPage(table,pos,values) {
+    return BrowserPageCodec.record({table,pos},values,'values');
+  },
+  pageValues(page) {
+    const values=BrowserPageCodec.values(page,'values');
+    if(!Array.isArray(values)||(page.count!==undefined&&(!Number.isSafeInteger(page.count)||page.count!==values.length)))throw new Error('Повреждена страница контрольной точки');
+    return values;
+  },
   TABLES:['products','products_stage','meta','cats','rules','excs','imports','hvcOe','hvcParts','hvcCross','hvcPrices'],
   async assertWriter() {
     const marker=await db.meta.get(this.KEY);
@@ -30679,7 +31310,7 @@ const BrowserApplyCheckpoint = {
       }
     });
   },
-  async begin() {
+  async begin(options={}) {
     if(S._volatileStorage)throw new Error('Без IndexedDB безопасное применение недоступно');
     if(this.owner)throw new Error('Контрольная точка уже используется');
     // Diagnostics are RAM-only. Do not write to the failing database, retry
@@ -30687,7 +31318,9 @@ const BrowserApplyCheckpoint = {
     const context={database:db.name||'catalog',operation:'freshness',table:'meta',position:0,pageRows:0,completedRows:0,appVersion:typeof APP_VERSION==='undefined'?'unknown':APP_VERSION};
     const step=(operation,table,position=0,pageRows=0)=>Object.assign(context,{operation,table,position,pageRows});
     this.lastFailure=null;
+    let productPointer=null;
     try{
+      if(typeof StorageCtl.preflightApply==='function')await StorageCtl.preflightApply({inputRows:options.inputRows??((S.pending&&S.pending.body&&S.pending.body.length)||0),sourceId:options.sourceId||(S.pending&&S.pending.sourceId)||''});
       // Complete this tab's own saves before checking for an external writer.
       // The baseline save below includes any cancelled debounced edits.
       if(typeof _cancelPersistSoon==='function')_cancelPersistSoon();
@@ -30699,6 +31332,7 @@ const BrowserApplyCheckpoint = {
         const e=new Error(S._catalogConflict?'Импорт не начат: сохранённая ревизия каталога отличается от этой вкладки. Откройте актуальную копию в новой вкладке.':'Не удалось сохранить исходное состояние перед импортом');
         if(S._catalogConflict)e.name='CatalogConflictError';throw e;
       }
+      productPointer=await BrowserProductStore.pointer();
       const owner=uid('apply');this.owner=owner;
       step('reserve-marker','meta');
       await db.transaction('rw',db.meta,db.applyUndo,async()=>{
@@ -30708,6 +31342,7 @@ const BrowserApplyCheckpoint = {
       });
       const counts={},pageCounts={};
       for(const name of this.TABLES){
+        if(name==='products'&&productPointer){counts[name]=0;pageCounts[name]=0;continue;}
         const table=db.table(name),key=table.schema.primKey.keyPath;let last,total=0,pages=0;
         for(;;){
           if(typeof UCCancel!=='undefined')UCCancel.check();
@@ -30726,7 +31361,7 @@ const BrowserApplyCheckpoint = {
             const rows=await(last===undefined?table.orderBy(':id'):table.where(':id').above(last)).limit(this.WRITE_BATCH).toArray();
             for(const values of this.pages(name==='meta'?rows.filter(r=>r.key!==this.KEY&&r.key!=='browserApplyRestoreReceipt'):rows)){
               step('write-backup',name,total,values.length);
-              await db.applyUndo.bulkAdd([{table:name,pos:total,values}]);
+              await db.applyUndo.bulkAdd([this.storedPage(name,total,values)]);
               total+=values.length;pages++;context.completedRows+=values.length;
             }
             return rows.length?{last:rows[rows.length-1][key]}:null;
@@ -30741,7 +31376,8 @@ const BrowserApplyCheckpoint = {
       await db.transaction('rw',db.meta,async()=>{
         const marker=await db.meta.get(this.KEY);if(marker?.value.owner!==owner||!marker.value.preparing)throw new Error('Контрольная точка изменена');
         await StorageCtl.assertCatalogFresh();
-        await db.meta.put({key:this.KEY,value:{owner,created:Date.now(),counts,pageCounts,storage:'pages-v2',pageSize:this.BATCH}});
+        await db.meta.put({key:this.KEY,value:{owner,created:Date.now(),counts,pageCounts,storage:'pages-v2',pageSize:this.BATCH,
+          ...(productPointer?{productMode:'cow-pages-v1',productCount:productPointer.count}:{})}});
       });
       return owner;
     }catch(e){
@@ -30765,20 +31401,24 @@ const BrowserApplyCheckpoint = {
     }
   },
   async commit(owner) {
+    let cow=false;
     await db.transaction('rw',db.meta,db.applyUndo,async()=>{
       const m=await db.meta.get(this.KEY);if(!m||m.value.owner!==owner)throw new Error('Контрольная точка импорта изменилась');
+      cow=m.value.productMode==='cow-pages-v1';
       await db.meta.delete(this.KEY);await db.applyUndo.clear();
     });
     this.owner=null;
+    if(cow)try{await BrowserProductStore.collectGarbage();}catch(e){console.warn('[UC] отложена очистка прежних gzip-страниц товаров',e);}
   },
   async restore(owner) {
     await BrowserImportIO.run(db,()=>this.restoreAtomic(owner),{label:'Восстановление контрольной точки',recovery:true});
     this.owner=null;
+    try{await BrowserProductStore.collectGarbage();}catch(e){console.warn('[UC] отложена очистка gzip-страниц после отката',e);}
   },
   async restoreAtomic(owner) {
     // Clearing the target and replaying the backup are ONE transaction. A
     // failed restore leaves both the pre-restore DB and the undo checkpoint.
-    await db.transaction('rw',[...this.TABLES.map(n=>db.table(n)),db.applyUndo],async()=>{
+    await db.transaction('rw',[...this.TABLES.map(n=>db.table(n)),db.applyUndo,...(db.productPages?[db.productPages]:[])],async()=>{
       const m=await db.meta.get(this.KEY);
       if(!m){
         const receipt=await db.meta.get('browserApplyRestoreReceipt');
@@ -30790,20 +31430,23 @@ const BrowserApplyCheckpoint = {
       if(m.value.preparing)throw new Error('Контрольная копия ещё не подготовлена; восстановление запрещено');
       const variable=m.value.storage==='pages-v2',packed=variable||m.value.storage==='pages-v1';
       if(m.value.storage!==undefined&&!packed)throw new Error('Неизвестный формат контрольной точки');
-      const batch=packed?m.value.pageSize:this.BATCH;
+      const batch=packed?m.value.pageSize:this.BATCH,cow=m.value.productMode==='cow-pages-v1';
       if(!Number.isSafeInteger(batch)||batch<1||batch>1000)throw new Error('Повреждён размер страницы контрольной точки');
+      if(m.value.productMode!==undefined&&!cow)throw new Error('Неизвестный формат gzip-контрольной точки товаров');
       for(const name of this.TABLES){
         const count=m.value.counts[name];
         if(!Number.isSafeInteger(count)||count<0||await db.applyUndo.where('table').equals(name).count()!==(variable?m.value.pageCounts?.[name]:packed?Math.ceil(count/batch):count))throw new Error('Неполная контрольная точка: '+name);
       }
       for(const name of this.TABLES){
+        if(name==='products'&&cow)continue; // meta below restores the exact old COW pointer
         const table=db.table(name),count=m.value.counts[name];await table.clear();
         for(let pos=0;pos<count;){
           let values;
           if(packed){
             const page=await db.applyUndo.where('[table+pos]').equals([name,pos]).first();
-            if(!page||!Array.isArray(page.values)||(variable?(!page.values.length||page.values.length>Math.min(batch,count-pos)):page.values.length!==Math.min(batch,count-pos)))throw new Error('Повреждена контрольная точка: '+name);
-            values=page.values;
+            if(!page)throw new Error('Повреждена контрольная точка: '+name);
+            try{values=this.pageValues(page);}catch(error){const failure=new Error('Повреждена контрольная точка: '+name);failure.cause=error;throw failure;}
+            if(variable?(!values.length||values.length>Math.min(batch,count-pos)):values.length!==Math.min(batch,count-pos))throw new Error('Повреждена контрольная точка: '+name);
           }else{
             // Crash recovery for checkpoints written before packed pages.
             const rows=await db.applyUndo.where('[table+pos]').between([name,pos],[name,Math.min(pos+batch,count)],true,false).toArray();
@@ -30812,6 +31455,21 @@ const BrowserApplyCheckpoint = {
           }
           await table.bulkAdd(values);pos+=values.length;
         }
+      }
+      if(cow){
+        const restored=await BrowserProductStore.pointer();
+        if(!restored||restored.count!==m.value.productCount)throw new Error('Gzip-указатель исходного каталога не восстановлен');
+        let logical=0,previous;
+        for(let pos=0;pos<restored.keys.length;pos++){
+          const {values}=await BrowserProductStore.readPage(restored,pos);logical+=values.length;
+          for(const row of values){
+            if(!row||row.id===undefined||row.id===null||(previous!==undefined&&Dexie.cmp(previous,row.id)>=0))throw new Error('Повреждены ID восстановленного gzip-каталога');
+            previous=row.id;
+          }
+          if(previous===undefined||Dexie.cmp(previous,restored.lastIds[pos])!==0)throw new Error('Не совпал ID восстановленной gzip-страницы');
+          if(logical>restored.count)throw new Error('Восстановленный gzip-каталог содержит лишние строки');
+        }
+        if(logical!==restored.count)throw new Error('Восстановленный gzip-каталог неполон');
       }
       await db.meta.delete(this.KEY);await db.applyUndo.clear();
       await db.meta.put({key:'browserApplyRestoreReceipt',value:{owner,catalog:JSON.stringify(await db.meta.get('catalog')||null)}});
@@ -31054,6 +31712,61 @@ const BrowserImportSources = {
     }
     return bytes;
   },
+  /* v12.9.178: сырые страницы источников были самой большой дублирующей
+     копией CSV/XLSX в IndexedDB. Храним gzip(JSON UTF-8), если браузер это
+     умеет и сжатие действительно уменьшает страницу. Старые pages-v1 и
+     несжатые страницы остаются читаемыми; схема БД не меняется. */
+  compressionAvailable() {
+    return typeof CompressionStream==='function'&&typeof DecompressionStream==='function'&&
+      typeof TextEncoder==='function'&&typeof TextDecoder==='function'&&typeof Blob==='function';
+  },
+  async pageStream(bytes,Transformer) {
+    const stream=new Blob([bytes]).stream().pipeThrough(new Transformer('gzip')),reader=stream.getReader(),chunks=[];
+    let length=0;
+    for(;;){const part=await reader.read();if(part.done)break;chunks.push(part.value);length+=part.value.byteLength;}
+    const out=new Uint8Array(length);let offset=0;
+    for(const part of chunks){out.set(part,offset);offset+=part.byteLength;}
+    return out.buffer;
+  },
+  pageJson(cells) {
+    /* JSON здесь используется только для значений, которые он восстанавливает
+       точно. Date, undefined, NaN/Infinity и -0 идут в прежнем structured-clone
+       формате, а не превращаются молча в строки, null или 0. */
+    for(const row of cells){
+      if(!Array.isArray(row))return null;
+      for(const value of row){
+        if(value===null||typeof value==='string'||typeof value==='boolean')continue;
+        if(typeof value==='number'&&Number.isFinite(value)&&!Object.is(value,-0))continue;
+        return null;
+      }
+    }
+    return JSON.stringify(cells);
+  },
+  async packPage(id,start,cells) {
+    const plain={source:id,start,cells};
+    if(!this.compressionAvailable())return plain;
+    const json=this.pageJson(cells);if(json===null)return plain;
+    const raw=new TextEncoder().encode(json);let payload;
+    try{payload=await this.pageStream(raw,CompressionStream);}
+    catch(error){
+      /* Сжатие — оптимизация, а не новое условие работоспособности импорта. */
+      if(!this._compressionWarned){this._compressionWarned=true;console.warn('[UC] gzip страниц источников недоступен; используется обычная запись:',error);}
+      return plain;
+    }
+    if(payload.byteLength>=raw.byteLength)return plain;
+    return {source:id,start,count:cells.length,encoding:'gzip-json-v1',rawBytes:raw.byteLength,payload};
+  },
+  async unpackPage(page) {
+    if(Array.isArray(page?.cells)&&!page.encoding)return page.cells;
+    if(page?.encoding!=='gzip-json-v1'||page.payload==null)throw new Error('Неизвестное содержимое страницы источника');
+    if(typeof DecompressionStream!=='function'){
+      const error=new Error('Для чтения сжатого источника нужен браузер с DecompressionStream. Обновите браузер; исходная страница не удалена.');
+      error.name='SourceCompressionSupportError';throw error;
+    }
+    const bytes=await this.pageStream(page.payload,DecompressionStream);
+    if(page.rawBytes!==undefined&&(!Number.isSafeInteger(page.rawBytes)||bytes.byteLength!==page.rawBytes))throw new Error('Размер распакованной страницы не совпадает');
+    return JSON.parse(new TextDecoder().decode(bytes));
+  },
   async page(id,start,count=this.BATCH) {
     return BrowserImportIO.run(this.database(),()=>this.readPage(id,start,count),{label:'Чтение исходной таблицы'});
   },
@@ -31062,16 +31775,23 @@ const BrowserImportSources = {
     const invalid=()=>new Error('Источник IndexedDB повреждён или удалён; применение остановлено');
     if(!meta||!['ready','applied'].includes(meta.status)||!Number.isSafeInteger(meta.total)||meta.total<0||!Number.isSafeInteger(start)||!Number.isSafeInteger(count)||start<0||count<0||!Number.isSafeInteger(end)||end>meta.total)throw invalid();
     if(!count)return [];
-    if(meta.storage==='pages-v1'){
+    if(meta.storage==='pages-v1'||meta.storage==='pages-v2'){
       const first=await d.rowPages.where('[source+start]').between([id,0],[id,start],true,true).last();
       if(!first)throw invalid();
       const pages=await d.rowPages.where('[source+start]').between([id,first.start],[id,end],true,false).toArray();
       const rows=[];let expected=first.start;
       for(const page of pages){
-        if(page.start!==expected||!Array.isArray(page.cells)||!page.cells.length||page.cells.length>this.BATCH)throw invalid();
-        for(const row of page.cells)if(!Array.isArray(row))throw invalid();
-        expected+=page.cells.length;if(expected>meta.total)throw invalid();
-        rows.push(...page.cells.slice(Math.max(0,start-page.start),Math.min(page.cells.length,end-page.start)));
+        let cells;
+        try{cells=await this.unpackPage(page);}
+        catch(error){
+          if(error?.name==='SourceCompressionSupportError')throw error;
+          const failure=invalid();failure.cause=error;throw failure;
+        }
+        if(page.start!==expected||!Array.isArray(cells)||!cells.length||cells.length>this.BATCH||
+          (page.count!==undefined&&(!Number.isSafeInteger(page.count)||page.count!==cells.length)))throw invalid();
+        for(const row of cells)if(!Array.isArray(row))throw invalid();
+        expected+=cells.length;if(expected>meta.total)throw invalid();
+        rows.push(...cells.slice(Math.max(0,start-page.start),Math.min(cells.length,end-page.start)));
       }
       if(expected<end||rows.length!==count)throw invalid();return rows;
     }
@@ -31102,9 +31822,9 @@ const BrowserImportSources = {
   },
   async stage(file) {
     if(PyEngine.processingMode()!=='browser')throw new Error('Таблицы источников IndexedDB доступны только в браузерном режиме');
-    const d=this.database(),id=uid('source'),created=Date.now();
+    const d=this.database(),id=uid('source'),created=Date.now(),pageStorage=this.compressionAvailable()?'pages-v2':'pages-v1';
     let phase='sources.add',registered=false;
-    const prefix=[],preview=[],numericCounts=[];let headers=null,buffer=[],total=0,written=0;
+    const prefix=[],preview=[],numericCounts=[];let headers=null,buffer=[],total=0,written=0,rawBytes=0,storedBytes=0;
     const consume=row=>{
       /* v12.9.171: прежнее выражение !row.some(v => String(v ?? '').trim() !== '')
          оставлено как есть.
@@ -31141,7 +31861,9 @@ const BrowserImportSources = {
           if(count&&(size+bytes>512*1024||count>=this.BATCH))break;
           size+=bytes;count++;
         }
-        const batch=buffer.splice(0,count);phase='rowPages.add';await d.rowPages.add({source:id,start:written,cells:batch});written+=batch.length;phase='parse';this.check();
+        const batch=buffer.splice(0,count);phase='rowPages.add';const page=await this.packPage(id,written,batch);await d.rowPages.add(page);
+        rawBytes+=page.rawBytes||batch.reduce((sum,row)=>sum+this.rowBytes(row),0);storedBytes+=page.payload?.byteLength||StorageCtl.recordBytes(page.values);
+        written+=batch.length;phase='parse';this.check();
       }
       if(typeof Prog!=='undefined')Prog.msg('IndexedDB: сохранено '+total+' строк источника');
     };
@@ -31161,7 +31883,7 @@ const BrowserImportSources = {
         await this.xlsx(file,async batch=>{for(const row of batch){consume(row);if(!headers&&prefix.length>=9)header();}await flush();});
       }
       header();await flush();
-      const s={id,file:file.name,status:'ready',created,total,headers,numericCounts,storage:'pages-v1'};
+      const s={id,file:file.name,status:'ready',created,total,headers,numericCounts,storage:pageStorage,rawBytes,storedBytes};
       phase='sources.put';await d.sources.put(s);this.lastFailure=null;return {...s,preview};
     }catch(e){
       // Record the failing operation BEFORE cleanup; never blame the CSV for
@@ -31237,21 +31959,28 @@ const BrowserImportSources = {
     console.error('[UC] индекс ключей',reason,context);
     return error;
   },
+  storedKeyPage(run,records) {
+    return BrowserPageCodec.record({run,first:records[0].key},records,'records');
+  },
   validateKeyPage(page) {
-    if(!page||!Array.isArray(page.records)||!page.records.length||page.records.length>this.BATCH||page.first!==page.records[0]?.key)throw this.keyIndexError('неверная страница или запись',{run:page?.run,first:page?.first,records:page?.records?.length});
+    const context={run:page?.run,first:page?.first,records:page?.records?.length??page?.count};let records;
+    try{records=BrowserPageCodec.values(page,'records');}catch(error){throw this.keyIndexError('неверная страница или запись',context);}
+    if(!Array.isArray(records)||!records.length||records.length>this.BATCH||page.first!==records[0]?.key||
+      (page.count!==undefined&&(!Number.isSafeInteger(page.count)||page.count!==records.length)))throw this.keyIndexError('неверная страница или запись',context);
     let previous;
-    for(const row of page.records){
-      if(!row||typeof row.key!=='string'||typeof row.conflict!=='boolean'||(previous!==undefined&&previous>=row.key))throw this.keyIndexError('неверная страница или запись',{run:page?.run,first:page?.first,records:page?.records?.length});
+    for(const row of records){
+      if(!row||typeof row.key!=='string'||typeof row.conflict!=='boolean'||(previous!==undefined&&previous>=row.key))throw this.keyIndexError('неверная страница или запись',context);
       previous=row.key;
     }
-    return page;
+    // Не держим одновременно payload и декодированные записи в LRU-кэше.
+    return page.encoding?{run:page.run,first:page.first,records}:page;
   },
   async keyNeighbors(run,key) {
     const table=this.database().keyPages;
-    const before=await table.where('[run+first]').between([run],[run,key],true,true).last();
-    if(before)this.validateKeyPage(before);
-    const after=await table.where('[run+first]').between(before?[run,before.first]:[run],[run,Dexie.maxKey],!before,true).first();
-    if(after)this.validateKeyPage(after);
+    let before=await table.where('[run+first]').between([run],[run,key],true,true).last();
+    if(before)before=this.validateKeyPage(before);
+    let after=await table.where('[run+first]').between(before?[run,before.first]:[run],[run,Dexie.maxKey],!before,true).first();
+    if(after)after=this.validateKeyPage(after);
     if(before&&after&&before.records[before.records.length-1].key>=after.first)throw new Error('Страницы индекса перекрываются');
     return {before,after};
   },
@@ -31265,7 +31994,7 @@ const BrowserImportSources = {
     await d.transaction('rw',table,async()=>{
       if(highKey===undefined||incoming[0].key>highKey){
         // Strictly new upper interval; incoming is already unique and bounded.
-        await table.add({run,first:incoming[0].key,records:incoming});return;
+        await table.add(this.storedKeyPage(run,incoming));return;
       }
       let offset=0;
       while(offset<incoming.length){
@@ -31276,7 +32005,7 @@ const BrowserImportSources = {
         const records=[...merged.values()].sort((a,b)=>a.key<b.key?-1:a.key>b.key?1:0);
         if(before)await table.delete([run,before.first]);
         const pages=[];
-        for(let start=0;start<records.length;start+=this.BATCH){const part=records.slice(start,start+this.BATCH);pages.push({run,first:part[0].key,records:part});}
+        for(let start=0;start<records.length;start+=this.BATCH){const part=records.slice(start,start+this.BATCH);pages.push(this.storedKeyPage(run,part));}
         await table.bulkAdd(pages);
       }
     });
@@ -31302,8 +32031,8 @@ const BrowserImportSources = {
         if(cached){this._keyPageCache.delete(id);this._keyPageCache.set(id,cached);pages.set(first,cached.page);}else missing.push(first);
       }
       const loaded=await table.bulkGet(missing.map(first=>[run,first]));
-      loaded.forEach((page,i)=>{
-        this.validateKeyPage(page);if(page.first!==missing[i])throw this.keyIndexError('неверная страница или запись',{run:page?.run,first:page?.first,records:page?.records?.length});
+      loaded.forEach((stored,i)=>{
+        const page=this.validateKeyPage(stored);if(page.first!==missing[i])throw this.keyIndexError('неверная страница или запись',{run:page?.run,first:page?.first,records:page?.records?.length});
         pages.set(page.first,page);
         const bytes=page.records.reduce((n,r)=>n+96+2*(r.key.length+(r.brand?.length||0)+(r.signature?.length||0)),0);
         if(bytes<=32*1048576){this._keyPageCache.set(JSON.stringify([run,page.first]),{run,page,bytes});this._keyCacheBytes+=bytes;}
@@ -31330,9 +32059,9 @@ const BrowserImportSources = {
     const advance=async state=>{
       if(state.pos<state.records.length||state.done)return;
       this.check();
-      const page=await table.where('[run+first]').between(state.last===undefined?[state.id]:[state.id,state.last],[state.id,Dexie.maxKey],state.last===undefined,true).first();
+      let page=await table.where('[run+first]').between(state.last===undefined?[state.id]:[state.id,state.last],[state.id,Dexie.maxKey],state.last===undefined,true).first();
       if(!page){state.done=true;state.records=[];return;}
-      this.validateKeyPage(page);
+      page=this.validateKeyPage(page);
       if(state.lastKey!==undefined&&state.lastKey>=page.first)throw new Error('Страницы индекса перекрываются');
       state.last=page.first;state.lastKey=page.records[page.records.length-1].key;state.records=page.records;state.pos=0;
     };
@@ -31341,7 +32070,7 @@ const BrowserImportSources = {
       let records=[],pages=[],pending=null,emitted=0;
       const flush=async()=>{if(pages.length){this.check();await table.bulkAdd(pages);pages=[];}};
       const emit=item=>{
-        records.push(item);if(records.length===this.BATCH){pages.push({run:destination,first:records[0].key,records});records=[];}
+        records.push(item);if(records.length===this.BATCH){pages.push(this.storedKeyPage(destination,records));records=[];}
       };
       for(;;){
         this.check();let selected=null;
@@ -31359,7 +32088,7 @@ const BrowserImportSources = {
         if(++emitted%16000===0)progress('слияние индекса: '+emitted+' ключей текущей группы');
       }
       if(pending)emit(pending);
-      if(records.length)pages.push({run:destination,first:records[0].key,records});
+      if(records.length)pages.push(this.storedKeyPage(destination,records));
       await flush();
     };
     try{
@@ -31373,7 +32102,7 @@ const BrowserImportSources = {
         const id=nextRun();runs.push(id);
         for(let off=0;off<records.length;off+=this.BATCH){
           const part=records.slice(off,off+this.BATCH);
-          stagedPages.push({run:id,first:part[0].key,records:part});
+          stagedPages.push(this.storedKeyPage(id,part));
           if(stagedPages.length>=16)await flushStaged();
         }
         await flushStaged();
@@ -31425,8 +32154,8 @@ const BrowserImportSources = {
       const pages=await table.where('[run+first]').between(before?[run,before.first]:[run],[run,Dexie.maxKey],true,true).limit(33).toArray();
       const boundary=pages.length===33?pages[32].first:null;
       let previous;
-      for(const page of pages){
-        this.validateKeyPage(page);
+      for(let i=0;i<pages.length;i++){
+        const page=this.validateKeyPage(pages[i]);pages[i]=page;
         if(previous!==undefined&&previous>=page.first)throw new Error('Страницы индекса перекрываются');
         previous=page.records[page.records.length-1].key;
       }
@@ -31537,10 +32266,26 @@ const BrowserImportSources = {
       await d.rows.where('source').equals(id).delete();await d.rowPages.where('source').equals(id).delete();await d.sources.delete(id);
     });
   },
+  async cleanupApplied() {
+    return this.exclusive(async()=>{
+      if(PyEngine.processingMode()!=='browser')throw new Error('Источники браузера недоступны в SQL-режиме');
+      const current=typeof S!=='undefined'?S.pending?.sourceId:null,d=this.database();
+      const applied=await d.sources.where('status').equals('applied').toArray();
+      const candidates=applied.filter(s=>s.id!==current&&!this.active.has(s.id)),skipped=applied.length-candidates.length;
+      if(!candidates.length)return {removed:0,rows:0,skipped,cancelled:false};
+      const rows=candidates.reduce((sum,s)=>sum+(Number.isSafeInteger(s.total)?s.total:0),0);
+      const message='Удалить применённые исходные таблицы: '+candidates.length+' шт., '+rows+' строк?\n\n'+
+        'Их нельзя будет открыть повторно без исходного файла. Товары, каталог и уже применённые результаты обогащения останутся без изменений.'+
+        (skipped?'\n\nТекущий открытый/активный источник не удаляется: '+skipped+' шт.':'');
+      if(!confirm(message))return {removed:0,rows:0,skipped,cancelled:true};
+      for(const source of candidates)await this._remove(source.id);
+      return {removed:candidates.length,rows,skipped,cancelled:false};
+    });
+  },
   async show() {
     if(PyEngine.processingMode()!=='browser'){Toast.warn('Источники браузера','Переключитесь в браузерный режим; SQL не использует эти таблицы.');return;}
     const sources=await this.database().sources.orderBy('created').reverse().toArray(),box=$('#browserSourcesList');
-    box.innerHTML=sources.map(s=>`<div style="padding:10px;border-bottom:1px solid var(--line)"><b>${esc(s.file)}</b> · ${fmt(s.total)} строк · ${esc(s.status)}
+    box.innerHTML=sources.map(s=>`<div style="padding:10px;border-bottom:1px solid var(--line)"><b>${esc(s.file)}</b> · ${fmt(s.total)} строк · ${esc(s.status)}${s.storage==='pages-v2'?' · gzip':''}
       ${['ready','applied'].includes(s.status)?`<button type="button" class="btn sm" data-source-open="${esc(s.id)}">Открыть маппинг</button>`:''}
       <button type="button" class="btn sm gh" data-source-delete="${esc(s.id)}">Удалить источник</button></div>`).join('')||'Нет сохранённых источников';
     box.onclick=async e=>{try{
@@ -31548,6 +32293,15 @@ const BrowserImportSources = {
       if(open){const s=await this.source(open.dataset.sourceOpen);$('#mBrowserSources').classList.remove('on');await Import.read({name:s.file},s.id);}
       if(del&&confirm('Удалить только исходную таблицу? Каталог и результаты обогащения останутся.')){await this.remove(del.dataset.sourceDelete);await this.show();}
     }catch(error){Toast.err('Источник',storageErrorText(error));}};
+    const clean=$('#browserSourcesCleanApplied');
+    if(clean){
+      clean.disabled=!sources.some(s=>s.status==='applied');
+      clean.onclick=async()=>{try{
+        const result=await this.cleanupApplied();
+        if(!result.cancelled)Toast.ok('Применённые источники удалены',result.removed?'Удалено таблиц: '+result.removed+'. Каталог и результаты обогащения не изменены.':'Нет применённых источников, доступных для удаления.');
+        await this.show();
+      }catch(error){Toast.err('Очистка источников',storageErrorText(error));}};
+    }
     modal('#mBrowserSources');
   }
 };
@@ -32021,7 +32775,12 @@ const Import = {
   pick() {
     const inp = document.createElement('input');
     inp.type = 'file'; inp.accept = PyEngine.processingMode()==='sql'?'.xlsx,.csv,.zip':'.xlsx,.xls,.csv,.ods'; inp.multiple = false;
-    inp.onchange = async () => { const f=inp.files && inp.files[0]; if (f) try{await Import.read(f);}catch(error){if(!error?._ucShown)Toast.err('Чтение файла',storageErrorText(error));} };
+    inp.onchange = async () => { const f=inp.files && inp.files[0]; if (f) try{await Import.read(f);}catch(error){
+      if(!error?._ucShown){
+        const cleanup=error?._ucImportStorage?.operation==='rowPages.add'?' Сначала сохраните резервную копию. Затем освободите место: «Хранилище и квота» → «Удалить применённые источники» и «Удалить временные файлы выгрузок». Если места достаточно, проверьте диск и профиль браузера; не повторяйте запись подряд.':'';
+        Toast.err('Чтение файла',storageErrorText(error)+cleanup);
+      }
+    } };
     inp.click();
   },
   demo() {
@@ -32521,7 +33280,13 @@ const Import = {
       /* v12.9.62: накопитель OE по строке. Раньше каждая строка файла кроссов
          заново разбирала уже собранный список (mergeCodeLists), и для артикула
          с 3 000 OE это давало O(n²): 71,8 с на этапе «строки файла». */
-      const oeAcc = new Map();
+      /* Для уникальных SKU не держим второй Set всех OE до конца файла.
+         Постоянный аккумулятор создаётся лишь со ВТОРОГО появления той же
+         строки; первое дополнение выполняется одноразовым слиянием. Так
+         повторы с тысячами OE остаются линейными, а 1M уникальных SKU не
+         получают 1M лишних Set/объектов-аккумуляторов. */
+      let oeAcc = new WeakMap();
+      const oeFirst = new WeakSet();
       const visibilityUpdates = [];
       const ambiguousProtected = [];
       if(catalogLookup)await catalogLookup.protectDuplicates(ambiguousProtected);
@@ -32713,21 +33478,31 @@ const Import = {
               if (rawOeCell) { p.oeSource = rawOeCell; rawOeInputs.push(rawOeCell); }
               /* Повторяющиеся строки одной СВЯЗКИ Артикул+Бренд с разными OE не
                  перезаписывают поле, а накапливают уникальный список: OE1 / OE2 / OE3. */
-              let acc = oeAcc.get(p);
-              if (!acc) {
+              const oeSep = OE_DELIMITERS[oeMode()].join;
+              let acc = oeAcc.get(p), oeAdded = false;
+              if (!oeFirst.has(p)) {
+                /* Первое появление SKU в файле: постоянный Set не нужен. */
                 const seen = new Set(), list = [];
                 for (const code of codeList(p.oe_numbers || '')) { const k = normArticle(code); if (!k || seen.has(k)) continue; seen.add(k); list.push(code); }
-                acc = { seen, joined: list.join(OE_DELIMITERS[oeMode()].join) };
-                oeAcc.set(p, acc);
+                for (const code of codeList(String(val == null ? '' : val))) {
+                  const k = normArticle(code); if (!k || seen.has(k)) continue;
+                  seen.add(k); list.push(code); oeAdded = true;
+                }
+                if (oeAdded) { const joined = list.join(oeSep); p.oe_numbers = joined; p.oe_list = joined; }
+                oeFirst.add(p);
+              } else {
+                if (!acc) {
+                  const seen = new Set(), list = [];
+                  for (const code of codeList(p.oe_numbers || '')) { const k = normArticle(code); if (!k || seen.has(k)) continue; seen.add(k); list.push(code); }
+                  acc = { seen, joined: list.join(oeSep) }; oeAcc.set(p, acc);
+                }
+                for (const code of codeList(String(val == null ? '' : val))) {
+                  const k = normArticle(code);
+                  if (!k || acc.seen.has(k)) continue;
+                  acc.seen.add(k); acc.joined = acc.joined ? acc.joined + oeSep + code : code; oeAdded = true;
+                }
+                if (oeAdded) { p.oe_numbers = acc.joined; p.oe_list = acc.joined; }
               }
-              const oeSep = OE_DELIMITERS[oeMode()].join;
-              let oeAdded = false;
-              for (const code of codeList(String(val == null ? '' : val))) {
-                const k = normArticle(code);
-                if (!k || acc.seen.has(k)) continue;
-                acc.seen.add(k); acc.joined = acc.joined ? acc.joined + oeSep + code : code; oeAdded = true;
-              }
-              if (oeAdded) { p.oe_numbers = acc.joined; p.oe_list = acc.joined; }
             } else if (cm.target) {
               // A matching update never rewrites the manufacturer's stored source SKU.
               if (cm.target === 'article' && existing) continue;
@@ -32880,7 +33655,7 @@ const Import = {
         }
         await Exp._yield();
       }
-      oeAcc.clear();sourceConflicts.clear();oeIdx?.clear();oeIdx=null;inputBatch=[];
+      oeAcc=null;sourceConflicts.clear();oeIdx?.clear();oeIdx=null;inputBatch=[];
       // Mark the first price completed only after its persistence succeeds.
       if (enrichOnlySkipped) {
         Prog.msg('обогащение только по текущему прайсу: ' + fmt(enrichOnlySkipped) + ' строк вне прайса пропущено, новых SKU не создавалось');
@@ -50497,7 +51272,7 @@ const SourceRegistry = {
   reset(list) {
     this._ids = new Map(); this._list = []; this._cache = new WeakMap(); this._next = 1;
     this._valIds = new WeakMap(); this._valMap = new Map(); this._valExact = new Map();
-    this._valKeyed = new Map(); this._valNext = 1;
+    this._valKeyed = new Map(); this._valNext = 1; this._expandedVals = new Map();
     for (const entry of (Array.isArray(list) ? list : [])) {
       if (!entry || typeof entry.id !== 'number' || !Array.isArray(entry.set)) continue;
       /* Содержимое набора (файл/дата) хранится вместе с набором — в одной записи
@@ -50612,12 +51387,20 @@ const SourceRegistry = {
   expand(id) {
     const entry = this._list.find(e => e.id === id) || null;
     if (!entry) return null;
-    this._valExact = this._valExact || new Map();
+    this._valExact = this._valExact || new Map(); this._expandedVals = this._expandedVals || new Map();
     const out = {};
     for (const f of entry.set) {
       const v = this._valExact.get(f[1]);
       if (!v) return null; /* содержимое не восстановить — лучше пусто, чем чужое */
-      out[f[0]] = v[1] === null ? { file: v[0], date: new Date(v[2]).toISOString() } : { file: v[0], date: v[1] };
+      let expanded = this._expandedVals.get(f[1]);
+      if (!expanded) {
+        expanded = v[1] === null ? { file: v[0], date: new Date(v[2]).toISOString() } : { file: v[0], date: v[1] };
+        this._expandedVals.set(f[1], expanded);
+      }
+      /* Контейнер остаётся отдельным для каждой строки: замена/удаление
+         _sources[field] ничего не меняет у соседнего SKU. Одинаковые значения
+         {file,date} разделяются так же, как importSource разделялся при Apply. */
+      out[f[0]] = expanded;
     }
     return out;
   },

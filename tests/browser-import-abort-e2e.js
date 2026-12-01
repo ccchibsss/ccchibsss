@@ -23,7 +23,7 @@ const {chromium:pw}=require('playwright-core'),chromium=require('@sparticuz/chro
    B.readConflicts=async function(...args){
     probe.reads++;sessionStorage.setItem('abortProbe',JSON.stringify(probe));
     if(mode==='key-repair'){
-     if(probe.reads===2){const table=this.database().keyPages,page=await table.where('run').equals(args[0]).first();delete page.records[0].conflict;await table.put(page);this.invalidateKeyIndex(args[0]);}
+     if(probe.reads===2){const table=this.database().keyPages,page=await table.where('run').equals(args[0]).first(),records=this.validateKeyPage(page).records;delete records[0].conflict;await table.put({run:page.run,first:page.first,records});this.invalidateKeyIndex(args[0]);}
      return read.apply(this,args);
     }
     if(probe.reads>=2&&(mode!=='transient'||probe.reads===2)){

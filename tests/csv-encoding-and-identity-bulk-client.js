@@ -62,7 +62,7 @@ assert(!withBom.text.includes('\uFEFF')&&!withBom.text.includes('\uFFFD'));
 assert(withBom.text.startsWith('артикул'));
 
 // --- identity index: one rebuild per import, not per batch ---
-const hvc=h.match(/const HVC = \{[\s\S]*?\n\};\n/)[0];
+const hvc=h.slice(h.indexOf('class BrowserCompactSetRef'),h.indexOf('\n};\n',h.indexOf('const HVC = {'))+3);
 const ctx={
   console,performance,S:{rows:[],settings:{enrichMode:'auto',enrichCatMode:'artbrand',enrichCols:{}},catalogVersion:1},
   normArticle:s=>String(s==null?'':s).toUpperCase().replace(/[^A-Z0-9А-ЯЁ]/g,''),

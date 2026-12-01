@@ -27,12 +27,13 @@ exports.start=async function(browser,page){
   if(stopped)return;
   const settleMs=Number(process.env.E2E_MEMORY_SETTLE_MS||0);if(settleMs>0)await new Promise(resolve=>setTimeout(resolve,settleMs));
   sample();const unforcedLast=samples.at(-1);stopped=true;clearInterval(timer);let forcedGc=null;
-  if(process.env.E2E_MEMORY_GC==='1'){const before=await session.send('Runtime.getHeapUsage');await session.send('HeapProfiler.collectGarbage');forcedGc={before,after:await session.send('Runtime.getHeapUsage'),...os()};}
+  if(process.env.E2E_MEMORY_GC==='1'){try{const before=await session.send('Runtime.getHeapUsage');await session.send('HeapProfiler.collectGarbage');forcedGc={before,after:await session.send('Runtime.getHeapUsage'),...os()};}catch(error){forcedGc={error:String(error&&error.message||error),...os()};}}
   await session.detach().catch(()=>{});
   const peak=key=>samples.reduce((best,s)=>s[key]!=null&&(!best||s[key]>best[key])?s:best,null);
   const heapPeak=samples.filter(s=>s.heap).reduce((best,s)=>!best||s.heap.usedSize>best.heap.usedSize?s:best,null);
   const summary={intervalMs:1000,elapsedMs:Date.now()-start,osSamples,heapSamples,chromiumRssPeak:peak('chromiumRssBytes'),chromiumPssPeak:peak('chromiumPssBytes'),jsHeapPeak:heapPeak,nodeRssPeakBytes:Math.max(...samples.map(s=>s.nodeRssBytes)),last:unforcedLast,forcedGc};
-  if(process.env.E2E_MEMORY_OUTPUT)fs.writeFileSync(process.env.E2E_MEMORY_OUTPUT,JSON.stringify({summary,samples},null,2));
+  const output=process.env.E2E_MEMORY_OUTPUT||process.env.E2E_MEMORY_JSON;
+  if(output)fs.writeFileSync(output,JSON.stringify({summary,samples},null,2));
   return summary;
  }};
 };

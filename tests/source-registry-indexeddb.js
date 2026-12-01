@@ -75,6 +75,14 @@ assert.equal(rows.length - kept.length, packed.length);
   let bad = 0;
   for (let i = 0; i < rows.length; i++) if (view(rows[i]._sources) !== view(loaded[i]._sources)) bad++;
   assert.equal(bad, 0, 'происхождение полей совпадает до и после записи');
+  assert.notStrictEqual(loaded[0]._sources, loaded[1]._sources, 'контейнеры строк остаются независимыми');
+  assert.strictEqual(loaded[0]._sources['Артикул'], loaded[1]._sources['Артикул'], 'одинаковые {file,date} разделяются в RAM');
+  assert.strictEqual(loaded[0]._sources['Артикул'], loaded[0]._sources['Цена'], 'повтор внутри набора тоже разделяется');
+  const sharedSource = loaded[1]._sources['Артикул'];
+  loaded[0]._sources['Артикул'] = { file: 'другой файл', date: price.date };
+  delete loaded[0]._sources['Цена'];
+  assert.strictEqual(loaded[1]._sources['Артикул'], sharedSource, 'замена поля одной строки не меняет другую');
+  assert.strictEqual(loaded[1]._sources['Цена'], sharedSource, 'удаление поля одной строки не меняет другую');
 
   /* Служебная запись маленькая: наборов единицы, а не по одному на строку. */
   assert(SR.snapshot().length <= 6, 'наборов в meta.catalog: ' + SR.snapshot().length);

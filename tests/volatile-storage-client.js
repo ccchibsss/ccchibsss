@@ -6,7 +6,7 @@ vm.createContext(c);
 const a=html.indexOf('function createVolatileDB()'),b=html.indexOf('/* При переполнении',a);
 vm.runInContext(html.slice(a,b)+';this.db=createVolatileDB();',c);
 vm.runInContext(html.slice(html.indexOf('const _normArticleCache ='),html.indexOf('/* Артикул — всегда текст.')),c);
-const ha=html.indexOf('const HVC = {'),hb=html.indexOf('\n};\n/* OzonCat',ha)+3;
+const ha=html.indexOf('class BrowserCompactSetRef'),hb=html.indexOf('\n};\n/* OzonCat',html.indexOf('const HVC = {',ha))+3;
 vm.runInContext(html.slice(ha,hb)+';this.H=HVC;',c);
 let mode='browser';c.PyEngine={processingMode:()=>mode};
 vm.runInContext(html.slice(html.indexOf('const BrowserImportIO = {'),html.indexOf('const BrowserApplyCheckpoint = {'))+';this.IO=BrowserImportIO;',c);

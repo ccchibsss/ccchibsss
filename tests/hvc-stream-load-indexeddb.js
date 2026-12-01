@@ -4,7 +4,7 @@ const h=fs.readFileSync(__dirname+'/../index.html','utf8');
 const c={...fidb,console,setTimeout,clearTimeout,queueMicrotask,AbortController,structuredClone,performance,CustomEvent:class{},location:{protocol:'http:'},navigator:{},S:{settings:{},_bootReady:true},StorageCtl:{refresh(){}},Toast:{warn(){},err(){}},num:x=>Number(x)||0};c.self=c;c.window=c;vm.createContext(c);
 vm.runInContext([...h.matchAll(/<script>([\s\S]*?)<\/script>/g)][0][1],c);
 vm.runInContext(h.slice(h.indexOf('const _normArticleCache ='),h.indexOf('/* Артикул — всегда текст.'))+';this.norm=normArticle;',c);
-const a=h.indexOf('const HVC = {'),b=h.indexOf('\n};\n/* OzonCat',a)+3;vm.runInContext(h.slice(a,b)+';this.H=HVC;',c);
+const a=h.indexOf('class BrowserCompactSetRef'),b=h.indexOf('\n};\n/* OzonCat',h.indexOf('const HVC = {',a))+3;vm.runInContext(h.slice(a,b)+';this.H=HVC;',c);
 vm.runInContext("this.db=new Dexie('hvc-stream-test');db.version(1).stores({hvcOe:'++id,&oeNorm',hvcParts:'++id,&key',hvcCross:'++id,&key',hvcPrices:'++id,&key',meta:'key'});",c);
 const H=c.H,db=c.db,N=3507,names=['oe','parts','cross','prices','byArt','byOe','bySku','ozonApplicability'];
 const plain=x=>JSON.parse(JSON.stringify(x));const state=()=>plain({maps:Object.fromEntries(names.map(k=>[k,[...H[k]].map(([k,v])=>[k,v instanceof Set?[...v]:v])])),rules:H.rules,exclusions:H.exclusions,template:H.descTemplate,revision:H.ozonRevision});
@@ -44,7 +44,7 @@ const plain=x=>JSON.parse(JSON.stringify(x));const state=()=>plain({maps:Object.
  assert.equal(H.oe.get('OE1').name,'oe-1');assert.equal(H.parts.get('ART1|BRAND').name,'part-1');assert.equal(H.rules.global_markup,99);await writer;
  await H.load();assert.equal(H.oe.get('OE1').name,'new revision');assert.equal(H.parts.get('ART1|BRAND').name,'new revision');assert.equal(H.rules.global_markup,100);
  const stable=state();
- const guardStart=h.indexOf('  async assertWriter() {',h.indexOf('const BrowserApplyCheckpoint = {')),guardEnd=h.indexOf('\n  async begin()',guardStart);
+  const guardStart=h.indexOf('  async assertWriter() {',h.indexOf('const BrowserApplyCheckpoint = {')),guardEnd=h.indexOf('\n  async begin(',guardStart);
  vm.runInContext("this.BrowserApplyCheckpoint={KEY:'browserApplyCheckpoint',owner:null,"+h.slice(guardStart,guardEnd)+'};',c);
  await db.meta.put({key:'browserApplyCheckpoint',value:{owner:'other-tab'}});
  assert.equal(await H.load(),0);assert.deepEqual(state(),stable);
