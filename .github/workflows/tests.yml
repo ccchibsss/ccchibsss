@@ -37,6 +37,7 @@ jobs:
           node tests/export-spool-client.js
           node tests/dim-units-client.js
           node tests/std-dims-apply-client.js
+          node tests/ozon-standard-dims-client.js
           node tests/anomaly-bulk-edit-client.js
           node tests/enrichment-lifecycle-client.js
           node tests/enrichment-rules-client.js
@@ -104,6 +105,7 @@ jobs:
           smoke node tests/browser-import-recover-dialog-e2e.js
           smoke node tests/browser-import-conflict-e2e.js
           smoke node tests/browser-anomaly-bulk-edit-e2e.js
+          smoke node tests/browser-ozon-standard-dims-e2e.js
           smoke node tests/browser-export-e2e.js
           smoke node tests/browser-import-date-cells-e2e.js
           smoke env E2E_ROWS=1000 node tests/browser-import-e2e.js

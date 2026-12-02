@@ -69,9 +69,12 @@ SQL-отчёт. Естественные следующие шаги: ночны
 Тесты остаются в `tests/` и проверяются командой
 `python -m unittest discover -s engine/tests -q` из корня репозитория.
 
-JSON-справочники (`ozon_template.json`, `std_dims.json`,
+JSON-справочники (`ozon_template.json`, `std_dims.json`, `ozon_std_dims.json`,
 `csv_kind_rewrites.json`, `ozon_name_expansions.json`) остаются отдельными
-файлами данных рядом с движком. Это не Python-модули. База, токен и прочие
+файлами данных рядом с движком. `ozon_std_dims.json` содержит 869 оценок из
+пользовательского CSV в кг/см с AP-ID и справочными категориями; это не
+официальные константы Ozon и не измерения упаковки. Это не Python-модули.
+База, токен и прочие
 пользовательские данные по-прежнему находятся в `engine_data`.
 Исторический эксперимент из `tools/python_sqlite_poc.py` также перенесён
 в этот файл и доступен только по явной команде `python uc_engine.py poc`.
