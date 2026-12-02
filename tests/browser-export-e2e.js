@@ -51,7 +51,31 @@ const {chromium:pw}=require('playwright-core'),ch=require('@sparticuz/chromium')
   // Values-only XLSX has the same Excel limit; do not silently truncate it.
   await page.evaluate(()=>{document.querySelector('#mExport').classList.remove('on');UI.go('export');document.querySelector('#exportPanelData').style.display='block';document.querySelector('#dataExportFormat').value='xlsx'});
   await page.click('#dataExportRun');await page.waitForSelector('#mGen.on');const values=await download(()=>page.click('#mgApply'));assert(values.name.endsWith('.csv'));assert(values.bytes.toString('utf8').includes('LONG08999'));
+  // v12.9.181: a real UI click chooses the destination BEFORE preparation.
+  // OPFS is poisoned: success proves both formats never touch browser quota.
+  await page.evaluate(()=>{
+   S.rows[0].oe_numbers='OE0';
+   window.__direct={current:null,opfs:0,pickers:0,order:[]};
+   BrowserExportSpool.create=async()=>{window.__direct.opfs++;throw new DOMException('injected quota','QuotaExceededError')};
+   const guard=exportGuard;exportGuard=async(...args)=>{window.__direct.order.push('guard');return guard(...args)};
+   window.showSaveFilePicker=async options=>{
+    const d=window.__direct;d.pickers++;d.order.push('picker');
+    const run=d.current={parts:[],closed:0,aborts:0,file:null,name:options.suggestedName};
+    return {createWritable:async()=>({
+     write:async part=>{if(part instanceof Blob)run.parts.push(new Uint8Array(await part.arrayBuffer()));else if(ArrayBuffer.isView(part))run.parts.push(new Uint8Array(part.buffer.slice(part.byteOffset,part.byteOffset+part.byteLength)));else run.parts.push(new TextEncoder().encode(String(part)))},
+     close:async()=>{run.closed++},abort:async()=>{run.aborts++}
+    }),getFile:async()=>run.file=new File(run.parts,run.name)};
+   };
+  });
+  await open('csv');await page.click('#expRunCsv');
+  await page.waitForFunction(()=>window.__direct.current?.closed===1&&!document.querySelector('#expRun').disabled);
+  const directCsv=await page.evaluate(async()=>({text:await window.__direct.current.file.text(),name:window.__direct.current.name,aborts:window.__direct.current.aborts,opfs:window.__direct.opfs,order:window.__direct.order}));
+  assert(directCsv.name.endsWith('.csv'));assert.equal(directCsv.aborts,0);assert.equal(directCsv.opfs,0);assert.deepEqual(directCsv.order.slice(0,2),['picker','guard']);assert(directCsv.text.includes(String(n-1).padStart(8,'0')));
+  await open('xlsx');await page.click('#expRun');
+  await page.waitForFunction(()=>window.__direct.current?.closed===1&&!document.querySelector('#expRun').disabled);
+  const directXlsx=await page.evaluate(async()=>{const d=window.__direct,bytes=new Uint8Array(await d.current.file.arrayBuffer()),wb=XLSX.read(bytes,{type:'array'}),rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:true});return {name:d.current.name,count:rows.length,last:rows[rows.length-1][0],aborts:d.current.aborts,opfs:d.opfs,signature:bytes[0]+bytes[1]*256}});
+  assert(directXlsx.name.endsWith('.xlsx'));assert.equal(directXlsx.signature,0x4b50);assert.equal(directXlsx.count,n+1);assert.equal(directXlsx.last,String(n-1).padStart(8,'0'));assert.equal(directXlsx.aborts,0);assert.equal(directXlsx.opfs,0);
   assert.equal(await page.evaluate(()=>persistAttempts),0);assert.equal(errors.length,0,errors.join('\n'));
-  console.log(JSON.stringify({rows:n,csvBytes:csv.bytes.length,xlsxBytes:xlsx.bytes.length,xlsxReadback:readback,longOeLength:expected.length,overflowCsvBytes:fallback.bytes.length,manualRetry:true,declineKeepsModal:true,valuesOnlyCsv:true,persistAttempts:0}));
+  console.log(JSON.stringify({rows:n,csvBytes:csv.bytes.length,xlsxBytes:xlsx.bytes.length,xlsxReadback:readback,longOeLength:expected.length,overflowCsvBytes:fallback.bytes.length,manualRetry:true,declineKeepsModal:true,valuesOnlyCsv:true,directCsv:true,directXlsx:true,opfsCallsUnderQuota:0,persistAttempts:0}));
  }finally{if(browser)await browser.close();await new Promise(r=>server.close(r));}
 })().catch(e=>{console.error(e);process.exitCode=1});

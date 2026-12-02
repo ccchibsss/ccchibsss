@@ -11,7 +11,7 @@ const app = scripts[scripts.length - 1];
 // v12.9.171: единственная строгая проверка версии. Раньше каждая проверка
 // перечисляла «или старая, или новая» строку — такая проверка проходит и на
 // необновлённой сборке, то есть ничего не гарантирует.
-const VERSION_OK = /const APP_VERSION = '12\.9\.180-safe-import-memory';/.test(app);
+const VERSION_OK = /const APP_VERSION = '12\.9\.181-export-direct-disk';/.test(app);
 new vm.Script(app); // синтаксис клиентского скрипта
 const gas = html.match(/<script type="text\/plain" id="gas-backend">([\s\S]*?)<\/script>/)[1];
 new vm.Script(gas); // синтаксис GAS-бэкенда
@@ -136,7 +136,7 @@ assert(app.includes("selectedSheets.delete('PnL'); selectedSheets.delete('Пос
 assert(app.includes('async function exportGuard'), 'страж выгрузки');
 assert(app.includes('ensureCatalogSafeBeforeExport'), 'проверка статуса сохранения перед выгрузкой');
 assert(app.includes('данные НЕ потеряны'), 'честное сообщение об ошибке выгрузки');
-assert(app.includes("return exportGuard('Экспорт', () => this._runImpl(forceRows))"), 'общий экспорт под стражем');
+assert(app.includes("return await exportGuard('Экспорт', () => this._runImpl(forceRows, directTarget))"), 'общий экспорт под стражем');
 assert(app.includes("return exportGuard('Экспорт в OZON', () => this._runImpl())"), 'Ozon экспорт под стражем');
 assert(app.includes('_persistDirty = true'), 'флаг несохранённых изменений');
 assert((app.match(/exportGuard\('/g) || []).length >= 5, 'все кнопки выгрузки под стражем');

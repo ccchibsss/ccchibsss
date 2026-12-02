@@ -13856,7 +13856,7 @@ const ROWH = 34, PAGE = 60;
 /* ================== ЕДИНЫЙ РЕЕСТР ЛИМИТОВ (без магических чисел) ==================
    Все пороги производительности/квот собраны здесь; меняются в одном месте. */
 /* v10.4: единая версия приложения (зеркало APP_VERSION в GAS-бэкенде) */
-const APP_VERSION = '12.9.180-safe-import-memory';
+const APP_VERSION = '12.9.181-export-direct-disk';
 const CONST = {
   WORKER_THRESHOLD: 20000,    // с этого размера filter/sort уходят в Web Worker
   GAS_SYNC_MAX: 20000,        // клиентский предел синхронизации в GAS (лимит 6 мин)
@@ -24005,8 +24005,8 @@ async function exportGuard(name, fn) {
     Toast.err('Ошибка выгрузки — данные НЕ потеряны',
       (quota
         ? 'В браузере закончилось место под временный файл (каталог ' + fmt(S.rows.length) + ' SKU уже занимает квоту). ' +
-          'Нажмите «Скачать Excel» ещё раз и подтвердите сохранение в папку на диске — тогда место в браузере не расходуется. ' +
-          'Либо освободите его в «Хранилище и квота» → «Очистить временные файлы выгрузок». '
+          'Повторите нужную кнопку «Скачать Excel» или «Скачать CSV» и выберите конечный файл на диске — тогда место в браузере не расходуется. ' +
+          'Если системный диалог не появляется, используйте актуальные Chrome/Edge. Либо освободите место в «Хранилище и квота» → «Удалить временные файлы выгрузок». '
         : name + ': ' + String(e && e.message || e).slice(0, 140) + '. ') + 'Каталог на месте: ' + fmt(S.rows.length) + ' SKU' +
       (saved ? ', и он сохранён на диск' : '') + '. Заново загружать файлы не нужно — просто повторите выгрузку.');
     return null;
@@ -46422,10 +46422,30 @@ const Exp = {
 
   /* ГЛАВНЫЙ ЭКСПОРТ: одна книга XLSX (или один CSV) независимо от объёма. */
   async run(forceRows) {
+    /* v12.9.181: выбираем конечный файл ДО первого ожидания пересчёта/проверки
+       движка. File System Access требует transient user activation: после
+       ensureEconomicsFor на 120k SKU её уже нет, picker молча отклонялся, а
+       экспорт возвращался в OPFS и упирался в QuotaExceededError. В browser-
+       режиме CSV и XLSX теперь используют один заранее открытый disk sink. */
+    let directTarget = null;
+    const initialFormat = $('#expFmt') && $('#expFmt').value === 'csv' ? 'csv' : 'xlsx';
+    if (PyEngine.processingMode() === 'browser' && window.isSecureContext && typeof window.showSaveFilePicker === 'function') {
+      const name = (initialFormat === 'csv' ? 'UC_economics_' : 'UC_unit_economics_') + mpTag() + '_' + new Date().toISOString().slice(0, 10) + '.' + initialFormat;
+      try {
+        const handle = await window.showSaveFilePicker({ suggestedName: name });
+        directTarget = await BrowserExportSpool.openDisk(handle);
+        if (!directTarget) throw new Error('Браузер не открыл выбранный файл для записи');
+      } catch (e) {
+        if (e && e.name === 'AbortError') return false;
+        console.warn('[UC] прямое сохранение недоступно, используется временный файл:', e);
+        Toast.warn('Прямое сохранение недоступно', 'Будет использован временный файл браузера. Если места не хватит, откройте приложение в Chrome/Edge и повторите выгрузку.');
+      }
+    }
     /* v12.9.131: при живом движке файл собирает SQL из SQLite — вкладка не
        сохраняет каталог в IndexedDB и не строит XLSX в памяти. Выбор колонок
        модалки при этом заменяется стандартным набором движка (20 колонок). */
     try {
+      try {
       if (await PyEngine.processingAvailable()) {
         /* v12.9.154: таблица пуста после перезагрузки, а каталог в SQLite
            движка жив (синхронизации/импорты) — подтягиваем его обратно,
@@ -46468,8 +46488,13 @@ const Exp = {
         try { modal('#mExport', false); } catch (e) { }
         return true;
       }
-    } catch (e) { if (PyEngine.processingMode() === 'sql') throw e; console.warn('[UC] Exp via engine:', e); }
-    return exportGuard('Экспорт', () => this._runImpl(forceRows));
+      } catch (e) { if (PyEngine.processingMode() === 'sql') throw e; console.warn('[UC] Exp via engine:', e); }
+      return await exportGuard('Экспорт', () => this._runImpl(forceRows, directTarget));
+    } finally {
+      /* Пустая выборка, отказ от формата или ошибка до создания archive/csvAsync
+         не должны оставлять открытый writable. После finish/abort это no-op. */
+      if (directTarget) try { await directTarget.abort(); } catch (e) { }
+    }
   },
   /* v12.9.87: лёгкий режим — после успешной выгрузки расчётные данные
      сбрасываются (releaseEconomics), каталог снова занимает минимум памяти. */
@@ -46480,7 +46505,7 @@ const Exp = {
       Toast.info('Память освобождена', 'Лёгкий режим: расчётные данные сброшены после экспорта и посчитаются заново при следующей выгрузке.');
     } catch (e) { console.warn('[UC] releaseEconomics:', e); }
   },
-  async _runImpl(forceRows) {
+  async _runImpl(forceRows, directTarget) {
     const activeMps = this.activeMps();
     const picked = Exp.pick || {};
     const cat = exportCatalog().filter(c => picked[c.k] && !exportColumnExcluded(c, activeMps));
@@ -46549,6 +46574,14 @@ const Exp = {
     if(!isCsv){
       const overflow=await Exp.xlsxTextOverflow(cat,rows);
       if(overflow){
+        if(directTarget){
+          /* Нельзя записать CSV в уже выбранное имя .xlsx. Writable закрываем
+             без публикации; новый клик по «Скачать CSV» даст и activation, и
+             правильное расширение. Старый путь без picker не меняется. */
+          await directTarget.abort();directTarget=null;
+          Toast.warn('Для длинного текста нужен CSV',overflow+' Нажмите «Скачать CSV» и выберите файл .csv — все данные будут сохранены без обрезки.');
+          return false;
+        }
         if(!await askConfirm('Лимит ячейки Excel',overflow+' CSV сохранит список целиком, без обрезки. Сформировать CSV вместо XLSX?','Сохранить CSV'))return false;
         isCsv=true;overflowCsv=true;
       }
@@ -46557,25 +46590,20 @@ const Exp = {
     await withProgress('Формирование файла', label, async prog => {
       if (isCsv) {
         prog('CSV: сериализация чанками…'); Prog.step(10);
-        const blob = await Exp.csvAsync(cat, rows, prog,undefined,undefined,{utf8:overflowCsv});
+        const name = 'UC_economics_' + mpTag() + '_' + new Date().toISOString().slice(0, 10) + '.csv';
+        const blob = await Exp.csvAsync(cat, rows, prog,undefined,undefined,{utf8:overflowCsv,target:directTarget});
         Prog.step(92);
-        Exp.download(blob, 'UC_economics_' + mpTag() + '_' + new Date().toISOString().slice(0, 10) + '.csv');
+        if (directTarget) Toast.ok('Файл сохранён на диск', name + ' — место в браузере при этом не потрачено');
+        else Exp.download(blob, name);
       } else {
-        /* Квота: временный XLSX пишется в OPFS и на 122 941 SKU упирается в
-           лимит браузера (QuotaExceededError), хотя места на диске достаточно.
-           Поэтому сначала предлагаем сохранить прямо в файл — тогда байты идут
-           в него и квота браузера не расходуется вовсе. Отказ от выбора файла
-           не ломает выгрузку: остаётся прежний путь через OPFS. */
+        /* Прямой sink открыт в начале Exp.run, пока действует user activation.
+           Никакого второго picker после пересчёта: его поздний вызов Chrome
+           отклонял и незаметно возвращал экспорт в исчерпанный OPFS. */
         const name = 'UC_unit_economics_' + mpTag() + '_' + new Date().toISOString().slice(0, 10) + '.xlsx';
-        let target = null;
-        try {
-          if (typeof window.showSaveFilePicker === 'function' && typeof window.isSecureContext !== 'undefined' && window.isSecureContext)
-            target = await BrowserExportSpool.openDisk(await window.showSaveFilePicker({ suggestedName: name }));
-        } catch (e) { target = null; }
         let blob = null;
-        if (target) {
-          try { await Exp.streamXlsx(cat, rows, prog, target); Prog.step(96); }
-          catch (e) { try { await target.abort(); } catch (_) { } throw e; }
+        if (directTarget) {
+          try { await Exp.streamXlsx(cat, rows, prog, directTarget); Prog.step(96); }
+          catch (e) { try { await directTarget.abort(); } catch (_) { } throw e; }
         } else {
           blob = await Exp.streamXlsx(cat, rows, prog);
           Prog.step(96);
@@ -47196,7 +47224,9 @@ const Exp = {
        закодированная копия. Теперь байты уходят в spool; размер всего файла
        остаётся фактором памяти только в совместимом Blob fallback. */
     if (!Exp._te) Exp._te = new TextEncoder();
-    const sink=await BrowserExportSpool.create();
+    /* options.target — выбранный пользователем конечный файл. Он уже открыт в
+       Exp.run; OPFS здесь даже не инициализируется, поэтому его квота не нужна. */
+    const sink=options.target||await BrowserExportSpool.create();
     if(!sink.disk&&prog)prog('Временное файловое хранилище недоступно: CSV остаётся в памяти');
     try{
       const encode=text=>enc==='cp1251'?encodeCp1251Strict(text):Exp._te.encode(text);
