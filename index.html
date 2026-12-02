@@ -8934,6 +8934,8 @@ try {
     <div class="sp"></div>
     <button type="button" class="btn tl" id="btnAnomalyScan"><i class="fa-solid fa-magnifying-glass-chart"></i> Сканировать каталог</button>
     <button type="button" class="btn" id="btnAnomalyFix"><i class="fa-solid fa-wand-magic-sparkles"></i> Эвристика для отмеченных</button>
+    <button type="button" class="btn" id="btnAnomalyFixAll" title="Применить рекомендации по единицам на всех страницах результатов сканирования"><i class="fa-solid fa-wand-magic-sparkles"></i> Эвристика для всех</button>
+    <button type="button" class="btn pri" id="btnAnomalyBulkEdit" title="Задать вес и/или габариты всем найденным аномалиям с предпросмотром"><i class="fa-solid fa-layer-group"></i> Изменить все</button>
     <button type="button" class="btn pri" id="btnAnomalyOe"><i class="fa-solid fa-link"></i> Подобрать меньшие весогабариты</button>
     <button type="button" class="btn" id="btnDimUnits" title="Привести вес и габариты к одному виду: граммы → кг, миллиметры → см. Единица определяется по бренду."><i class="fa-solid fa-scale-balanced"></i> Единицы по брендам</button>
     <button type="button" class="btn" id="btnStdDimsApply" title="Подставить типовые весогабариты из справочника тем SKU, у которых справочник даёт точное совпадение по названию или виду. Перед записью — предпросмотр."><i class="fa-solid fa-book"></i> Подставить стандартные ОВХ</button>
@@ -8954,7 +8956,7 @@ try {
     </div>
     <div class="card"><div class="cardtop"><i class="fa-solid fa-clipboard-list" style="color:var(--teal)"></i><h3>Журнал исправлений</h3><div class="sp"></div><button type="button" class="btn sm gh" id="btnAnomLogClear"><i class="fa-regular fa-trash-can"></i></button></div>
       <div class="pad" style="padding:0;max-height:380px;overflow:auto"><table class="plain" id="anomLog"></table></div>
-      <div class="pad" style="border-top:1px solid var(--line)"><div class="hint">Подсказки /1000 для массы и /10 для всех трёх сторон — только предположения об ошибке единиц. Применяются лишь к отмеченным строкам после подтверждения. Исходные значения и причина записываются в журнал.</div></div>
+      <div class="pad" style="border-top:1px solid var(--line)"><div class="hint">Подсказки /1000 для массы и /10 для всех трёх сторон — только предположения об ошибке единиц. Их можно применить к отмеченным строкам или ко всем страницам результатов. «Изменить все» задаёт одни значения всем найденным SKU после предпросмотра; пустые поля не меняются. Исходные значения и причина записываются в журнал.</div></div>
     </div>
   </div>
   <div class="card" style="margin-bottom:13px" id="anomImportCard">
@@ -13856,7 +13858,7 @@ const ROWH = 34, PAGE = 60;
 /* ================== ЕДИНЫЙ РЕЕСТР ЛИМИТОВ (без магических чисел) ==================
    Все пороги производительности/квот собраны здесь; меняются в одном месте. */
 /* v10.4: единая версия приложения (зеркало APP_VERSION в GAS-бэкенде) */
-const APP_VERSION = '12.9.181-export-direct-disk';
+const APP_VERSION = '12.9.182-anomaly-bulk-edit';
 const CONST = {
   WORKER_THRESHOLD: 20000,    // с этого размера filter/sort уходят в Web Worker
   GAS_SYNC_MAX: 20000,        // клиентский предел синхронизации в GAS (лимит 6 мин)
@@ -49387,7 +49389,7 @@ const AnomalyDetector = {
     const preview=await PyEngine.fixDimensionUnits(selected);
     const entries=selected.filter((f,i)=>preview[i].result.status==='ready');
     if(!entries.length){Toast.info('Нет подходящих предположений','Проверьте выбранные значения вручную или найдите данные по OE.');return;}
-    if(!confirm(`Применить предположения об единицах к ${entries.length} отмеченным SKU? Это не измерение товара: проверьте исходные единицы и упаковку. Сохранить резервную копию перед массовым изменением.`))return;
+    if(!confirm(`Применить предположения об единицах к ${entries.length} ${selectedOnly?'отмеченным':'всем подходящим'} SKU? Это не измерение товара: проверьте исходные единицы и упаковку. Сохранить резервную копию перед массовым изменением.`))return;
     const results=await PyEngine.fixDimensionUnits(entries,true),changed=[];
     results.forEach((r,i)=>{if(r.result.status==='applied'){changed.push(entries[i].p);if(r.result.log)this.log.push(r.result.log);}});
     this.save();
@@ -49402,7 +49404,7 @@ const AnomalyDetector = {
     if (!selected.length) { Toast.warn('Отметьте SKU', 'Эвристика применяется только к выбранным строкам.'); return; }
     const targets = selected.filter(f => f.p && f.p.dimensionAnomalyBlocked && f.signature === this.signature(f.p) && f.fix && Object.keys(f.fix).length);
     if (!targets.length) { Toast.info('Нет подходящих предположений', 'Проверьте выбранные значения вручную или найдите данные по OE.'); return; }
-    if (!confirm(`Применить предположения об единицах к ${targets.length} отмеченным SKU? Это не измерение товара: проверьте исходные единицы и упаковку. Сохранить резервную копию перед массовым изменением.`)) return;
+    if (!confirm(`Применить предположения об единицах к ${targets.length} ${selectedOnly?'отмеченным':'всем подходящим'} SKU? Это не измерение товара: проверьте исходные единицы и упаковку. Сохранить резервную копию перед массовым изменением.`)) return;
     const changed=[];
     for (const f of targets) {
       const before = { weight:f.p.weight, length:f.p.length, width:f.p.width, height:f.p.height, volume:f.p.volume };
@@ -49599,6 +49601,327 @@ const AnomalyDetector = {
     t.innerHTML = '<thead><tr><th>Время</th><th>Артикул</th><th>Эвристика</th><th>Было → Стало</th></tr></thead><tbody>' +
       (this.log.slice().reverse().slice(0, 100).map(l => `<tr><td class="hint">${new Date(l.ts).toLocaleString('ru-RU')}</td><td class="mono">${esc(l.article)}</td><td class="hint">${esc(l.heuristic)}</td><td class="mono">${esc(JSON.stringify(l.before))} → ${esc(JSON.stringify(l.after))}</td></tr>`).join('') || '<tr><td colspan="4" class="hint">Журнал пуст</td></tr>') + '</tbody>';
   }
+};
+
+/* ---------- 2A2. Массовое изменение всех найденных аномалий ----------
+ * Область — весь результат сканирования, а не текущая страница и не галочки.
+ * Предпросмотр работает на копиях; запись идёт через общий runPipeline, поэтому
+ * браузерный и SQLite-режимы заново выполняют карантин, экономику и сохранение.
+ * Подтверждение аномалии НЕ является частью массовой записи: после изменения
+ * старое acknowledgement сбрасывается, а оставшиеся нарушения видны отдельно. */
+const AnomalyBulkEdit = {
+  fields:['weight','length','width','height'],
+  labels:{weight:'Вес',length:'Длина',width:'Ширина',height:'Высота'},
+  busy:false, heuristicBusy:false, lastPlan:null, lastApply:null, _unit:'cm',
+
+  scope() {
+    const seen=new Set(), rows=[], catalog=new Set(S.rows || []);
+    const add=p=>{ if(!p || !catalog.has(p) || seen.has(p)) return; seen.add(p); rows.push(p); };
+    for(const f of (typeof AnomalyDetector!=='undefined' && Array.isArray(AnomalyDetector.found) ? AnomalyDetector.found : [])) add(f && f.p);
+    /* После перезагрузки found ещё может быть пуст, но обязательный карантин
+       уже восстановлен вместе со строками. Не теряем такие SKU до нового scan. */
+    if(typeof AnomalyDetector!=='undefined' && typeof AnomalyDetector.blockedRows==='function')
+      for(const p of AnomalyDetector.blockedRows()) add(p);
+    return rows;
+  },
+  canonical(input) {
+    const values={};
+    for(const k of this.fields) {
+      const raw=input && input[k];
+      if(raw===null || raw===undefined || String(raw).trim()==='') continue;
+      if(!validCanonicalOvhNumber(raw)) return {error:this.labels[k]+': введите обычное положительное число без экспоненты и посторонних символов.'};
+      const value=num(raw);
+      if(!Number.isFinite(value) || value<=0) return {error:this.labels[k]+': значение должно быть больше нуля. Пустое поле означает «не изменять», ноль не подставляется.'};
+      if(value>1000000) return {error:this.labels[k]+': значение больше 1 000 000 не поддерживается.'};
+      values[k]=value;
+    }
+    if(!Object.keys(values).length) return {error:'Заполните хотя бы одно поле. Пустые поля останутся без изменений.'};
+    return {values};
+  },
+  parse(input,unit) {
+    const converted={}, u=unit==='mm'?'mm':'cm';
+    for(const k of this.fields) {
+      const raw=input && input[k];
+      if(raw===null || raw===undefined || String(raw).trim()==='') continue;
+      if(!validCanonicalOvhNumber(raw)) return {error:this.labels[k]+': введите обычное положительное число без экспоненты и посторонних символов.'};
+      converted[k]=k==='weight'?num(raw):dimToCm(num(raw),u);
+      if(k!=='weight' && (!(converted[k]>0) || !Number.isFinite(converted[k]))) return {error:this.labels[k]+': значение слишком мало для выбранной единицы.'};
+    }
+    return this.canonical(converted);
+  },
+  sourceMap(p) {
+    let sources=p && p._sources;
+    if(typeof sources==='string') { try { sources=JSON.parse(sources || '{}'); } catch(e) { sources={}; } }
+    return sources && typeof sources==='object' && !Array.isArray(sources) ? Object.assign({},sources) : {};
+  },
+  snapshot(p) {
+    const out={};
+    for(const k of [...this.fields,'volume','_volumeExplicit']) out[k]=p[k];
+    return out;
+  },
+  snapshotMatches(entry) {
+    if(!entry || !entry.p) return false;
+    const now=this.snapshot(entry.p);
+    return Object.keys(now).every(k=>Object.is(now[k],entry.before[k]));
+  },
+  previewRow(p,values) {
+    /* productVolumeIsExplicit() нормализует маркер в переданном объекте, поэтому
+       вызываем её только для копии: даже это скрытое изменение не попадёт в каталог. */
+    const next=Object.assign({},p);
+    /* Объект источников preview только читает; JSON нормализуем для старых строк. */
+    next._sources=typeof p._sources==='string'?this.sourceMap(p):p._sources;
+    if(p._dimensionImportIssues && typeof p._dimensionImportIssues==='object') next._dimensionImportIssues=Object.assign({},p._dimensionImportIssues);
+    const changed=this.fields.filter(k=>values[k]!==undefined && num(p[k])!==num(values[k]));
+    for(const k of changed) next[k]=values[k];
+    let volumeRebuilt=false;
+    if(changed.some(k=>k!=='weight')) {
+      const explicit=typeof productVolumeIsExplicit==='function' ? productVolumeIsExplicit(next) : next._volumeExplicit===true;
+      if(!explicit) {
+        const volume=num(next.length)>0 && num(next.width)>0 && num(next.height)>0 ? round(num(next.length)*num(next.width)*num(next.height)/1000,4) : 0;
+        next.volume=volume; next._volumeExplicit=false; volumeRebuilt=true;
+      }
+    }
+    if(next._dimensionImportIssues) {
+      for(const k of changed) delete next._dimensionImportIssues[k];
+      /* Отклонённая исходная ячейка объёма больше не используется, когда объём
+         действительно пересчитан из вручную заданных сторон. Явный объём не затрагиваем. */
+      if(volumeRebuilt) delete next._dimensionImportIssues.volume;
+      if(!Object.keys(next._dimensionImportIssues).length) delete next._dimensionImportIssues;
+    }
+    if(changed.length) delete next.dimensionAnomalyAck;
+    let issues=[];
+    if(changed.length) {
+      try {
+        if(next.excluded && !(next._dimensionImportIssues && Object.keys(next._dimensionImportIssues).length)) issues=[];
+        else issues=((AnomalyDetector.evaluate(next)||{}).issues || []).map(x=>({type:x.type,field:x.field,val:x.val,limit:x.limit,message:x.message}));
+      } catch(e) { issues=[{type:'preview_error',field:'',message:String(e.message || e)}]; }
+    }
+    return {row:next,changed,issues,volumeRebuilt};
+  },
+  plan(input) {
+    const check=this.canonical(input), rows=this.scope();
+    if(check.error) return {error:check.error,rows:rows.length,targets:[],already:[],values:{}};
+    const values=check.values, plan={rows:rows.length,targets:[],already:[],values,at:nowISO()};
+    for(const p of rows) {
+      const preview=this.previewRow(p,values);
+      if(!preview.changed.length) { plan.already.push(p); continue; }
+      plan.targets.push({p,before:this.snapshot(p),changed:preview.changed,after:{issues:preview.issues}});
+    }
+    this.lastPlan=plan;
+    return plan;
+  },
+  counts(plan) {
+    const targets=plan && plan.targets || [];
+    return {
+      total:plan && plan.rows || 0, changed:targets.length, already:plan && plan.already.length || 0,
+      released:targets.filter(e=>!e.after.issues.length).length,
+      still:targets.filter(e=>e.after.issues.length).length,
+      acknowledgements:targets.filter(e=>e.p.dimensionAnomalyAck).length,
+    };
+  },
+  applyToRow(entry,values,at) {
+    const p=entry && entry.p;
+    if(!p) return [];
+    const preview=this.previewRow(p,values), next=preview.row, changed=preview.changed;
+    if(!changed.length) return [];
+    const stamp=at || nowISO(), source='вручную: массовое исправление аномалий';
+    p._sources=this.sourceMap(p);
+    for(const k of changed) {
+      p[k]=next[k];
+      p._sources[k]={file:source,date:stamp,manualBulk:true};
+    }
+    if(preview.volumeRebuilt) {
+      p.volume=next.volume; p._volumeExplicit=false;
+      p._sources.volume={file:next.volume>0?'пересчитан из массово заданных габаритов':'очищен производный объём: комплект сторон неполный',date:stamp,derived:true};
+    }
+    if(next._dimensionImportIssues) p._dimensionImportIssues=next._dimensionImportIssues;
+    else delete p._dimensionImportIssues;
+    delete p.dimensionAnomalyAck;
+    /* Ручное значение больше не является значением из стандарта или старой
+       поправкой единицы. История других, неизменённых полей сохраняется. */
+    if(p._stdDimsApplied && Array.isArray(p._stdDimsApplied.fields)) {
+      const std=p._stdDimsApplied, kept=std.fields.filter(k=>!changed.includes(k));
+      if(kept.length) {
+        std.fields=kept; std.values=Object.assign({},std.values || {});
+        for(const k of changed) delete std.values[k];
+      } else delete p._stdDimsApplied;
+    }
+    if(p._dimUnitNote && typeof p._dimUnitNote==='object') {
+      for(const k of changed) delete p._dimUnitNote[k];
+      if(!Object.keys(p._dimUnitNote).length) delete p._dimUnitNote;
+    }
+    exportDimsInvalidate(p);
+    return changed;
+  },
+  async apply(input,options) {
+    const o=options || {};
+    if(this.busy) return {applied:0,busy:true};
+    const plan=this.plan(input);
+    if(plan.error) { Toast.warn('Проверьте массовые значения',plan.error); return {applied:0,error:plan.error}; }
+    const c=this.counts(plan);
+    if(!c.changed) {
+      Toast.info('Изменений нет',c.total?'У всех '+fmt(c.total)+' найденных SKU уже заданы эти значения.':'Сначала нажмите «Сканировать каталог»: список аномалий пуст.');
+      return {applied:0,rows:c.total};
+    }
+    if(!o.skipConfirm) {
+      const text='Будут изменены '+fmt(c.changed)+' SKU из '+fmt(c.total)+' найденных; уже совпадают: '+fmt(c.already)+'.\n\n'+
+        this.fields.filter(k=>plan.values[k]!==undefined).map(k=>this.labels[k]+': '+fmt(plan.values[k],6)+(k==='weight'?' кг':' см')).join('\n')+
+        '\n\nПо предпросмотру выйдут из карантина: '+fmt(c.released)+'; останутся с нарушениями: '+fmt(c.still)+
+        '. Пустые поля формы не меняют данные. Старые подтверждения аномалий у изменённых строк будут сброшены: это редактирование, а не массовое подтверждение непроверенных значений.';
+      if(!(await askConfirm('Изменить все аномальные весогабариты?',text))) { if(this.lastPlan===plan) this.lastPlan=null; return {applied:0,cancelled:true}; }
+    }
+    this.busy=true; this.setBusy(true);
+    const changedRows=[], logRows=[], catalog=new Set(S.rows || []);
+    let skipped=0;
+    try {
+      const at=nowISO();
+      for(const entry of plan.targets) {
+        /* Не затираем более позднюю правку и не записываем удалённую строку. */
+        if(!catalog.has(entry.p) || !this.snapshotMatches(entry)) { skipped++; continue; }
+        const before={};
+        for(const k of [...this.fields,'volume']) before[k]=entry.p[k];
+        const changed=this.applyToRow(entry,plan.values,at);
+        if(!changed.length) continue;
+        changedRows.push(entry.p);
+        if(logRows.length<2000) {
+          const after=Object.fromEntries(changed.map(k=>[k,entry.p[k]]));
+          if(before.volume!==entry.p.volume) after.volume=entry.p.volume;
+          logRows.push({article:entry.p.article,brand:entry.p.brand,category:entry.p.category,before,after,fields:changed});
+        }
+      }
+      const result={applied:changedRows.length,rows:c.total,skipped,plannedStill:c.still,log:logRows};
+      this.lastApply=Object.assign({at,status:'recalculating'},result);
+      if(!changedRows.length) {
+        Toast.warn('Предпросмотр устарел','Значения изменились в другом окне или строки были удалены. Повторите предпросмотр; ничего не записано.');
+        return Object.assign(result,{stale:true});
+      }
+      /* В localStorage штатно помещается 500 событий. Оставляем 499 понятных
+         записей по SKU и одну сводку вместо одного огромного скрытого массива. */
+      const auditRows=logRows.slice(0,499);
+      for(const row of auditRows) AnomalyDetector.log.push({ts:at,article:row.article,category:row.category || '',before:row.before,after:row.after,
+        heuristic:'массовое ручное изменение · '+row.fields.join(', ')});
+      AnomalyDetector.log.push({ts:at,article:'—',category:'',before:{},after:Object.assign({},plan.values),
+        heuristic:'массовое ручное изменение: '+fmt(changedRows.length)+' SKU; пропущено устаревших: '+fmt(skipped)+
+          (changedRows.length>auditRows.length?'; в журнале первые '+fmt(auditRows.length)+' SKU, источники сохранены у всех':''),
+        bulk:{count:changedRows.length,skipped,logged:auditRows.length,truncated:changedRows.length-auditRows.length}});
+      AnomalyDetector.save();
+      /* ОВХ не меняют ключи и OE-группы. Для любой частичной дельты сохраняем
+         только изменённые строки; SQLite получает их через общий _syncCatalog. */
+      const small=changedRows.length<(S.rows || []).length;
+      await runPipeline(true,{changedRows:new WeakSet(changedRows),smallDelta:small,persistChangedOnly:small,changedList:changedRows,skipGroups:true});
+      const still=changedRows.filter(p=>p.dimensionAnomalyBlocked).length;
+      this.lastApply.status='done'; this.lastApply.still=still;
+      if(typeof Table!=='undefined') Table.paint();
+      if(typeof Dash!=='undefined') Dash.render();
+      if(typeof UE!=='undefined') UE.render();
+      if(typeof AnomalyDetector!=='undefined') {
+        if($('#anomalyTable')) AnomalyDetector.renderFound();
+        AnomalyDetector.renderNotice(); AnomalyDetector.renderLog();
+      }
+      Toast[still?'warn':'ok']('Массовое изменение применено',
+        fmt(changedRows.length)+' SKU · вышли из карантина '+fmt(changedRows.length-still)+
+        (still?' · остаются с нарушениями '+fmt(still):'')+(skipped?' · пропущено устаревших '+fmt(skipped):'')+
+        '. Подтверждения не назначались автоматически.');
+      if($('#mgTitle') && $('#mgTitle').textContent==='Изменить все аномальные весогабариты') $('#mGen').classList.remove('on');
+      return Object.assign(result,{still});
+    } catch(e) {
+      console.error('[UC] массовое изменение аномалий:',e);
+      S._cacheWriteError=S._cacheWriteError || 'После массового изменения аномалий пересчёт или сохранение не завершены';
+      if(this.lastApply) this.lastApply.status='error';
+      Toast.err('Пересчёт или сохранение не завершены',String(e.message || e).slice(0,220)+'. Изменённые значения остались в памяти; не закрывайте вкладку и сохраните резервную копию.');
+      return {applied:changedRows.length,skipped,error:String(e.message || e)};
+    } finally {
+      this.busy=false; this.setBusy(false);
+      if(this.lastPlan===plan) this.lastPlan=null; // не удерживаем прежние объекты после compaction в pipeline
+    }
+  },
+  async runAllHeuristics() {
+    if(this.busy || this.heuristicBusy) return {applied:0,busy:true};
+    const eligible=(AnomalyDetector.found || []).filter(f=>f && f.p && f.fix).length;
+    if(!eligible) { Toast.info('Нет подходящих рекомендаций','Сканирование не дало безопасных подсказок по единицам. Ручное массовое изменение доступно отдельно.'); return {applied:0}; }
+    /* applyFix(false) сам показывает ОДНО подтверждение с фактическим числом
+       актуальных рекомендаций (и браузерный, и SQL-маршрут). */
+    this.heuristicBusy=true;
+    const b=$('#btnAnomalyFixAll'); if(b) b.disabled=true;
+    try {
+      const result=await AnomalyDetector.applyFix(false);
+      AnomalyDetector.renderFound(); AnomalyDetector.renderNotice(); AnomalyDetector.renderLog();
+      return result;
+    } finally { this.heuristicBusy=false; if(b) b.disabled=false; }
+  },
+  valueText(v) {
+    if(v===null || v===undefined || v==='') return '—';
+    const n=num(v); return Number.isFinite(n) && validCanonicalOvhNumber(v) ? fmt(n,6) : String(v);
+  },
+  renderPreview() {
+    if(this.busy) return null;
+    const input={};
+    for(const k of this.fields) { const el=$('#anomalyBulk'+k); if(el) input[k]=el.value; }
+    const parsed=this.parse(input,this._unit), summary=$('#anomalyBulkSummary'), table=$('#anomalyBulkPreview'), apply=$('#mgApply');
+    if(parsed.error) {
+      this.lastPlan=null;
+      if(summary) summary.innerHTML='<span style="color:var(--amber)">'+esc(parsed.error)+'</span><br>Всего в результате сканирования: <b>'+fmt(this.scope().length)+'</b> SKU.';
+      if(table) table.innerHTML='';
+      if(apply) apply.disabled=true;
+      return parsed;
+    }
+    const plan=this.plan(parsed.values), c=this.counts(plan);
+    if(summary) summary.innerHTML='Всего аномалий: <b>'+fmt(c.total)+'</b> · будет изменено: <b style="color:var(--teal)">'+fmt(c.changed)+'</b>'+
+      ' · уже совпадают: <b>'+fmt(c.already)+'</b><br>Выйдут из карантина: <b style="color:var(--teal)">'+fmt(c.released)+'</b>'+
+      ' · останутся с нарушениями: <b style="color:'+(c.still?'var(--amber)':'var(--text)')+'">'+fmt(c.still)+'</b>'+
+      (c.acknowledgements?' · сбросится старых подтверждений: <b>'+fmt(c.acknowledgements)+'</b>':'')+
+      '<br><span class="hint">Это предпросмотр: каталог ещё не изменён. Оставшиеся нарушения потребуют новой правки или отдельного подтверждения.</span>';
+    if(table) {
+      const rows=plan.targets.slice(0,60).map(e=>{
+        const changes=e.changed.map(k=>esc(this.labels[k])+': <span class="hint">'+esc(this.valueText(e.p[k]))+'</span> → <b>'+esc(this.valueText(plan.values[k]))+' '+esc(k==='weight'?'кг':'см')+'</b>').join('<br>');
+        const issueText=e.after.issues.slice(0,3).map(x=>esc(x.message || this.labels[x.field] || x.field || x.type || 'ошибка проверки')).join(', ');
+        return '<tr><td class="mono">'+esc(e.p.article)+'<br><span class="hint">'+esc(e.p.brand || '')+'</span></td><td>'+changes+'</td><td>'+(e.after.issues.length?'<span style="color:var(--amber)">останется</span><br><span class="hint">'+issueText+'</span>':'<span style="color:var(--teal)">выйдет из карантина</span>')+'</td></tr>';
+      }).join('');
+      table.innerHTML='<thead><tr><th>SKU / бренд</th><th>Изменения (канонические кг и см)</th><th>Проверка после</th></tr></thead><tbody>'+(rows || '<tr><td colspan="3" class="hint">Нет строк, требующих записи.</td></tr>')+'</tbody>'+
+        (c.changed>60?'<tfoot><tr><td colspan="3" class="hint">Показаны первые 60 из '+fmt(c.changed)+' SKU. Применение затронет все строки предпросмотра.</td></tr></tfoot>':'');
+    }
+    if(apply) apply.disabled=!c.changed;
+    return plan;
+  },
+  setBusy(busy) {
+    const apply=$('#mgApply');
+    if(apply && $('#mgTitle') && $('#mgTitle').textContent==='Изменить все аномальные весогабариты') {
+      apply.disabled=!!busy; apply.textContent=busy?'Применение и пересчёт…':'Изменить все';
+    }
+    $$('#mgBody [data-anomaly-bulk-input]').forEach(el=>{ el.disabled=!!busy; });
+    const b=$('#btnAnomalyBulkEdit'); if(b) b.disabled=!!busy;
+  },
+  open() {
+    if(this.busy || this.heuristicBusy) return Toast.warn('Операция уже выполняется','Дождитесь завершения текущего массового изменения.');
+    this._unit=currentDimUnit();
+    const unitLabel=this._unit==='mm'?'мм':'см';
+    $('#mgTitle').textContent='Изменить все аномальные весогабариты';
+    $('#mgBody').innerHTML='<div class="infobox"><i class="fa-solid fa-layer-group"></i><div>Область: <b>'+fmt(this.scope().length)+' SKU</b> из полного списка аномалий и восстановленного карантина — все страницы, независимо от галочек. Заполните вес и/или любые стороны. <b>Пустые поля не изменяются.</b></div></div>'+
+      '<div class="grid2" style="gap:9px">'+
+        '<div><label class="f">Вес в упаковке, кг</label><input id="anomalyBulkweight" data-anomaly-bulk-input data-field="weight" inputmode="decimal" autocomplete="off" placeholder="не изменять" style="width:100%"></div>'+
+        '<div><label class="f">Единица трёх сторон</label><select id="anomalyBulkUnit" data-anomaly-bulk-input style="width:100%"><option value="cm" '+(this._unit==='cm'?'selected':'')+'>см</option><option value="mm" '+(this._unit==='mm'?'selected':'')+'>мм</option></select></div>'+
+      '</div><div class="grid3" style="gap:9px;margin-top:9px">'+
+        '<div><label class="f">Длина, <span data-ab-unit>'+unitLabel+'</span></label><input id="anomalyBulklength" data-anomaly-bulk-input data-field="length" inputmode="decimal" autocomplete="off" placeholder="не изменять" style="width:100%"></div>'+
+        '<div><label class="f">Ширина, <span data-ab-unit>'+unitLabel+'</span></label><input id="anomalyBulkwidth" data-anomaly-bulk-input data-field="width" inputmode="decimal" autocomplete="off" placeholder="не изменять" style="width:100%"></div>'+
+        '<div><label class="f">Высота, <span data-ab-unit>'+unitLabel+'</span></label><input id="anomalyBulkheight" data-anomaly-bulk-input data-field="height" inputmode="decimal" autocomplete="off" placeholder="не изменять" style="width:100%"></div>'+
+      '</div><div class="hint" style="margin-top:7px;line-height:1.5">Внутри каталога значения хранятся в кг и см. Производный объём пересчитывается; заданный отдельно объём сохраняется. Нулевые и отрицательные значения не принимаются.</div>'+
+      '<div id="anomalyBulkSummary" style="margin:10px 0;line-height:1.65"></div>'+
+      '<div style="max-height:300px;overflow:auto;border:1px solid var(--line);border-radius:9px"><table class="plain" id="anomalyBulkPreview"></table></div>';
+    const apply=$('#mgApply'); apply.textContent='Изменить все'; apply.disabled=true;
+    apply.onclick=async()=>{
+      const input={}; for(const k of this.fields) input[k]=$('#anomalyBulk'+k).value;
+      const parsed=this.parse(input,this._unit);
+      if(parsed.error) { Toast.warn('Проверьте массовые значения',parsed.error); this.renderPreview(); return; }
+      await this.apply(parsed.values);
+    };
+    const formMarker=$('#anomalyBulkSummary');
+    /* На большом каталоге не пересчитываем десятки тысяч preview на каждый
+       символ. Маркер не даёт отложенному таймеру закрыть/изменить askConfirm. */
+    const schedulePreview=debounce(()=>{ if($('#anomalyBulkSummary')===formMarker && !this.busy) this.renderPreview(); },120);
+    $$('#mgBody [data-field]').forEach(el=>{ el.addEventListener('input',schedulePreview); });
+    $('#anomalyBulkUnit').addEventListener('change',e=>{ this._unit=e.target.value==='mm'?'mm':'cm'; $$('#mgBody [data-ab-unit]').forEach(x=>x.textContent=this._unit==='mm'?'мм':'см'); schedulePreview(); });
+    modal('#mGen'); this.renderPreview();
+  },
 };
 
 /* ---------- 2B. Прямой поиск предложений ОВХ по OE ----------
@@ -51174,6 +51497,8 @@ function bindV108() {
   // Anomaly
   el('#btnAnomalyScan','onclick', async ()=> { await runPipeline(true); Dash.render(); UE.render(); Table.paint(); });
   el('#btnAnomalyFix','onclick', ()=> AnomalyDetector.applyFix(true));
+  el('#btnAnomalyFixAll','onclick', ()=> AnomalyBulkEdit.runAllHeuristics());
+  el('#btnAnomalyBulkEdit','onclick', ()=> AnomalyBulkEdit.open());
   el('#anomPrev','onclick', ()=> {AnomalyDetector.page--;AnomalyDetector.renderFound();});
   el('#anomNext','onclick', ()=> {AnomalyDetector.page++;AnomalyDetector.renderFound();});
   el('#btnAnomalyOe','onclick', ()=> AnomalyOE.find());
