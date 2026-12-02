@@ -1098,6 +1098,58 @@ class TestEnrichParity151(unittest.TestCase):
         row['dimension_context'] = '{"blocked":true}'
         self.assertEqual(E._calculation_dimensions(row, st)['weight'], 0)
 
+    def test_ozon_standard_dims_asset_priority_and_duplicates(self):
+        ozon = E._asset('ozon_std_dims.json')
+        legacy = E._asset('std_dims.json')
+        self.assertEqual(len(ozon), 869)
+        self.assertEqual(len(legacy), 1789)
+        self.assertEqual(len({d['id'] for d in ozon}), 869)
+        first = ozon[0]
+        self.assertEqual((first['l'], first['w'], first['h'], first['wt']), (100, 95, 85, 178.3))
+        self.assertTrue(first['estimated'])
+
+        # Без ozon_type старое одноимённое значение сохраняет приоритет.
+        old = E._std_match({'name': 'Маховик одномассовый'})
+        self.assertEqual(old['weight'], 7)
+        self.assertFalse(old['estimated'])
+        # Точный тип Ozon осознанно выбирает новую строку CSV.
+        direct = E._std_match({'ozon_type': 'Маховик одномассовый', 'name': 'Маховик одномассовый'})
+        self.assertEqual(direct['reference_id'], 'AP-0018')
+        self.assertEqual(direct['weight'], 9.38)
+        self.assertTrue(direct['estimated'])
+        # Конфликт не получает fallback; точная справочная категория его разрешает.
+        self.assertIsNone(E._std_match({'ozon_type': 'Хомут выхлопной системы',
+                                        'category_type': 'Маховик одномассовый'}))
+        clamp = E._std_match({'ozon_type': 'Хомут выхлопной системы',
+                              'category': 'Впуск, турбонаддув и выпуск'})
+        self.assertEqual(clamp['reference_id'], 'AP-0138')
+        self.assertEqual(clamp['weight'], .53)
+        # Одинаковые числа не скрывают второй AP-ID и его категорию.
+        duplicate = E._std_match({'ozon_type': 'Маховик двухмассовый'})
+        self.assertEqual(duplicate['reference_id'], 'AP-0019, AP-0224')
+        self.assertIn('Сцепление', duplicate['reference_category'])
+
+    def test_ozon_standard_dims_calc_and_export_provenance(self):
+        row = {'ozon_type': 'Маховик одномассовый', 'name': 'Маховик одномассовый',
+               'length': 0, 'width': 0, 'height': 0, 'weight': 12}
+        before = dict(row)
+        calculated = E._calculation_dimensions(row, {'calc_std_dims': True})
+        self.assertEqual((calculated['length'], calculated['width'], calculated['height'], calculated['weight']),
+                         (35, 35, 8, 12))
+        self.assertEqual(calculated['volume'], 9.8)
+        self.assertEqual(row, before, 'временный расчёт изменил исходную строку')
+
+        product = {'article': 'A-18', 'name': 'Маховик одномассовый', 'brand': 'B',
+                   'price': 1000, 'ozon_type': 'Маховик одномассовый',
+                   'length': 0, 'width': 0, 'height': 0, 'weight': 0}
+        exported, marks = E.ozon_row_meta(product, 1)
+        self.assertEqual(exported[12], 9380)
+        self.assertEqual((exported[13], exported[14], exported[15]), (350, 80, 350))
+        self.assertEqual(marks, {12, 13, 14, 15})
+        self.assertIn('ОЦЕНКА OZON CSV (не измерено)', exported[-1])
+        self.assertIn('AP-0018', exported[-1])
+        self.assertIn('Оценка: заменить фактическими данными упаковки', exported[-1])
+
     def test_price_sales_scenario_does_not_change_inputs(self):
         E.import_rows(self.conn, [{'article': 'P', 'brand': 'B', 'price': 1000,
                                   'cost': 100, 'sales': 10}], 't')

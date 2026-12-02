@@ -3199,20 +3199,16 @@ def _calculation_dimensions(row, settings):
     if not settings.get('calc_std_dims'): return row
     context = json.loads(row.get('dimension_context') or '{}')
     if context.get('blocked'): return row
-    dictionary = settings.get('std_dims')
-    if dictionary is None: dictionary = _asset('std_dims.json') or []
-    normalize = lambda v: re.sub(r'\s+', ' ', re.sub(r'[()\[\]\-_,.„“”«»/\\]', ' ', str(v or '').lower())).strip()
-    candidates = []
-    for field in ('category_type', 'name', 'category'):
-        key = normalize(row.get(field))
-        if key:
-            candidates.extend(d for d in dictionary if normalize(d.get('c')) == key)
-    signatures = {tuple(rnd(num(d.get(k)), 6) for k in ('l', 'w', 'h', 'wt')) for d in candidates}
-    if len(signatures) != 1: return row
+    # Тот же приоритет, что в браузере: точный ozon_type из оценочного CSV,
+    # затем прежний справочник, затем точный внутренний вид/название в CSV.
+    # Значения подставляются только в копию строки и только в пустые поля.
+    std = _std_match(row, settings.get('std_dims'), settings.get('ozon_std_dims'),
+                     legacy_fields=('category_type', 'name', 'category'), legacy_collect=True)
+    if not std: return row
     result = dict(row)
-    for field, key in (('length', 'l'), ('width', 'w'), ('height', 'h'), ('weight', 'wt')):
-        if num(result.get(field)) <= 0 and num(candidates[0].get(key)) > 0:
-            result[field] = num(candidates[0][key])
+    for field in ('length', 'width', 'height', 'weight'):
+        if num(result.get(field)) <= 0 and num(std.get(field)) > 0:
+            result[field] = num(std[field])
     # A derived volume must follow temporary dimensions; explicit volume is kept.
     if not context.get('explicitVolume'):
         result['volume'] = num(result.get('length')) * num(result.get('width')) * num(result.get('height')) / 1000
@@ -5871,28 +5867,133 @@ def ozon_template_rows():
     return t if isinstance(t, list) and len(t) == 4 else None
 
 def _std_norm(v):
-    return re.sub(r'\s+', ' ', re.sub(r'[()\[\]\-_,.\xab\xbb/\\]', ' ', str(v or '').lower())).strip()
+    return re.sub(r'\s+', ' ', re.sub(r'[()\[\]\-_,.„“”\xab\xbb/\\]', ' ', str(v or '').lower())).strip()
 
 _STD_INDEX = None
-def _std_match(p):
-    """Стандартные ОВХ: только ТОЧНОЕ совпадение нормализованного названия
-       (категория, затем название) со словарём приложения, одна подпись
-       значений. Fuzzy/contains из StdDims.match(review) не портируем."""
-    global _STD_INDEX
-    dims = _asset('std_dims.json')
-    if not dims: return None
-    if _STD_INDEX is None:
-        _STD_INDEX = {}
-        for d in dims:
-            _STD_INDEX.setdefault(_std_norm(d.get('c')), []).append(d)
-    for cand in (p.get('category'), p.get('name')):
-        hits = _STD_INDEX.get(_std_norm(cand)) if _std_norm(cand) else None
-        if not hits: continue
-        sigs = {(num(h.get('l')), num(h.get('w')), num(h.get('h')), num(h.get('wt'))) for h in hits}
-        if len(sigs) == 1:
-            l, w, h, wt = next(iter(sigs))
-            return {'length': l, 'width': w, 'height': h, 'weight': wt, 'source': hits[0].get('c', '')}
-    return None
+_OZON_STD_INDEX = None
+_STD_RUNTIME_INDEX = {}
+
+def _std_dictionary_index(dictionary, asset_name):
+    """Индекс точного имени. JSON-assets кэшируются постоянно; для settings
+       удерживаем последний сам объект списка, поэтому повторный расчёт тысяч
+       строк не перестраивает индекс и не может попасть на reused id()."""
+    global _STD_INDEX, _OZON_STD_INDEX
+    runtime = dictionary is not None
+    if dictionary is None:
+        dictionary = _asset(asset_name + '.json') or []
+        cached = _STD_INDEX if asset_name == 'std_dims' else _OZON_STD_INDEX
+        if cached is not None: return cached
+    else:
+        pair = _STD_RUNTIME_INDEX.get(asset_name)
+        if pair and pair[0] is dictionary: return pair[1]
+    index = {}
+    for d in dictionary:
+        key = _std_norm(d.get('c'))
+        if key: index.setdefault(key, []).append(d)
+    if runtime: _STD_RUNTIME_INDEX[asset_name] = (dictionary, index)
+    elif asset_name == 'std_dims': _STD_INDEX = index
+    else: _OZON_STD_INDEX = index
+    return index
+
+def _std_signatures(hits):
+    return {tuple(rnd(num(d.get(k)), 6) for k in ('l', 'w', 'h', 'wt')) for d in hits}
+
+def _std_legacy_result(hits):
+    d = hits[0]
+    return {'length': num(d.get('l')), 'width': num(d.get('w')),
+            'height': num(d.get('h')), 'weight': num(d.get('wt')),
+            'source': str(d.get('c') or ''), 'estimated': False}
+
+def _std_context(hits, p):
+    # Категории CSV справочные, не фактические ID Ozon: только разрешение
+    # дублей одного типа, никогда стандарт на всю широкую категорию.
+    hints = []
+    for key, fields in (('cat', ('ozon_reference_category', 'ozon_category', 'category')),
+                        ('sub', ('ozon_subcategory', 'subcategory'))):
+        for field in fields:
+            value = _std_norm(p.get(field))
+            if value: hints.append((key, value))
+    if not hints: return []
+    return [d for d in hits if any(_std_norm(d.get(key)) == value for key, value in hints)]
+
+def _std_select_ozon(hits, p):
+    """Список с одной числовой подписью либо None при конфликте. Для дублей
+       с одинаковыми ОВХ сохраняются все AP-ID, а не молча выбирается один."""
+    if not hits: return []
+    signatures = _std_signatures(hits)
+    same_name = len({_std_norm(d.get('c')) for d in hits}) == 1
+    if len(signatures) > 1:
+        if same_name:
+            contextual = _std_context(hits, p)
+            if contextual and len(_std_signatures(contextual)) == 1: return contextual
+        return None
+    if same_name and len(hits) > 1:
+        contextual = _std_context(hits, p)
+        if contextual: return contextual
+    return hits
+
+def _std_ozon_result(hits):
+    first = hits[0]
+    merged = dict(first)
+    if len(hits) > 1 and len({_std_norm(d.get('c')) for d in hits}) == 1:
+        for key in ('id', 'cat', 'sub', 'unit', 'status'):
+            values = list(dict.fromkeys(str(d.get(key) or '') for d in hits if str(d.get(key) or '')))
+            merged[key] = (' | ' if key == 'status' else ', ').join(values)
+    status = str(merged.get('status') or '')
+    context = ' / '.join(x for x in (str(merged.get('cat') or ''), str(merged.get('sub') or '')) if x)
+    source = ' · '.join(x for x in (str(merged.get('id') or ''), str(merged.get('c') or ''), context,
+                                    'ОЦЕНКА (не измерено)') if x)
+    if status.startswith('Выше общего предела'): source += ' · ' + status
+    return {'length': num(first.get('l')), 'width': num(first.get('w')),
+            'height': num(first.get('h')), 'weight': num(first.get('wt')),
+            'source': source, 'reference_id': str(merged.get('id') or ''),
+            'reference_category': str(merged.get('cat') or ''),
+            'reference_subcategory': str(merged.get('sub') or ''),
+            'reference_unit': str(merged.get('unit') or ''),
+            'reference_status': status, 'estimated': True,
+            'dictionary_source': 'ozon_csv_estimate'}
+
+def _std_ozon_match(p, dictionary=None, direct=False):
+    index = _std_dictionary_index(dictionary, 'ozon_std_dims')
+    fields = ('ozon_type',) if direct else ('category_type', 'name', 'category')
+    hits = []
+    for field in fields:
+        key = _std_norm(p.get(field))
+        if key: hits.extend(index.get(key, []))
+    if not hits: return False, None
+    selected = _std_select_ozon(hits, p)
+    if selected is None: return True, None  # найден конфликт: fallback запрещён
+    if len({_std_norm(d.get('c')) for d in selected}) > 1: selected = selected[:1]
+    return True, _std_ozon_result(selected)
+
+def _std_match(p, dictionary=None, ozon_dictionary=None, legacy_fields=None, legacy_collect=False):
+    """Точный ozon_type из нового CSV -> прежний справочник -> точный
+       внутренний вид/название в новом CSV. Fuzzy здесь намеренно нет.
+       Конфликт найденных значений не разрешается fallback-источником."""
+    direct, std = _std_ozon_match(p, ozon_dictionary, True)
+    if direct: return std
+    legacy = _std_dictionary_index(dictionary, 'std_dims')
+    fields = legacy_fields or ('category', 'name')
+    if legacy_collect:
+        hits = []
+        for field in fields:
+            key = _std_norm(p.get(field))
+            if key: hits.extend(legacy.get(key, []))
+        if hits:
+            if len(_std_signatures(hits)) != 1: return None
+            return _std_legacy_result(hits)
+    else:
+        conflict = False
+        for field in fields:
+            key = _std_norm(p.get(field))
+            if not key: continue
+            hits = legacy.get(key, [])
+            if not hits: continue
+            if len(_std_signatures(hits)) == 1: return _std_legacy_result(hits)
+            conflict = True
+        if conflict: return None
+    found, std = _std_ozon_match(p, ozon_dictionary, False)
+    return std if found else None
 
 def import_ozon_pairs(conn, pairs, replace=False):
     if not isinstance(pairs,list):raise ValueError('Неверный справочник категорий OZON')
@@ -5939,6 +6040,7 @@ def ozon_row_meta(p, idx, vat='Не облагается', discount_pct=0, vehic
     elif discount_pct > 0 and price > 0: old_out = int(round(price * (1 + discount_pct / 100)))
     else: old_out = ''
     std_fields = []
+    std = None
     p = dict(p)
     if not all(num(p.get(k)) > 0 for k in ('length', 'width', 'height', 'weight')):
         std = _std_match(p)
@@ -5980,7 +6082,14 @@ def ozon_row_meta(p, idx, vat='Не облагается', discount_pct=0, vehic
     if not brand: errors.append('не заполнен бренд')
     if not ozon_type: errors.append('не определён тип Ozon')
     if pair_bad: errors.append('пара «категория/тип» не найдена в справочнике Ozon')
-    if std_fields: notes.append('СТАНДАРТ (не измерено): ОВХ из справочника — ' + ', '.join(std_fields))
+    if std_fields:
+        if std and std.get('estimated'):
+            note = 'ОЦЕНКА OZON CSV (не измерено): ОВХ — ' + ', '.join(std_fields) + ' · ' + str(std.get('source') or '')
+            status = str(std.get('reference_status') or '')
+            if status and status not in note: note += ' · ' + status
+            notes.append(note)
+        else:
+            notes.append('СТАНДАРТ (не измерено): ОВХ из справочника — ' + ', '.join(std_fields))
     if chz_hit: notes.append('ЧЗ по списку ТН ВЭД')
     if not name: errors.append('не заполнено название товара')
     _tnv = str(p.get('tnved', '')).strip()
