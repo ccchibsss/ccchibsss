@@ -26,9 +26,12 @@ const state=()=>JSON.stringify(names.map(name=>[name,[...H[name]].map(([k,v])=>[
  const format=await db.meta.get('hvcStorage');assert(tables.every(name=>format.value[name].count===N));
  assert.equal(await H.load(),N);const before=state();db.close();await db.open();assert.equal(await H.load(),N);assert.equal(state(),before);
  assert.equal(H.parts.get('A20002|BRAND').custom.code,'00042');assert(H.byArt.get('A20002|BRAND').has('OE20002'));assert(H.oe.get('OE1').ozon_conflict);
- let writes=0;const count=()=>writes++;for(const name of tables)for(const event of ['creating','updating','deleting'])db[name].hook(event,count);
+ let writes=0,writeEvents=[];for(const name of tables)for(const event of ['creating','updating','deleting'])db[name].hook(event,()=>{writes++;writeEvents.push(name+':'+event)});
  assert(await H.save());assert.equal(writes,0,'unchanged pages must not be rewritten');
  H.parts.get('A1234|BRAND').name='changed';assert(await H.save());assert.equal(writes,2,'one changed page is created and old page deleted');
+ writes=0;writeEvents=[];for(let i=1000;i<=10000;i+=1000)H.parts.get('A'+i+'|BRAND').name='g';assert(await H.save());
+ assert.equal(writes,20,'ten changed pages are created and ten old pages collected');assert.equal(c.S._lastHvcPagedWrite.writeGroups,3,'ten short page writes are grouped 4+4+2');
+ assert.equal(writeEvents.filter(e=>e==='hvcParts:creating').length,10);assert(!writeEvents.some(e=>!e.startsWith('hvcParts:')),'unchanged registries stay untouched');
  const snapshot=async()=>{const result={};for(const name of [...tables,'meta'])result[name]=structuredClone(await db[name].toArray());return result};
  const stable=await snapshot();format.value=plain(stable.meta.find(r=>r.key==='hvcStorage').value);H.oe.get('OE1').name='uncommitted';H.prices.get('A1|BRAND').cost=99;
  const fail=()=>{throw Error('late page write failure')};db.hvcPrices.hook('creating',fail);assert.equal(await H.save(),false);assert.deepEqual(await snapshot(),stable);db.hvcPrices.hook('creating').unsubscribe(fail);await H.load();

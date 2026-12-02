@@ -35,6 +35,23 @@ async function logical(){return P.toArray();}
  assert.equal(JSON.stringify((await P.pointer()).keys.filter((_,i)=>i!==1).map(key=>JSON.stringify(key))),JSON.stringify(originalKeys.filter((_,i)=>i!==1)));
  assert.equal((await P.bulkGet([4]))[0].cost,99.5);
  assert(await P.save(rows,slim,ensure));assert.equal(c.S._cacheLastWrite.newPages,0);assert.equal(c.S._cacheLastWrite.reusedPages,3);
+ // A changed-list is only a hint: exact ID/layout verification precedes page reuse.
+ rows.find(row=>row.id===5).cost=105.25;let projected=0;
+ const countingSlim=row=>{projected++;return slim(row)};
+ assert(await P.save(rows,countingSlim,ensure,{changedList:[rows.find(row=>row.id===5)]}));
+ assert.equal(c.S._cacheLastWrite.fastPartial,true);assert.equal(c.S._cacheLastWrite.newPages,1);assert.equal(c.S._cacheLastWrite.reusedPages,2);
+ assert(projected<=3,'partial COW must not serialize unchanged pages');assert.equal((await P.bulkGet([5]))[0].cost,105.25);
+ // Add + delete with the same count must never trust count/changed ratio alone.
+ rows.splice(rows.findIndex(row=>row.id===2),1);rows.push({id:8,article:'A0008',brand:'BRAND',cost:8.25,custom:{code:'0008'},oe_numbers:'OE8'});
+ assert(await P.save(rows,slim,ensure,{changedList:[rows.find(row=>row.id===8)]}));
+ assert.notEqual(c.S._cacheLastWrite.fastPartial,true);assert.deepEqual(await logical(),sorted(rows));
+ // A larger changed ratio is still correct; a full list deliberately uses the full writer.
+ for(const row of rows.filter(row=>row.id<=6))row.cost+=1;
+ const changed=rows.filter(row=>row.id<=6);assert(await P.save(rows,slim,ensure,{changedList:changed}));assert.deepEqual(await logical(),sorted(rows));
+ assert(await P.save(rows,slim,ensure,{changedList:rows.slice()}));assert.notEqual(c.S._cacheLastWrite.fastPartial,true);assert.deepEqual(await logical(),sorted(rows));
+ // Restore the canonical seven-row fixture for checkpoint tests below.
+ rows.splice(0,rows.length,...c.rehome([7,2,5,1,6,3,4].map(id=>({id,article:'A'+String(id).padStart(4,'0'),brand:'BRAND',cost:id+.25,custom:{code:'000'+id},oe_numbers:'OE'+id}))));
+ assert(await P.save(rows,slim,ensure));
  // COW checkpoint does not copy logical products; old pages survive until restore/commit.
  const baseline=plain(await logical()),baselinePointer=plain(await db.meta.get(P.KEY)),owner=await C.begin();
  const marker=(await db.meta.get(C.KEY)).value;assert.equal(marker.productMode,'cow-pages-v1');assert.equal(marker.productCount,7);

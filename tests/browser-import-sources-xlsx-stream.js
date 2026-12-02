@@ -25,6 +25,8 @@ const recordBytesStart=h.indexOf('  recordBytes(',h.indexOf('const StorageCtl'))
 vm.runInContext('Object.assign(StorageCtl,{'+h.slice(recordBytesStart,recordBytesEnd)+'})',c);
 vm.runInContext(h.slice(h.indexOf('const BrowserImportIO = {'),h.indexOf('const BrowserApplyCheckpoint = {')),c);
 vm.runInContext(lib,c);
+const sheetjs=[...h.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map(m=>m[1]).find(s=>s.includes('xlsx встроен офлайн'));
+vm.runInContext(sheetjs,c);
 const ca=h.indexOf('const CsvStream = {'),cb=h.indexOf('\n/* Воркер XLSX',ca);vm.runInContext(h.slice(ca,cb)+';this.Csv=CsvStream;',c);
 vm.runInContext(h.slice(h.indexOf('const RBYTES_NONASCII'),h.indexOf('\n',h.indexOf('const RBYTES_NONASCII'))+1),c);
 const a=h.indexOf('const BrowserImportSources = {'),b=h.indexOf('const Import = {',a);
@@ -41,6 +43,14 @@ const B=c.B;
   const file=new File([fixture],'shared.xlsx',{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
   assert.strictEqual(B.streamable(file),true,'.xlsx выше порога — потоковый путь');
   assert.strictEqual(B.streamable(new File([fixture],'legacy.xls')),false,'старый .xls не должен идти в ZIP-reader');
+  const expanded=await B.xlsxRoute(file,{zipBytes:1024*1024,uncompressedBytes:1});
+  assert.strictEqual(expanded.stream,true,'маленький ZIP с большим XML тоже должен идти потоково');
+  assert.strictEqual(expanded.reason,'uncompressed');assert(expanded.sheetBytes>0);assert(expanded.sharedBytes>0);
+  const small=await B.xlsxRoute(file,{zipBytes:1024*1024,uncompressedBytes:1024*1024});
+  assert.strictEqual(small.stream,false,'небольшой XLSX сохраняет SheetJS fallback');
+  const workerSources=[h.slice(h.indexOf('function BrowserSourceXlsxWorker()'),h.indexOf('/* A conflict is not permission')),
+    h.slice(h.indexOf('function DiskXlsxWorkerMain()'),h.indexOf('const DiskImport = {'))];
+  for(const source of workerSources)assert(/XLSX\.read\([^\n]+dense:true/.test(source),'SheetJS fallback должен использовать dense:true');
   const s=await B.stage(file);
   assert.strictEqual(sheetjsCalls,0,'большой XLSX должен читаться потоково');
   assert.deepStrictEqual([...s.headers],['Артикул','Бренд','Название']);
@@ -54,6 +64,25 @@ const B=c.B;
     ['фото']
   ]);
   await B.remove(s.id);
+
+  /* Авария после committed page, но до sources.status=ready: тот же файл
+     продолжается с журнала, без дублирования уже сохранённых строк. */
+  const crashRows=[['Артикул','Бренд','OE','Название'],...Array.from({length:12},(_,i)=>['DENSE'+i,'BRAND'+i,'OE-UNIQUE-'+i,'Уникальная строка '+i])];
+  const crashBook=c.XLSX.utils.book_new();c.XLSX.utils.book_append_sheet(crashBook,c.XLSX.utils.aoa_to_sheet(crashRows),'Data');
+  const crashFile=new File([c.XLSX.write(crashBook,{type:'array',bookType:'xlsx',compression:true})],'dense-unique.xlsx');
+  const stream=B.xlsxStream,remove=B._remove;
+  B.xlsxStream=async(f,onBatch)=>stream.call(B,f,async batch=>{await onBatch(batch);throw new Error('simulated process crash');});
+  B._remove=async()=>{throw new Error('process is gone: cleanup unavailable');};
+  await assert.rejects(()=>B.stage(crashFile),/simulated process crash/);
+  B.xlsxStream=stream;B._remove=remove;
+  const interrupted=await B.database().sources.orderBy('created').reverse().first();
+  assert(interrupted&&interrupted.status==='loading'&&interrupted.resume==='pages-v1','crash-safe loading journal');
+  assert(interrupted.written>0,'at least one page committed before the simulated crash');
+  await assert.rejects(()=>B.stage(new File([fixture],'other.xlsx'),{resumeId:interrupted.id}),/тот же файл/);
+  const resumed=await B.stage(crashFile,{resumeId:interrupted.id});
+  assert.strictEqual(resumed.status,'ready');assert.strictEqual(resumed.total,12,'resume must not duplicate committed rows');
+  assert.strictEqual(resumed.written,12);assert.deepStrictEqual(Array.from(await B.page(resumed.id,0,12),r=>Array.from(r)),crashRows.slice(1));
+  await B.remove(resumed.id);
 
   /* Отмена во время потока: воркер снят, недописанный источник удалён. */
   let checks=0;

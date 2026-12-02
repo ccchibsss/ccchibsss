@@ -2,8 +2,9 @@ const fs=require('fs'),vm=require('vm'),assert=require('assert');
 const h=fs.readFileSync(__dirname+'/../index.html','utf8');
 const c={S:{rows:[],settings:{secret:'keep',manualToken:'keep'},custom:[{key:'custom'}],catalogVersion:0},
  db:{products:{count:async()=>0},meta:{get:async()=>null}},codeFieldsToStr:()=>{},normalizeFormatSettings:()=>{},
- HVC:{load:async()=>{}},StorageCtl:{catalogToken:()=> 'empty'},askConfirm:async()=>{throw Error('no migration needed')},
+ HVC:{load:async()=>{}},BrowserProductStore:{pointer:async()=>null,count:async()=>0},StorageCtl:{catalogToken:()=> 'empty'},askConfirm:async()=>{throw Error('no migration needed')},
  loadAll:async()=>{throw Error('must not read browser catalog without approval')}};
+c.BrowserProductStore.count=()=>c.db.products.count();
 vm.createContext(c);
 const a=h.indexOf('  async loadSqlCatalog() {'),b=h.indexOf('  processingMode()',a);
 vm.runInContext('this.P={'+h.slice(a,b)+'};',c);
