@@ -69,7 +69,11 @@ const toBytes = b64 => Array.from(Buffer.from(b64, 'base64'));
       }
     }
 
-    /* Реальная выгрузка: числа должны остаться числами в каталоге и в «Вводах и ставках». */
+    /* Реальная выгрузка: числа должны остаться числами в каталоге и в «Вводах и ставках».
+       Этот тест проверяет portable Blob/download; прямой File System Access путь
+       со своим записывающим handle покрыт в browser-export-e2e.js. Иначе headless
+       Chromium ждёт системный picker, а не событие download. */
+    await page.evaluate(() => { window.showSaveFilePicker = undefined; });
     const download = page.waitForEvent('download', { timeout: 180000 });
     await page.evaluate(() => Exp.open());
     await page.waitForTimeout(400);
