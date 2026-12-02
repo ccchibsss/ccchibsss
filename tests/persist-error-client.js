@@ -3,6 +3,7 @@ const h=fs.readFileSync(__dirname+'/../index.html','utf8');
 const c={console:{error:()=>{},warn:()=>{},info:()=>{}},setTimeout,clearTimeout,AbortController,
  S:{_bootReady:true,rows:[{article:'KEEP'}],pending:{body:[['KEEP']]},settings:{},custom:[],tariffs:[],cats:[],rules:[],excs:[]},
  nowISO:()=> 'test-time',num:Number,fmt:String,CONST:{CHUNKED_WRITE_ROWS:20000},performance,
+ BrowserProductStore:{pointer:async()=>null,isPaged:async()=>false,THRESHOLD:20000},
  warnIfLowStorage:()=>{},HVC:{save:async()=>{}},Toast:{err:()=>{}},
  db:{transaction:async()=>{},open:async()=>{}}};
 vm.createContext(c);
@@ -28,12 +29,12 @@ vm.runInContext(h.slice(start,end),c);
  assert.equal(c.S.pending.body.length,1);assert.equal(c.S.rows.length,1);
  // Actual IndexedDB persistence catch must preserve nested event errors.
  c.PyEngine={processingMode:()=> 'browser'};
- c.StorageCtl={mode:()=> 'economy',saveDiffAtomic:async()=>{throw {target:{error:{name:'QuotaExceededError',message:'full volume'}}}},isQuotaError:()=>true,refresh:()=>{}};
+ c.StorageCtl={mode:()=> 'economy',saveDiffAtomic:async()=>{throw {target:{error:{name:'QuotaExceededError',message:'full volume'}}}},isQuotaError:()=>true,isPhysicalIOError:()=>true,refresh:()=>{}};
  vm.runInContext('Object.assign(StorageCtl,{'+h.slice(h.indexOf('  recordBytes('),h.indexOf('  *productBatches('))+'});',c);
  const a=h.indexOf('async function _persistNowImpl('),b=h.indexOf('\n}\n',a)+2;
  vm.runInContext(h.slice(a,b),c);
  assert.equal(await c._persistNowImpl(),false);
- assert(c.S._cacheWriteError.includes('QuotaExceededError'));assert(c.S._cacheWriteError.includes('full volume'));
+ assert(c.S._cacheWriteError.includes('QuotaExceededError'),JSON.stringify({error:c.S._cacheWriteError,failure:c.S._lastPersistFailure}));assert(c.S._cacheWriteError.includes('full volume'));
  assert.equal(c.S._lastPersistFailure.engine,'browser');
  assert.equal(c.S.pending.body.length,1);
  // Actual API wrapper: structured JSON errors must not become [object Object].

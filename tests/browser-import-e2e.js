@@ -146,22 +146,27 @@ const html=fs.readFileSync(__dirname+'/../index.html');
     }
    }
    await Import.read({name:'oe.csv'},oeSource);if(S.pending.body.length!==oeRows||Object.keys(S.pending.body).length>202)throw Error('saved mapping preview lost bounds');
-   let verifiedPartialRows=0;
+   let verifiedPartialRows=0,partialWriteStats=null,partialSmallWriteStats=null;
    if(partialWrite){
     const count=Math.floor(n*0.8);if(count<=20000)throw Error('partial-write probe needs >25000 rows');
     const changed=S.rows.slice(0,count);for(const row of changed)row.cost=13.5;
     if(!await persistNow(changed))throw Error('partial write failed: '+S._cacheWriteError);
-    if(S._cacheLastWrite.mode!=='paged'||!S._cacheLastWrite.partial||S._cacheLastWrite.written!==n)throw Error('large partial write did not use COW pages');
+    if(S._cacheLastWrite.mode!=='paged'||!S._cacheLastWrite.partial||S._cacheLastWrite.written!==n)throw Error('large partial write did not use safe COW pages');
+    if(!S._cacheLastWrite.fastPartial&&!BrowserProductStore._lastPartialFallback)throw Error('full partial fallback has no exact-layout/byte-budget reason');
+    partialWriteStats={...S._cacheLastWrite,fallback:BrowserProductStore._lastPartialFallback||null};
+    const small=S.rows.slice(0,10);for(const row of small)row.cost=14.5;if(!await persistNow(small))throw Error('small partial write failed: '+S._cacheWriteError);
+    if(!S._cacheLastWrite.fastPartial||S._cacheLastWrite.newPages!==1||S._cacheLastWrite.writeGroups!==1)throw Error('ten-row partial write did not touch exactly one grouped page: '+JSON.stringify(S._cacheLastWrite)+' fallback='+JSON.stringify(BrowserProductStore._lastPartialFallback));
+    partialSmallWriteStats={...S._cacheLastWrite};
     db.close();await db.open();
     for(let off=0;off<n;off+=1000){
      const input=S.rows.slice(off,off+1000),stored=await BrowserProductStore.bulkGet(input.map(row=>row.id));
-     for(let i=0;i<stored.length;i++){const row=stored[i],pos=off+i;if(row.article!==input[i].article||row.cost!==(pos<count?13.5:12.5)||row.oe_numbers!=='OE'+pos)throw Error('partial write mismatch at '+pos);verifiedPartialRows++;}
+     for(let i=0;i<stored.length;i++){const row=stored[i],pos=off+i,expected=pos<10?14.5:pos<count?13.5:12.5;if(row.article!==input[i].article||row.cost!==expected||row.oe_numbers!=='OE'+pos)throw Error('partial write mismatch at '+pos);verifiedPartialRows++;}
     }
     if(await db.meta.get('incomplete'))throw Error('partial write incomplete marker leaked');
    }
    const sampleRow=S.rows[n-1],sampleFields=Object.entries(sampleRow).map(([key,value])=>({key,bytes:JSON.stringify(value)?.length||0})).sort((a,b)=>b.bytes-a.bytes).slice(0,30);
    const sampleDetails=n<=1000?{row:JSON.parse(JSON.stringify(sampleRow)),sources:sampleRow._sources,shared:{oeList:sampleRow.oe_list===sampleRow.oe_numbers,oeNorm:sampleRow.oe_norm===sampleRow.oe_numbers,ozonOe:sampleRow.ozon_oe===sampleRow.oe_numbers,original:sampleRow.originalArticle===sampleRow.article,group:sampleRow.group_articles===sampleRow.article},hvc:{oe:[...HVC.oe.entries()].slice(0,1),parts:[...HVC.parts.entries()].slice(0,1),cross:[...HVC.cross.entries()].slice(0,1),prices:[...HVC.prices.entries()].slice(0,1),byArt:[...HVC.byArt.entries()].slice(0,1).map(([k,v])=>[k,[...v]]),byOe:[...HVC.byOe.entries()].slice(0,1).map(([k,v])=>[k,[...v]]),bySku:[...HVC.bySku.entries()].slice(0,1).map(([k,v])=>[k,[...v]])}}:null;
-   return {verifiedPartialRows,hvcReloaded:true,verifiedCatalogRows:n,productPageStats,productCowCheckpoints,hvcPageCounts,checkpointStats,keyPageStats,phases,verifiedBaselines,sampleFieldCount:Object.keys(sampleRow).length,sampleJsonBytes:JSON.stringify(sampleRow).length,sampleFields,sampleDetails,rows:S.rows.length,sources:[(await BrowserImportSources.source(priceSource)).total,(await BrowserImportSources.source(oeSource)).total],last:S.rows[n-1].article,oe:S.rows[n-1].oe_numbers,economicsPending:S._econPending,stamps,heap:performance.memory&&performance.memory.usedJSHeapSize};
+   return {verifiedPartialRows,partialWriteStats,partialSmallWriteStats,hvcReloaded:true,verifiedCatalogRows:n,productPageStats,productCowCheckpoints,hvcPageCounts,checkpointStats,keyPageStats,phases,verifiedBaselines,sampleFieldCount:Object.keys(sampleRow).length,sampleJsonBytes:JSON.stringify(sampleRow).length,sampleFields,sampleDetails,rows:S.rows.length,sources:[(await BrowserImportSources.source(priceSource)).total,(await BrowserImportSources.source(oeSource)).total],last:S.rows[n-1].article,oe:S.rows[n-1].oe_numbers,economicsPending:S._econPending,stamps,heap:performance.memory&&performance.memory.usedJSHeapSize};
   },applied);
    result=await Promise.race([evaluation,timeout]);
   }

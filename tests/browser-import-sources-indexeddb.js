@@ -163,7 +163,7 @@ const plain=v=>JSON.parse(JSON.stringify(v));
  // A failure publishing the ready descriptor retains its cause and cleans
  // only the newly staged source, not earlier inputs.
  const sourcePut=B.database().sources.put.bind(B.database().sources);
- B.database().sources.put=async()=>{throw unavailable};
+ B.database().sources.put=async value=>{if(value.status==='ready')throw unavailable;return sourcePut(value)};
  const beforePublishPages=await B.database().rowPages.count();
  await assert.rejects(()=>B.stage(file('publish.csv','article;brand\nA;B\n')),e=>e.cause===unavailable&&e._ucImportStorage.operation==='sources.put'&&e._ucImportStorage.writtenRows===1);
  B.database().sources.put=sourcePut;

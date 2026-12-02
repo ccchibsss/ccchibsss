@@ -13856,7 +13856,7 @@ const ROWH = 34, PAGE = 60;
 /* ================== ЕДИНЫЙ РЕЕСТР ЛИМИТОВ (без магических чисел) ==================
    Все пороги производительности/квот собраны здесь; меняются в одном месте. */
 /* v10.4: единая версия приложения (зеркало APP_VERSION в GAS-бэкенде) */
-const APP_VERSION = '12.9.179-browser-apply-compression';
+const APP_VERSION = '12.9.180-safe-import-memory';
 const CONST = {
   WORKER_THRESHOLD: 20000,    // с этого размера filter/sort уходят в Web Worker
   GAS_SYNC_MAX: 20000,        // клиентский предел синхронизации в GAS (лимит 6 мин)
@@ -18383,6 +18383,33 @@ const S = {
    applyFilter()/Dash.render(), если строки мутировали in-place: по этой версии
    инвалидируются Worker-фильтр (>20K SKU), Dash.agg, excludedCount, productIndex. */
 function bumpVersion() { S.catalogVersion = (S.catalogVersion || 0) + 1; if (typeof HVC !== 'undefined') HVC._indexVersion = -1; if (typeof Dash !== 'undefined') Dash._agg = null; if (typeof clearTariffLookupCache === 'function') clearTariffLookupCache(); if (typeof RecommendedPriceScenario !== 'undefined') RecommendedPriceScenario.invalidate(); }
+/* Crash breadcrumbs are diagnostic only, never a recovery journal. Source
+   pages/checkpoints remain the authoritative crash-safe state. Keep this ring
+   small and exclude row values, source contents, tokens and file names. */
+const BrowserDiagnostics = {
+  KEY:'uc.diagnostics.v1',MAX:40,_volatile:[],
+  read() {
+    try{const parsed=JSON.parse(localStorage.getItem(this.KEY)||'[]');return Array.isArray(parsed)?parsed.slice(-this.MAX):[];}
+    catch(e){return this._volatile.slice(-this.MAX);}
+  },
+  record(stage,details={}) {
+    const entry={at:nowISO(),stage:String(stage||'unknown').slice(0,100)};
+    for(const key of ['name','message','operation','rows','written','requiredBytes','freeBytes','bytes','heapBytes','heapLimit','status','reason']){
+      const value=details[key];if(typeof value==='number'&&Number.isFinite(value))entry[key]=value;
+      else if(typeof value==='string')entry[key]=value.slice(0,300);
+    }
+    const entries=this.read().concat(entry).slice(-this.MAX);this._volatile=entries;
+    try{localStorage.setItem(this.KEY,JSON.stringify(entries));S._diagnosticPersistError='';}
+    catch(e){S._diagnosticPersistError=String(e?.message||e).slice(0,120);}
+    S._lastDiagnostic=entry;return entry;
+  },
+  recentText(limit=5) {return this.read().slice(-limit).reverse().map(e=>e.at+' · '+e.stage+(e.message?' · '+e.message:'')).join('\n');}
+};
+if(typeof window!=='undefined'&&typeof window.addEventListener==='function'){
+  window.addEventListener('error',event=>{try{BrowserDiagnostics.record('window-error',{name:event.error?.name||'Error',message:event.error?.message||event.message||'unknown'});}catch(e){}});
+  window.addEventListener('unhandledrejection',event=>{try{BrowserDiagnostics.record('unhandled-rejection',{name:event.reason?.name||'Error',message:event.reason?.message||String(event.reason||'unknown')});}catch(e){}});
+  window.addEventListener('pagehide',()=>{try{BrowserDiagnostics.record('pagehide',{rows:S.rows?.length||0});}catch(e){}});
+}
 /* v12.9.23: квота принадлежит origin браузера, не является лимитом SKU.
    Смена режима не запрашивает дополнительные права и не меняет квоту. */
 const StorageCtl = {
@@ -18451,6 +18478,17 @@ const StorageCtl = {
     }
     return false;
   },
+  estimateApplyRam({inputRows=0,sourceRaw=0}={}) {
+    const currentRows=Math.max(0,S.rows?.length||0),incoming=Math.max(0,Number(inputRows)||0),raw=Math.max(0,Number(sourceRaw)||0);
+    const sourceAverage=incoming?raw/incoming:0;
+    // Calibrated against an exact million-row Apply/reload workflow, including
+    // indexes/COW. The source is paged, so peak working set tracks the larger
+    // side rather than blindly adding two complete catalogues. This remains a
+    // heuristic (especially for disjoint upserts), never an OOM guarantee.
+    const bytesPerRow=Math.min(16384,Math.max(1792,Math.ceil(sourceAverage*4))),workingRows=Math.max(currentRows,incoming);
+    return {currentRows,incomingRows:incoming,workingRows,combinedRows:currentRows+incoming,bytesPerRow,estimatedBytes:192*1048576+workingRows*bytesPerRow,
+      deviceMemoryGB:Number.isFinite(navigator.deviceMemory)?navigator.deviceMemory:null,heapApi:false,heapUsedBytes:null,heapLimitBytes:null,gate:'unavailable'};
+  },
   async preflightApply({inputRows=0,sourceId=''}={}) {
     const report={at:nowISO(),inputRows,sourceId,persistent:null,requiredBytes:null,freeBytes:null};
     let sourceStored=0,sourceRaw=0;
@@ -18466,6 +18504,19 @@ const StorageCtl = {
     }
     if(!sourceStored)sourceStored=Math.max(0,inputRows)*512;
     if(!sourceRaw)sourceRaw=sourceStored;
+    const ram=this.estimateApplyRam({inputRows,sourceRaw});report.ram=ram;
+    try{
+      const memory=performance.memory;
+      if(memory&&Number.isFinite(memory.jsHeapSizeLimit)&&memory.jsHeapSizeLimit>0){
+        ram.heapApi=true;ram.heapLimitBytes=memory.jsHeapSizeLimit;ram.heapUsedBytes=Number.isFinite(memory.usedJSHeapSize)?memory.usedJSHeapSize:null;
+        const budget=memory.jsHeapSizeLimit*.95;ram.heapBudgetBytes=budget;ram.gate=ram.estimatedBytes>budget?'blocked':'estimated';
+        if(ram.estimatedBytes>budget){
+          const error=new Error('Импорт остановлен ДО изменения каталога: консервативная оценка памяти '+this.bytes(ram.estimatedBytes)+' превышает 95% browser heap limit '+this.bytes(memory.jsHeapSizeLimit)+
+            '. Это оценка, а не универсальное измерение RAM. Уменьшите файл/ширину карточек или используйте SQL-режим; текущий каталог не изменён.');
+          error.name='MemoryPreflightError';error._ucImportNotStarted=true;error.preflight={...report};throw error;
+        }
+      }
+    }catch(error){if(error?.name==='MemoryPreflightError')throw error;ram.gate='unavailable';ram.apiError=String(error?.message||error).slice(0,160);}
     const pointer=await BrowserProductStore.pointer();
     /* Источник уже входит в usage. Резерв нужен для products + четырёх HVC,
        временных индексов и COW-поколения. Это оценка ёмкости, не обещание RSS. */
@@ -18487,7 +18538,10 @@ const StorageCtl = {
         error.name='QuotaExceededError';error._ucImportNotStarted=true;error.preflight={...report};throw error;
       }
     }else report.estimateUnavailable=true;
-    S._lastStoragePreflight=report;return report;
+    S._lastStoragePreflight=report;
+    if(typeof MemGuard!=='undefined')await MemGuard.telemetry('apply-preflight');
+    if(typeof BrowserDiagnostics!=='undefined')BrowserDiagnostics.record('storage-preflight',{rows:inputRows,requiredBytes:required,freeBytes:report.freeBytes,heapBytes:ram.heapUsedBytes,heapLimit:ram.heapLimitBytes,status:ram.gate});
+    return report;
   },
   isQuotaError(error) {
     const todo = [error], seen = new Set();
@@ -18863,7 +18917,9 @@ const StorageCtl = {
       const hvc = S._hvcPersistError ? '<br><b style="color:#ff9aa5">Не сохранены реестры Каталога V: ' + esc(S._hvcPersistError) + '</b>' : '';
       const persistence = permanent === true ? 'разрешено' : permanent === false ? 'не разрешено' : 'неизвестно / не поддерживается';
       const snapNote = S.rows.length > (CONST.SNAPSHOT_MAX_ROWS || 60000) ? '<br><b style="color:#ffd166">Для такого объёма встроенный снапшот содержит только метрики, не строки каталога. Нужна отдельная выгрузка.</b>' : '';
-      details.innerHTML = 'SKU в памяти: <b>' + fmt(S.rows.length) + '</b><br>' + loc + '<br>Хранилище источника: <b>' + esc(quotaText) + '</b><br>Постоянное хранилище: <b>' + persistence + '</b>' + err + aux + hvc + snapNote;
+      const ram=S._lastStoragePreflight?.ram,ramNote=ram?'<br>Оценка RAM перед Apply: <b>'+esc(this.bytes(ram.estimatedBytes))+'</b> · '+esc(ram.gate==='unavailable'?'browser heap API недоступен — это не измерение свободной RAM':ram.gate):'';
+      const diagnostics=BrowserDiagnostics.recentText(3),diagNote=diagnostics?'<br>Последние диагностические этапы:<br><span class="hint">'+esc(diagnostics).replace(/\n/g,'<br>')+'</span>':'';
+      details.innerHTML = 'SKU в памяти: <b>' + fmt(S.rows.length) + '</b><br>' + loc + '<br>Хранилище источника: <b>' + esc(quotaText) + '</b><br>Постоянное хранилище: <b>' + persistence + '</b>' + err + aux + hvc + snapNote + ramNote + diagNote;
     }
     const native = S._dbNativeInfo, rescue = $('#cacheNativeRescue'), rescueInfo = $('#cacheNativeInfo'), rescueBtn = $('#cacheExportSaved');
     if (rescue) rescue.style.display = (S._volatileStorage || S._bootError) && native && native.ok ? '' : 'none';
@@ -20482,6 +20538,22 @@ const MemGuard = {
       if (!performance.memory || !performance.memory.jsHeapSizeLimit) return 0;
       return performance.memory.usedJSHeapSize / performance.memory.jsHeapSizeLimit;
     } catch (e) { return 0; }
+  },
+  async telemetry(stage,options={}) {
+    const result={at:nowISO(),stage:String(stage||'').slice(0,80),heapUsedBytes:null,heapLimitBytes:null,detailed:'disabled'};
+    try{if(performance.memory){result.heapUsedBytes=performance.memory.usedJSHeapSize;result.heapLimitBytes=performance.memory.jsHeapSizeLimit||null;}}catch(e){}
+    S._lastMemoryTelemetry=result;
+    // Detailed whole-page memory is opt-in: it is asynchronous, Chromium-
+    // specific and normally requires cross-origin isolation. Never use it as
+    // a universal preflight gate or pretend that heap bytes equal RSS.
+    if(options.force!==true&&S.settings.memoryTelemetry!==true)return result;
+    if(typeof performance.measureUserAgentSpecificMemory!=='function'){result.detailed='unsupported';return result;}
+    try{
+      const measured=await performance.measureUserAgentSpecificMemory();result.detailed='measured';result.bytes=measured.bytes;
+      result.breakdown=(measured.breakdown||[]).slice(0,12).map(item=>({bytes:item.bytes,types:(item.types||[]).slice(0,4)}));
+      if(typeof BrowserDiagnostics!=='undefined')BrowserDiagnostics.record('memory:'+result.stage,{bytes:result.bytes,heapBytes:result.heapUsedBytes,heapLimit:result.heapLimitBytes});
+    }catch(error){result.detailed='unavailable';result.error=String(error?.message||error).slice(0,160);}
+    return result;
   },
   /* v12.9.87: оценка занятого heap без performance.memory (Firefox/Safari).
      Размер строки известен по состоянию каталога: лёгкий (экономика не
@@ -22589,6 +22661,17 @@ function matchFilterRow(p, f, q) {
 
 /* v12.1: подпись фильтра. Одной версии каталога мало: S.view мог быть построен
    до смены поиска/категории — сверяем и набор активных условий. */
+function catalogFacets(rows) {
+  const catSet=new Set(),brandSet=new Set();
+  for(const row of rows||[]){if(row?.category)catSet.add(row.category);if(row?.brand)brandSet.add(row.brand);}
+  // Only the actual unique UI options are materialized, not two full-catalog
+  // map arrays followed by two more filter arrays.
+  return {categories:[...catSet].sort(),brands:[...brandSet].sort()};
+}
+function catalogValues(field) {
+  const values=new Set();for(const row of S.rows||[])if(row?.[field])values.add(row[field]);
+  return [...values].sort();
+}
 function filterSignature(f) {
   f = f || {};
   return [f.q || '', f.cat || '', f.brand || '', f.status || '', f.tariff || '', f.mp || '',
@@ -25151,10 +25234,11 @@ async function applyOeDelimiter(mode, options) {
   const next = oeMode(mode), previous = oeMode();
   if (next === previous) { syncCatalogFormatControls(); return previous; }
   /* Сначала разбираем старым правилом, затем сериализуем новым: номера не склеиваются. */
-  const lists = S.rows.map(p => codeList([p.oe_numbers, p.oe_list], previous));
   S.settings.oeDelimiter = next;
-  S.rows.forEach((p, i) => {
-    const codes = lists[i];
+  S.rows.forEach(p => {
+    // Parse with the old delimiter and immediately serialize with the new one;
+    // a catalog-sized `lists` projection only doubled peak memory here.
+    const codes = codeList([p.oe_numbers, p.oe_list], previous);
     p.oe_numbers = joinCodeList(codes, next); p.oe_list = p.oe_numbers;
     p.oe_norm = joinCodeList(codes.map(t => normArticle(t)).filter(Boolean), next);
   });
@@ -26467,9 +26551,8 @@ const HVC = {
   /* Управление данными: удаление по бренду / артикулу (с очисткой кросс-ссылок-сирот) */
   deleteByBrand(brand) {
     const bn = HVC.normalizeKey(brand); let n = 0;
-    const kill = S.rows.filter(p => HVC.normalizeKey(p.brand || '') === bn);
-    const keys = new Set(kill.map(p => HVC.keyOf(p)));
-    S.rows = S.rows.filter(p => !keys.has(HVC.keyOf(p)));
+    const keys = new Set();for(const p of S.rows)if(HVC.normalizeKey(p.brand || '') === bn)keys.add(HVC.keyOf(p));
+    const keep=[];for(const p of S.rows)if(!keys.has(HVC.keyOf(p)))keep.push(p);S.rows=keep;
     keys.forEach(k => {
       HVC.parts.delete(k); HVC.prices.delete(k);
       for (const on of (HVC.byArt.get(k) || [])) { const s = HVC.byOe.get(on); if (s) { s.delete(k); if (!s.size) HVC.byOe.delete(on); } HVC.cross.delete(HVC.crossKey(on, k)); /* ключ связи строится через \u001F (см. ingest): '|' оставлял сирот в реестре */ }
@@ -26480,9 +26563,8 @@ const HVC = {
   },
   deleteByArtikul(art) {
     const an = HVC.normalizeKey(art); let n = 0;
-    const kill = S.rows.filter(p => HVC.normalizeKey(p.article) === an);
-    const keys = new Set(kill.map(p => HVC.keyOf(p)));
-    S.rows = S.rows.filter(p => !keys.has(HVC.keyOf(p)));
+    const keys = new Set();for(const p of S.rows)if(HVC.normalizeKey(p.article) === an)keys.add(HVC.keyOf(p));
+    const keep=[];for(const p of S.rows)if(!keys.has(HVC.keyOf(p)))keep.push(p);S.rows=keep;
     keys.forEach(k => {
       HVC.parts.delete(k); HVC.prices.delete(k);
       for (const on of (HVC.byArt.get(k) || [])) { const s = HVC.byOe.get(on); if (s) { s.delete(k); if (!s.size) HVC.byOe.delete(on); } HVC.cross.delete(HVC.crossKey(on, k)); /* ключ связи строится через \u001F (см. ingest): '|' оставлял сирот в реестре */ }
@@ -26535,7 +26617,7 @@ const HVC = {
     const names=['hvcOe','hvcParts','hvcCross','hvcPrices'];
     const specs=[[HVC.oe,(oeNorm,v)=>({oeNorm,...BrowserHvcRecords.materialize(v,'oe')}),'oeNorm'],[HVC.parts,(key,v)=>({key,...BrowserHvcRecords.materialize(v,'parts')}),'key'],[HVC.cross,(key)=>{const p=HVC.crossParts(key);return {key,oeNorm:p.oeNorm,artKey:p.artKey};},'key'],[HVC.prices,(key,v)=>({key,...v}),'key']];
     const baseline=await db.meta.get('hvcStorage'),old=this.storageFormats(baseline),next={};
-    const generation=StorageCtl.newRevision(),created=[];
+    const generation=StorageCtl.newRevision(),created=[];let writeGroups=0;
     const report=text=>{if(typeof Prog!=='undefined')Prog.msg(text);};
     try{
       for(let t=0;t<names.length;t++){
@@ -26547,7 +26629,13 @@ const HVC = {
           if(++scanned%1000===0){if(typeof UCCancel!=='undefined')UCCancel.check();report('IndexedDB · подготовка '+name+': '+scanned+' / '+source.size);await new Promise(r=>setTimeout(r,0));}
         }
         const pageSize=Math.max(1,Math.min(1000,Math.floor((512*1024-256)/largest))),keys=[];
-        let values=[],done=0;
+        let values=[],done=0,pendingWrites=[],pendingBytes=0;
+        const drainWrites=async()=>{
+          if(!pendingWrites.length)return;
+          const batch=pendingWrites;created.push(...batch.map(stored=>[name,stored.id]));
+          await db.transaction('rw',table,db.meta,async()=>{await StorageCtl.assertCatalogFresh();await table.bulkPut(batch);});
+          writeGroups++;pendingWrites=[];pendingBytes=0;
+        };
         const flush=async()=>{
           if(typeof UCCancel!=='undefined')UCCancel.check();
           const pos=keys.length,prior=old[name],priorKey=prior?.format==='pages-v2'?prior.keys[pos]:prior?pos+1:null;
@@ -26556,12 +26644,9 @@ const HVC = {
           if(previous&&StorageCtl.same(values,previousValues)){keys.push(priorKey);}
           else{
             const id=['hvc',generation,t,pos];
-            const stored=BrowserPageCodec.record({id,__ucHvcPage:'v1'},values,'values');
-            await db.transaction('rw',table,db.meta,async()=>{
-              await StorageCtl.assertCatalogFresh();
-              await table.put(stored);
-            });
-            created.push([name,id]);keys.push(id);
+            const stored=BrowserPageCodec.record({id,__ucHvcPage:'v1'},values,'values'),size=stored.payload?.byteLength||StorageCtl.recordBytes(stored.values);
+            if(pendingWrites.length&&(pendingWrites.length>=4||pendingBytes+size>2*1048576))await drainWrites();
+            pendingWrites.push(stored);pendingBytes+=size;keys.push(id);
           }
           done+=values.length;values=[];
           report('IndexedDB · '+name+': '+done+' / '+source.size);
@@ -26569,6 +26654,7 @@ const HVC = {
         };
         for(const [key,val] of source){values.push(make(key,val));if(values.length>=pageSize)await flush();}
         if(values.length)await flush();
+        await drainWrites();
         next[name]={format:'pages-v2',count:source.size,pageSize,keys};
       }
       // Publish all four registries together. Failed/stale writes leave the
@@ -26591,6 +26677,7 @@ const HVC = {
     // A crash leaves the job for HVC.load()/the next save instead of forgetting
     // old generations or deleting a newer writer's unpublished pages.
     try{await this.collectPagedGarbage();}catch(e){console.warn('[UC] отложена очистка прежних страниц реестров; задача сохранена',e);}
+    if(typeof S!=='undefined')S._lastHvcPagedWrite={writeGroups};
     return true;
   },
   async _saveImpl() {
@@ -28086,6 +28173,7 @@ const UI = {
   },
   async boot() {
     await withProgress('Инициализация', 'проверка IndexedDB и восстановление каталога', async bootProgress => {
+      BrowserDiagnostics.record('boot-start');
       const dbStatus = await checkAppDatabase();
       S._dbOpenInfo = dbStatus; S._dbReady = !!dbStatus.ok;
       if (!dbStatus.ok) {
@@ -28102,7 +28190,7 @@ const UI = {
       /* Это не ограничение SKU: перед потенциально тяжёлым пересчётом дать шанс
          сохранить уже записанные товары, не загружая весь каталог в память. */
       if (dbStatus.ok && dbStatus.count >= 120000) await StorageCtl.confirmLargeBoot(dbStatus.count);
-      await loadAll();
+      await loadAll();BrowserDiagnostics.record('boot-catalog-loaded',{rows:S.rows.length});
       /* Настройки шаблонов и Каталога V существуют независимо от наличия SKU. */
       if (!S.rows.length) {
         try {
@@ -28143,10 +28231,9 @@ const UI = {
          раздел рендерится при первом входе в него (UI.go). Стартовое дерево DOM больше
          не грузится HTML таблиц, которые пользователь ещё не видел. */
       UI.bind();
-      /* Группировка артикулов от OE: при старте строим OE-индексы и группы (O(N)),
-         чтобы «Группа артикулов» была актуальна сразу после загрузки.
-         Тяжёлое обогащение полей остаётся ручным («Обогатить сейчас»). */
-      try { if (typeof HVC !== 'undefined' && S.rows.length) HVC.ensureIndex(S.rows); } catch (e) { console.warn('[UC] HVC index:', e); }
+      /* HVC.load() уже восстановил сохранённые OE-граф и групповые поля строк.
+         Не перестраиваем тот же индекс повторно на каждом boot: явные операции
+         обогащения/аудита и изменения каталога сами вызывают ensureIndex. */
       /* v12.9.167: старт — восстановление сохранённых данных, не обработка.
          Полный пайплайн с skipEconomics всё равно запускал Ozon/категории
          для каждой строки. Расчётные разделы и экспорт запускают расчёт
@@ -28171,6 +28258,7 @@ const UI = {
       const io = new IntersectionObserver(es => es.forEach(e => e.isIntersecting && e.target.classList.add('in')), { threshold: .08 });
       $$('.card').forEach(c => { c.classList.add('reveal'); io.observe(c); });
       S._bootReady = true; // только после загрузки полного каталога и завершения запуска
+      BrowserDiagnostics.record('boot-ready',{rows:S.rows.length});MemGuard.telemetry('boot');
       /* v12.9.55: одноразовое пояснение, если сохранённый режим сравнения переведён
          на расчёт одной площадки. Повторно не показываем — настройка уже изменена. */
       if (S._mpScopeMigrated) {
@@ -28182,8 +28270,7 @@ const UI = {
     });
   },
   fillFilters() {
-    const cats = [...new Set(S.rows.map(p => p.category).filter(Boolean))].sort();
-    const brs = [...new Set(S.rows.map(p => p.brand).filter(Boolean))].sort();
+    const {categories:cats,brands:brs}=catalogFacets(S.rows);
     $('#fCat').innerHTML = '<option value="">все категории</option>' + cats.map(c => `<option ${S.filter.cat === c ? 'selected' : ''}>${esc(c)}</option>`).join('');
     $('#fBrand').innerHTML = '<option value="">все бренды</option>' + brs.slice(0, 400).map(c => `<option ${S.filter.brand === c ? 'selected' : ''}>${esc(c)}</option>`).join('');
   },
@@ -30594,7 +30681,7 @@ function DiskXlsxWorkerMain() {
         }
         bytes=out;
       }else bytes=(d.buf instanceof Uint8Array)?d.buf:new Uint8Array(d.buf);
-      const wb=XLSX.read(bytes,{type:'array',cellDates:false,sheets:0});
+      const wb=XLSX.read(bytes,{type:'array',cellDates:false,sheets:0,dense:true});
       ws=wb.Sheets[wb.SheetNames[0]];range=ws?.['!ref']?XLSX.utils.decode_range(ws['!ref']):null;next=range?range.s.r:0;total=0;
       let header=[];
       while(range&&next<=range.e.r&&!header.length){const rows=read(next,next);next++;if(rows.length)header=rows[0];}
@@ -30636,13 +30723,13 @@ const DiskImport = {
       /\.(xlsx|xlsm)$/i.test(file.name || '') && file.size >= XLSX_STREAM_MIN;
   },
   async _xlsxBegin(file) {
-    /* v12.9.177: большой XLSX читается потоково, без SheetJS и без копии листа
-       в памяти воркера. Для малых файлов остаётся прежний проверенный путь. */
-    let src;
-    if (this._streamable(file)) {
+    /* Решение учитывает не только сжатый ZIP, но и uncompressed XML: маленький
+       архив с огромным листом/sharedStrings нельзя отправлять в SheetJS. */
+    const route=await browserXlsxRoute(file);let src;
+    if (route.stream) {
       src='const XlsxStreamCore=(' + XlsxStreamCore.toString() + ');\n(' + DiskStreamXlsxWorkerMain.toString() + ')();';
     } else {
-      if (file.size >= XLSX_STREAM_MIN) throw new Error('Браузер не поддерживает потоковое чтение XLSX (нет DecompressionStream), а файл '+Math.round(file.size/1048576)+' МБ: обычный разбор SheetJS займёт гигабайты памяти и зависнет. Сохраните файл как CSV или используйте SQL-режим с Python-движком.');
+      if (route.required) throw new Error('Браузер не поддерживает потоковое чтение XLSX (нет DecompressionStream), а файл требует потокового разбора (ZIP '+Math.round(file.size/1048576)+' МБ, XML ≈ '+Math.round(route.uncompressedBytes/1048576)+' МБ): SheetJS может занять гигабайты памяти и зависнуть. Сохраните файл как CSV или используйте SQL-режим с Python-движком.');
       src=this._xlsxLibSource()+'\n('+DiskXlsxWorkerMain.toString()+')();';
     }
     const url=URL.createObjectURL(new Blob([src],{type:'text/javascript'}));
@@ -31184,13 +31271,65 @@ const BrowserProductStore = {
     }
     return out;
   },
+  async preparePartial(rows,withId,baseline,changedList,generation) {
+    this._lastPartialFallback=null;
+    const fallback=(reason,pos=-1)=>{this._lastPartialFallback={reason,pos};return null;};
+    if(!baseline||baseline.count!==rows.length||!Array.isArray(changedList)||!changedList.length||changedList.length>=rows.length)return fallback('ineligible');
+    const changed=new Set(changedList),plans=[];let offset=0;
+    for(let pos=0;pos<baseline.keys.length;pos++){
+      const {row:prior,values:previous}=await this.readPage(baseline,pos),count=previous.length;
+      if(!count||offset+count>rows.length)return fallback('layout-length',pos);
+      if(Dexie.cmp(previous[count-1].id,baseline.lastIds[pos])!==0)throw new Error('Прежняя gzip-страница не совпадает с указателем');
+      let dirty=false;
+      for(let i=0;i<count;i++){
+        const current=rows[offset+i];
+        // Count and a changed ratio are NOT layout proof. Compare every ID in
+        // its published position before allowing any unchanged-page shortcut.
+        if(Dexie.cmp(current.id,previous[i].id)!==0)return fallback('layout-id',pos);
+        if(changed.has(current))dirty=true;
+      }
+      let key=baseline.keys[pos],stored=prior,values=null,isNew=false;
+      if(dirty){
+        values=new Array(count);let bytes=64;
+        for(let i=0;i<count;i++){values[i]=withId(rows[offset+i]);bytes+=StorageCtl.recordBytes(values[i]);}
+        // Wider values can require different page boundaries. The established
+        // full writer handles that case; never publish an oversized fast page.
+        if(bytes>this.PAGE_BYTES)return fallback('page-bytes',pos);
+        if(!StorageCtl.same(values,previous)){key=['products',generation,pos];stored=BrowserPageCodec.record({id:key,__ucProductPage:'v1'},values,'values');isNew=true;}
+        else values=null;
+      }
+      plans.push({key,stored,values:values||previous,isNew});
+      offset+=count;
+      if(pos%16===15)await new Promise(resolve=>setTimeout(resolve,0));
+    }
+    return offset===rows.length?plans:fallback('layout-tail');
+  },
+  async writePreparedPages(plans,created) {
+    let pending=[],bytes=0,groups=0;
+    const flush=async()=>{
+      if(!pending.length)return;
+      const keys=pending.map(plan=>plan.key);created.push(...keys);
+      await db.transaction('rw',db.productPages,db.meta,async()=>{
+        await StorageCtl.assertCatalogFresh();await db.productPages.bulkPut(pending.map(plan=>plan.stored));
+      });
+      groups++;pending=[];bytes=0;await new Promise(resolve=>setTimeout(resolve,0));
+    };
+    for(const plan of plans){
+      if(!plan.isNew)continue;
+      const size=plan.stored.payload?.byteLength||StorageCtl.recordBytes(plan.stored.values);
+      if(pending.length&&(pending.length>=4||bytes+size>2*1048576))await flush();
+      pending.push(plan);bytes+=size;
+    }
+    await flush();return groups;
+  },
   async save(rows,withId,ensureId,options={}) {
     if(!db.productPages)throw new Error('В этой IndexedDB нет таблицы gzip-страниц товаров; обновите схему, не очищая базу');
     const baselineRecord=await db.meta.get(this.KEY),baseline=this.pointerRecord(baselineRecord);
-    const generation=StorageCtl.newRevision(),ordered=rows.slice(),created=[];
-    for(const row of ordered)ensureId(row);
-    ordered.sort((a,b)=>Dexie.cmp(a.id,b.id));
-    const keys=[],lastIds=[];let values=[],bytes=64,rawBytes=0,storedBytes=0,written=0,reusedPages=0,newPages=0,published=false;
+    const generation=StorageCtl.newRevision(),created=[];
+    for(const row of rows)ensureId(row);
+    let sorted=true;for(let i=1;i<rows.length;i++)if(Dexie.cmp(rows[i-1].id,rows[i].id)>=0){sorted=false;break;}
+    const ordered=sorted?rows:rows.slice().sort((a,b)=>Dexie.cmp(a.id,b.id));
+    const keys=[],lastIds=[];let values=[],bytes=64,rawBytes=0,storedBytes=0,written=0,reusedPages=0,newPages=0,published=false,fastPartial=false,writeGroups=0;
     const clearValues=()=>{values=[];bytes=64;};
     const flush=async()=>{
       if(!values.length)return;
@@ -31217,12 +31356,24 @@ const BrowserProductStore = {
       clearValues();await new Promise(resolve=>setTimeout(resolve,0));
     };
     try{
-      for(const row of ordered){
-        const value=withId(row),size=StorageCtl.recordBytes(value);
-        if(values.length&&(values.length>=this.BATCH||bytes+size>this.PAGE_BYTES))await flush();
-        values.push(value);bytes+=size;
+      const plans=await this.preparePartial(ordered,withId,baseline,options.changedList,generation);
+      if(plans){
+        for(const plan of plans){
+          keys.push(plan.key);lastIds.push(plan.values[plan.values.length-1].id);written+=plan.values.length;
+          if(plan.isNew)newPages++;else reusedPages++;
+          rawBytes+=Number.isSafeInteger(plan.stored.rawBytes)?plan.stored.rawBytes:StorageCtl.recordBytes(plan.values);
+          storedBytes+=plan.stored.payload&&Number.isFinite(plan.stored.payload.byteLength)?plan.stored.payload.byteLength:StorageCtl.recordBytes(plan.stored.values);
+        }
+        writeGroups=await this.writePreparedPages(plans,created);fastPartial=true;
+        if(typeof Prog!=='undefined')Prog.msg('IndexedDB · точечные gzip-страницы: '+written+' / '+rows.length);
+      }else{
+        for(const row of ordered){
+          const value=withId(row),size=StorageCtl.recordBytes(value);
+          if(values.length&&(values.length>=this.BATCH||bytes+size>this.PAGE_BYTES))await flush();
+          values.push(value);bytes+=size;
+        }
+        await flush();
       }
-      await flush();
       if(written!==rows.length)throw new Error('Число подготовленных gzip-строк не совпадает с каталогом');
       const next={format:'pages-v1',count:rows.length,pageSize:this.BATCH,keys,lastIds,rawBytes,storedBytes};
       let committedCatalog;
@@ -31241,7 +31392,7 @@ const BrowserProductStore = {
       published=true;StorageCtl.acceptCatalog(committedCatalog);
       S._cacheLastWrite={mode:'paged',count:rows.length,written:rows.length,deleted:0,
         partial:Array.isArray(options.changedList)&&options.changedList.length>0&&options.changedList.length<rows.length,
-        pages:keys.length,newPages,reusedPages,rawBytes,bytes:storedBytes};
+        pages:keys.length,newPages,reusedPages,fastPartial,writeGroups,rawBytes,bytes:storedBytes};
       // A checkpoint owns the old generation until commit/restore. Outside an
       // Apply, garbage collection is safe only while no new writer has appeared.
       if(typeof BrowserApplyCheckpoint==='undefined'||!BrowserApplyCheckpoint.owner)await this.collectGarbage();
@@ -31667,12 +31818,20 @@ const BrowserImportSources = {
     this.busy=true;
     try{
       const locks=typeof navigator!=='undefined'&&navigator.locks;
-      if(locks&&typeof locks.request==='function')return await locks.request('UC-import-mode-operation',{mode:'exclusive',ifAvailable:true},lock=>{
-        if(!lock)throw new Error('Операция импорта выполняется в другой вкладке');
+      const operation=()=>{
+        if(locks&&typeof locks.request==='function')return locks.request('UC-import-mode-operation',{mode:'exclusive',ifAvailable:true},lock=>{
+          if(!lock)throw new Error('Операция импорта выполняется в другой вкладке');
+          return task();
+        });
+        // Without Web Locks the existing catalog writer/checkpoint guards still
+        // protect data; no unsupported cross-tab memory-lock claim is made.
         return task();
+      };
+      if(locks&&typeof locks.request==='function')return await locks.request('UC-heavy-operation',{mode:'exclusive',ifAvailable:true},lock=>{
+        if(!lock)throw new Error('Тяжёлая операция импорта выполняется в другой вкладке. Дождитесь её завершения, чтобы не суммировать пик RAM.');
+        return operation();
       });
-      // Local serialization still works in browsers without Web Locks.
-      return await task();
+      return await operation();
     }finally{this.busy=false;}
   },
   database() {
@@ -31820,11 +31979,25 @@ const BrowserImportSources = {
       this.check();yield* await this.page(id,off,Math.min(this.BATCH,s.total-off));
     }
   },
-  async stage(file) {
+  async stage(file,options={}) {
     if(PyEngine.processingMode()!=='browser')throw new Error('Таблицы источников IndexedDB доступны только в браузерном режиме');
-    const d=this.database(),id=uid('source'),created=Date.now(),pageStorage=this.compressionAvailable()?'pages-v2':'pages-v1';
-    let phase='sources.add',registered=false;
-    const prefix=[],preview=[],numericCounts=[];let headers=null,buffer=[],total=0,written=0,rawBytes=0,storedBytes=0;
+    const d=this.database(),resumeId=options.resumeId||'',id=resumeId||uid('source');
+    let phase='sources.add',registered=false,resuming=false,prior=null;
+    if(resumeId){
+      prior=await d.sources.get(resumeId);
+      if(!prior||prior.status!=='loading'||prior.resume!=='pages-v1')throw new Error('Продолжение доступно только для незавершённого источника с целым журналом страниц');
+      if(prior.file!==file.name||prior.fileSize!==file.size||prior.fileModified!==file.lastModified)throw new Error('Для продолжения выберите тот же файл: имя, размер и дата изменения должны совпасть');
+      if(!Number.isSafeInteger(prior.written)||prior.written<0||prior.total!==prior.written)throw new Error('Журнал незавершённого источника повреждён; автоматическое продолжение остановлено');
+      if(prior.written){
+        const last=await d.rowPages.where('[source+start]').between([resumeId,0],[resumeId,prior.written],true,false).last();
+        if(!last)throw new Error('Не найдена последняя подтверждённая страница источника');
+        const cells=await this.unpackPage(last);
+        if(last.start+cells.length!==prior.written)throw new Error('Журнал и страницы источника не совпадают; продолжение остановлено');
+      }
+      resuming=true;registered=true;phase='parse';
+    }
+    const created=prior?.created||Date.now(),pageStorage=prior?.storage||(this.compressionAvailable()?'pages-v2':'pages-v1');
+    const prefix=[],preview=[],numericCounts=[];let headers=null,buffer=[],total=0,written=prior?.written||0,rawBytes=prior?.rawBytes||0,storedBytes=prior?.storedBytes||0;
     const consume=row=>{
       /* v12.9.171: прежнее выражение !row.some(v => String(v ?? '').trim() !== '')
          оставлено как есть.
@@ -31838,7 +32011,10 @@ const BrowserImportSources = {
       if(!headers){prefix.push(row);return;}
       if(preview.length<200)preview.push(row);
       row.forEach((v,i)=>{if(typeof v==='number')numericCounts[i]=(numericCounts[i]||0)+1;});
-      buffer.push(row);total++;
+      total++;
+      // Reparsing is required to restore headers/preview/numericCounts. Only
+      // journal-confirmed data rows are skipped; every later row is written once.
+      if(total>written)buffer.push(row);
     };
     const header=()=>{
       if(headers)return;
@@ -31849,6 +32025,7 @@ const BrowserImportSources = {
         if(filled>=2&&alpha>=filled*.4){hi=i;break;}
       }
       headers=prefix[hi].map((h,i)=>String(h||'').trim()||'Колонка_'+(i+1));
+      if(prior?.headers&&JSON.stringify(headers)!==JSON.stringify(prior.headers))throw new Error('Заголовки не совпадают с журналом: выберите тот же файл, продолжение остановлено');
       if(new Set(headers).size!==headers.length)throw new Error('Повторяющиеся заголовки: переименуйте колонки, иначе значения будут потеряны');
       const rest=prefix.splice(hi+1);prefix.length=0;rest.forEach(consume);
     };
@@ -31861,40 +32038,58 @@ const BrowserImportSources = {
           if(count&&(size+bytes>512*1024||count>=this.BATCH))break;
           size+=bytes;count++;
         }
-        const batch=buffer.splice(0,count);phase='rowPages.add';const page=await this.packPage(id,written,batch);await d.rowPages.add(page);
-        rawBytes+=page.rawBytes||batch.reduce((sum,row)=>sum+this.rowBytes(row),0);storedBytes+=page.payload?.byteLength||StorageCtl.recordBytes(page.values);
-        written+=batch.length;phase='parse';this.check();
+        const batch=buffer.splice(0,count);phase='rowPages.add';const page=await this.packPage(id,written,batch);
+        const pageRaw=page.rawBytes||batch.reduce((sum,row)=>sum+this.rowBytes(row),0),pageStored=page.payload?.byteLength||StorageCtl.recordBytes(page.values);
+        const nextWritten=written+batch.length,nextRaw=rawBytes+pageRaw,nextStored=storedBytes+pageStored;
+        /* Page + journal commit together. A process crash cannot leave a page
+           which resume would skip, or a journal which points past durable data. */
+        await d.transaction('rw',d.rowPages,d.sources,async()=>{
+          const current=await d.sources.get(id);
+          if(!current||current.status!=='loading'||current.resume!=='pages-v1'||current.written!==written)throw new Error('Журнал источника изменился; запись остановлена');
+          await d.rowPages.add(page);
+          await d.sources.put({...current,total:nextWritten,written:nextWritten,headers,numericCounts,storage:pageStorage,rawBytes:nextRaw,storedBytes:nextStored});
+        });
+        rawBytes=nextRaw;storedBytes=nextStored;written=nextWritten;phase='parse';
+        if(written%10000<batch.length&&typeof BrowserDiagnostics!=='undefined')BrowserDiagnostics.record('source-pages',{written,bytes:storedBytes});
+        this.check();
       }
       if(typeof Prog!=='undefined')Prog.msg('IndexedDB: сохранено '+total+' строк источника');
     };
     try{
-      await d.sources.add({id,file:file.name,status:'loading',created,total:0});registered=true;
-      this.active.add(id);phase='parse';
+      if(!resuming)await d.sources.add({id,file:file.name,fileSize:file.size,fileModified:file.lastModified||0,status:'loading',created,total:0,written:0,resume:'pages-v1',storage:pageStorage,rawBytes:0,storedBytes:0});
+      registered=true;this.active.add(id);phase='parse';
+      if(typeof BrowserDiagnostics!=='undefined')BrowserDiagnostics.record(resuming?'source-resume':'source-start',{written});
       if(/\.csv$/i.test(file.name)){
         await CsvStream.rows(file,row=>{consume(row);if(!headers&&prefix.length>=9)header();},{chunkBytes:256*1024,onChunk:flush,onProgress:(n,t)=>{if(typeof Prog!=='undefined')Prog.step(5+60*n/Math.max(1,t));}});
-      }else if(this.streamable(file)){
-        /* v12.9.177: большой XLSX читается потоково (ZIP → deflate → строки),
-           без материализации всего листа в памяти воркера. */
-        await this.xlsxStream(file,async batch=>{for(const row of batch){consume(row);if(!headers&&prefix.length>=9)header();}await flush();});
       }else{
-        if(file.size>=XLSX_STREAM_MIN)throw new Error('Браузер не поддерживает потоковое чтение XLSX (нет DecompressionStream), а файл '+Math.round(file.size/1048576)+' МБ: обычный разбор SheetJS займёт гигабайты памяти и зависнет. Сохраните файл как CSV или используйте SQL-режим с Python-движком.');
-        // Workbook stays in the worker; only one requested row block is sent.
-        // SheetJS still parses the workbook in memory (not a streaming XLSX parser).
-        await this.xlsx(file,async batch=>{for(const row of batch){consume(row);if(!headers&&prefix.length>=9)header();}await flush();});
+        const route=await this.xlsxRoute(file);
+        if(route.stream){
+          /* ZIP → deflate → строки, без материализации всего листа в воркере. */
+          await this.xlsxStream(file,async batch=>{for(const row of batch){consume(row);if(!headers&&prefix.length>=9)header();}await flush();});
+        }else{
+          if(route.required)throw new Error('Браузер не поддерживает потоковое чтение XLSX (нет DecompressionStream), а файл требует потокового разбора (ZIP '+Math.round(file.size/1048576)+' МБ, XML ≈ '+Math.round(route.uncompressedBytes/1048576)+' МБ): SheetJS может занять гигабайты памяти и зависнуть. Сохраните файл как CSV или используйте SQL-режим с Python-движком.');
+          // Workbook stays in the worker; only one requested row block is sent.
+          // SheetJS still parses the workbook in memory (not a streaming XLSX parser).
+          await this.xlsx(file,async batch=>{for(const row of batch){consume(row);if(!headers&&prefix.length>=9)header();}await flush();});
+        }
       }
       header();await flush();
-      const s={id,file:file.name,status:'ready',created,total,headers,numericCounts,storage:pageStorage,rawBytes,storedBytes};
-      phase='sources.put';await d.sources.put(s);this.lastFailure=null;return {...s,preview};
+      if(total!==written)throw new Error('Число разобранных строк не совпадает с подтверждённым журналом источника');
+      const s={id,file:file.name,fileSize:file.size,fileModified:file.lastModified||0,status:'ready',created,total,written,resume:'pages-v1',headers,numericCounts,storage:pageStorage,rawBytes,storedBytes};
+      phase='sources.put';await d.sources.put(s);this.lastFailure=null;if(typeof BrowserDiagnostics!=='undefined')BrowserDiagnostics.record('source-ready',{written,bytes:storedBytes});return {...s,preview};
     }catch(e){
       // Record the failing operation BEFORE cleanup; never blame the CSV for
       // a database-open/write failure or replace it with a cleanup exception.
       const context={database:'UC_BrowserImportSources',operation:phase,fileBytes:Number.isFinite(file.size)?file.size:null,parsedRows:total,writtenRows:written,appVersion:typeof APP_VERSION==='undefined'?'unknown':APP_VERSION};
+      if(typeof BrowserDiagnostics!=='undefined')BrowserDiagnostics.record('source-error',{name:e?.name||'Error',message:e?.message||String(e),operation:phase,written});
       if(!e?._ucCancelled){
         this.lastFailure=context;
         console.error('[UC] чтение файла: этап отказа',context,e);
       }
       this.active.delete(id);
-      if(registered)try{await this._remove(id);}catch(cleanup){console.warn('[UC] очистка источника:',cleanup);}
+      // A failed RESUME keeps its committed pages for another explicit retry.
+      // Initial imports retain the previous automatic cleanup behavior.
+      if(registered&&!resuming)try{await this._remove(id);}catch(cleanup){console.warn('[UC] очистка источника:',cleanup);}
       if(e?._ucCancelled||phase==='parse')throw e;
       const failure=new Error('Хранилище источников · '+phase+' · записано строк '+written+'. '+String(e?.message||e));
       failure.name=e?.name||'Error';failure.cause=e;failure._ucImportStorage=context;
@@ -31902,11 +32097,12 @@ const BrowserImportSources = {
     }finally{this.active.delete(id);}
   },
   streamable(file) {
-    /* Только OOXML-книги — это ZIP. Старый .xls/.xlsb потоковым reader-ом
-       не читаются: они по-прежнему идут через SheetJS. */
+    /* Быстрая синхронная проверка старого ZIP-порога. stage() использует
+       xlsxRoute(): uncompressed XML может потребовать поток и ниже него. */
     return typeof DecompressionStream === 'function' && !!file &&
       /\.(xlsx|xlsm)$/i.test(file.name || '') && file.size >= XLSX_STREAM_MIN;
   },
+  async xlsxRoute(file,limits) { return browserXlsxRoute(file,limits); },
   async xlsxStream(file,onBatch) {
     const source='const XlsxStreamCore=(' + XlsxStreamCore.toString() + ');\n(' + BrowserSourceXlsxStreamWorker.toString() + ')();';
     const url=URL.createObjectURL(new Blob([source],{type:'text/javascript'}));
@@ -32287,10 +32483,16 @@ const BrowserImportSources = {
     const sources=await this.database().sources.orderBy('created').reverse().toArray(),box=$('#browserSourcesList');
     box.innerHTML=sources.map(s=>`<div style="padding:10px;border-bottom:1px solid var(--line)"><b>${esc(s.file)}</b> · ${fmt(s.total)} строк · ${esc(s.status)}${s.storage==='pages-v2'?' · gzip':''}
       ${['ready','applied'].includes(s.status)?`<button type="button" class="btn sm" data-source-open="${esc(s.id)}">Открыть маппинг</button>`:''}
+      ${s.status==='loading'&&s.resume==='pages-v1'?`<button type="button" class="btn sm" data-source-resume="${esc(s.id)}">Продолжить с ${fmt(s.written||0)} строк</button>`:''}
       <button type="button" class="btn sm gh" data-source-delete="${esc(s.id)}">Удалить источник</button></div>`).join('')||'Нет сохранённых источников';
     box.onclick=async e=>{try{
-      const open=e.target.closest('[data-source-open]'),del=e.target.closest('[data-source-delete]');
+      const open=e.target.closest('[data-source-open]'),del=e.target.closest('[data-source-delete]'),resume=e.target.closest('[data-source-resume]');
       if(open){const s=await this.source(open.dataset.sourceOpen);$('#mBrowserSources').classList.remove('on');await Import.read({name:s.file},s.id);}
+      if(resume){
+        const id=resume.dataset.sourceResume,input=document.createElement('input');input.type='file';input.accept='.csv,.xlsx,.xlsm';input.style.display='none';document.body.appendChild(input);
+        input.onchange=async()=>{const file=input.files&&input.files[0];try{if(file){await withProgress('Продолжение чтения источника','Подтверждённые страницы сохранены; выберите тот же файл',()=>this.exclusive(()=>this.stage(file,{resumeId:id})));$('#mBrowserSources').classList.remove('on');await Import.read({name:file.name},id);}}catch(error){Toast.err('Продолжение источника',storageErrorText(error));await this.show();}finally{input.remove();}};
+        input.click();
+      }
       if(del&&confirm('Удалить только исходную таблицу? Каталог и результаты обогащения останутся.')){await this.remove(del.dataset.sourceDelete);await this.show();}
     }catch(error){Toast.err('Источник',storageErrorText(error));}};
     const clean=$('#browserSourcesCleanApplied');
@@ -32397,6 +32599,31 @@ function NumericCellGuard() {
    Для файлов меньше 8 МБ остаётся прежний путь SheetJS: он проверен и на
    малом объёме не создаёт проблем. */
 const XLSX_STREAM_MIN = 8 * 1024 * 1024;
+const XLSX_STREAM_UNCOMPRESSED_MIN = 64 * 1024 * 1024;
+/* Routing reads only ZIP EOCD/central directory, never the workbook model.
+   Worksheet + sharedStrings sizes are a conservative parser-memory signal,
+   not a universal RAM guarantee. Legacy BIFF files keep the SheetJS path. */
+async function browserXlsxRoute(file,limits={}) {
+  const zipLimit=Number.isFinite(limits.zipBytes)?Math.max(0,limits.zipBytes):XLSX_STREAM_MIN;
+  const xmlLimit=Number.isFinite(limits.uncompressedBytes)?Math.max(0,limits.uncompressedBytes):XLSX_STREAM_UNCOMPRESSED_MIN;
+  if(!file||!/\.(xlsx|xlsm)$/i.test(file.name||''))return {stream:false,required:false,reason:'legacy',sheetBytes:0,sharedBytes:0,uncompressedBytes:0};
+  const supported=typeof DecompressionStream==='function';let sheetBytes=0,sharedBytes=0,inspectionError='';
+  try{
+    const entries=await XlsxStreamCore().directory(file);
+    for(const entry of entries){
+      if(/^xl\/worksheets\/sheet\d+\.xml$/i.test(entry.name))sheetBytes+=entry.usize;
+      else if(entry.name==='xl/sharedStrings.xml')sharedBytes+=entry.usize;
+    }
+  }catch(error){
+    inspectionError=String(error?.message||error).slice(0,240);
+    // Preserve small-file SheetJS error/parity behavior. A big ZIP still takes
+    // the stream path, where the structural error is reported explicitly.
+    if(file.size<zipLimit)return {stream:false,required:false,reason:'inspect-fallback',sheetBytes,sharedBytes,uncompressedBytes:sheetBytes+sharedBytes,inspectionError};
+  }
+  const uncompressedBytes=sheetBytes+sharedBytes;
+  const byZip=file.size>=zipLimit,byXml=uncompressedBytes>=xmlLimit,required=byZip||byXml;
+  return {stream:supported&&required,required,reason:byXml&&!byZip?'uncompressed':byZip?'zip':'sheetjs',sheetBytes,sharedBytes,uncompressedBytes,supported,inspectionError};
+}
 
 /* XLSX-STREAM-CORE-BEGIN */
 function XlsxStreamCore() {
@@ -32707,7 +32934,7 @@ function BrowserSourceXlsxWorker() {
     if(e.data.type==='init'){
       /* §11.5: файл читается в воркере; в главном потоке копии нет. */
       const input=e.data.file?await e.data.file.arrayBuffer():e.data.buf;
-      const wb=XLSX.read(input instanceof Uint8Array?input:new Uint8Array(input),{type:'array',cellDates:true,sheets:0});
+      const wb=XLSX.read(input instanceof Uint8Array?input:new Uint8Array(input),{type:'array',cellDates:true,sheets:0,dense:true});
       /* Датные ячейки возвращаются к исходному числу до выдачи строк (см. NumericCellGuard). */
       if(dateCellNums)dateCellNums.bind();
       ws=wb.Sheets[wb.SheetNames[0]];range=ws?.['!ref']?XLSX.utils.decode_range(ws['!ref']):null;next=range?range.s.r:0;
@@ -32984,6 +33211,7 @@ const Import = {
         const t = _tMark(), ms = Math.round(t - _tStage); _tStage = t;
         if (ms < 0) return;
         _stageTimes[name] = (_stageTimes[name] || 0) + ms;
+        if(typeof BrowserDiagnostics!=='undefined')BrowserDiagnostics.record('apply:'+name,{rows:S.rows?.length||0,status:ms+' ms'});
         if (ms >= 700) console.info('[UC] импорт · ' + name + ': ' + fmt(ms) + ' мс');
       };
       // Do not mutate the catalog when boot has already made persistence impossible.
@@ -45632,7 +45860,7 @@ function refreshExportCategoryHint() {
   const hint = document.getElementById('expCategoryHint'); if (!hint) return;
   const names = exportCategoryNames();
   if (!names.size) { hint.textContent = 'Все категории. Несколько названий разделяйте символом |'; return; }
-  const available = new Set(S.rows.map(p => String(p.category || '').trim().normalize('NFKC').toLocaleLowerCase('ru-RU')).filter(Boolean));
+  const available = new Set();for(const p of S.rows){const name=String(p.category || '').trim().normalize('NFKC').toLocaleLowerCase('ru-RU');if(name)available.add(name);}
   const missing = [...names].filter(n => !available.has(n));
   hint.textContent = 'Категорий выбрано: ' + names.size + (missing.length ? ' · Не найдены: ' + missing.join(' | ') + '. Проверьте точные названия.' : ' · Точные названия, без учёта регистра.');
 }
@@ -52700,7 +52928,7 @@ function bindAll() {
     if (tb) tb.innerHTML = '<tbody>' + (st.topBrands.length ? st.topBrands.map(b => `<tr><td>${esc(b[0])}</td><td class="t-r mono">${fmt(b[1])}</td></tr>`).join('') : '<tr><td class="hint">нет данных — импортируйте файл</td></tr>') + '</tbody>';
     const tc = $('#hvcCats');
     if (tc) tc.innerHTML = '<tbody>' + (st.topCats.length ? st.topCats.map(b => `<tr><td>${esc(b[0])}</td><td class="t-r mono">${fmt(b[1])}</td></tr>`).join('') : '<tr><td class="hint">нет данных</td></tr>') + '</tbody>';
-    const brands = [...new Set(S.rows.map(p => p.brand).filter(Boolean))].sort();
+    const brands = catalogValues('brand');
     const dbs = $('#hvcDelBrandSel'); if (dbs) dbs.innerHTML = brands.slice(0, 400).map(b => `<option>${esc(b)}</option>`).join('');
     const note = $('#hvcNote'); if (note) note.textContent = `Реестры: OE ${fmt(st.oe)} · связей ${fmt(st.cross)} · цен ${fmt(st.prices)} · персистентность в IndexedDB`;
   };
@@ -52734,7 +52962,7 @@ function bindAll() {
     const g = $('#hvcGlobal'); if (g) g.value = HVC.rules.global_markup;
     const mn = $('#hvcMin'); if (mn) mn.value = HVC.rules.min_price;
     const mx = $('#hvcMax'); if (mx) mx.value = HVC.rules.max_price;
-    const brands = [...new Set(S.rows.map(p => p.brand).filter(Boolean))].sort();
+    const brands = catalogValues('brand');
     const bs = $('#hvcBrandSel'); if (bs) bs.innerHTML = brands.slice(0, 400).map(b => `<option>${esc(b)}</option>`).join('');
     const t = $('#hvcBrandTable');
     if (t) t.innerHTML = '<thead><tr><th>Бренд</th><th class="t-r">Наценка, %</th><th></th></tr></thead><tbody>' +
