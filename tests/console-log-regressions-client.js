@@ -5,7 +5,7 @@ const fs=require('fs'),vm=require('vm'),assert=require('assert'),h=fs.readFileSy
  Prog:{step(){}},UCCancel:{check(){}},safeCsvText:String,exportCatalogCellValue:(c,p)=>c.src?c.src(p):p[c.k],
  $:id=>({value:id==='#expDelim'?';':'cp1251'}),encodeCp1251Strict:()=>{throw Error('must use UTF8')},
  PyEngine:{processingMode:()=> 'browser'},S:{settings:{}},storageErrorText:String};vm.createContext(ctx);
- vm.runInContext(h.slice(h.indexOf('const BrowserExportSpool = {'),h.indexOf('const PyEngine = {')),ctx);
+ vm.runInContext(h.slice(h.indexOf('const BrowserExportSpool = {'),h.indexOf('const PyEngine = {'))+';this.BrowserExportSpool=BrowserExportSpool;',ctx);
  const overflow=h.indexOf('  async xlsxTextOverflow('),overflowEnd=h.indexOf('  async streamXlsx(',overflow);
  const csv=h.indexOf('  async csvAsync('),csvEnd=h.indexOf('\n  /* XLSX:',csv);
  vm.runInContext('this.Exp={_yield:async()=>{},'+h.slice(overflow,overflowEnd)+h.slice(csv,csvEnd)+'};',ctx);
@@ -15,16 +15,36 @@ const fs=require('fs'),vm=require('vm'),assert=require('assert'),h=fs.readFileSy
  assert.equal(await ctx.Exp.xlsxTextOverflow(cat,[{oe:'x'.repeat(32767)}]),'');
  // Exercise the real export orchestration: overflow => confirmation => UTF8
  // CSV, never ZIP construction; declining does not publish any file.
- const run=h.indexOf('  async _runImpl(forceRows)'),runEnd=h.indexOf('  /* Потоковая сборка ОДНОЙ книги XLSX',run);
+ const run=h.indexOf('  async _runImpl(forceRows, directTarget)'),runEnd=h.indexOf('  /* Потоковая сборка ОДНОЙ книги XLSX',run);
  vm.runInContext('Object.assign(Exp,{'+h.slice(run,runEnd)+'});',ctx);
  let accepted=true,published=[],zipCalls=0;
  ctx.exportCatalog=()=>cat;ctx.exportColumnExcluded=()=>false;ctx.filterExportCategories=x=>x;ctx.exportCategoryNames=()=>new Set();ctx.ChzTnved={isFiltered:()=>false};
  ctx.$=id=>({value:id==='#expFmt'?'xlsx':id==='#expDelim'?';':'cp1251'});
  ctx.Toast={warn(){},ok(){},info(){}};ctx.withProgress=async(a,b,fn)=>fn(()=>{});ctx.mpTag=()=> 'ALL';ctx.askConfirm=async()=>accepted;
- Object.assign(ctx.Exp,{pick:{oe:true},activeMps:()=>new Set(),snap:async()=>{},_releaseAfterExport:async()=>{},download:(b,name)=>published.push({b,name}),streamXlsx:async()=>{zipCalls++;return new Blob(['xlsx'])}});
+ let lastZipTarget=null;
+ Object.assign(ctx.Exp,{pick:{oe:true},activeMps:()=>new Set(),snap:async()=>{},_releaseAfterExport:async()=>{},download:(b,name)=>published.push({b,name}),streamXlsx:async(cat,rows,prog,target)=>{zipCalls++;lastZipTarget=target;return new Blob(['xlsx'])}});
  await ctx.Exp._runImpl(rows);assert.equal(zipCalls,0);assert(published[0].name.endsWith('.csv'));assert((await published[0].b.text()).includes(long));
  published=[];accepted=false;await ctx.Exp._runImpl(rows);assert.equal(published.length,0);assert.equal(zipCalls,0);
  accepted=true;await ctx.Exp._runImpl([{oe:'short'}]);assert.equal(zipCalls,1);assert(published[0].name.endsWith('.xlsx'));
+ // A user-selected destination bypasses OPFS for BOTH formats. In particular,
+ // a quota failure in BrowserExportSpool.create must remain unreachable.
+ let unexpectedOpfs=0;ctx.BrowserExportSpool.create=async()=>{unexpectedOpfs++;throw Object.assign(Error('injected quota'),{name:'QuotaExceededError'})};
+ const xlsxDisk={disk:true,userFile:true,abort:async()=>{}};published=[];
+ await ctx.Exp._runImpl([{oe:'short'}],xlsxDisk);assert.equal(lastZipTarget,xlsxDisk);assert.equal(unexpectedOpfs,0);assert.equal(published.length,0,'disk XLSX is not downloaded a second time');
+ const csvParts=[];let csvClosed=0,csvAborted=0;
+ const csvDisk={disk:true,userFile:true,write:async parts=>csvParts.push(...parts),finish:async()=>{csvClosed++;return new Blob(csvParts)},abort:async()=>{csvAborted++}};
+ ctx.$=id=>({value:id==='#expFmt'?'csv':id==='#expDelim'?';':'utf8'});
+ await ctx.Exp._runImpl([{oe:'short'}],csvDisk);assert.equal(unexpectedOpfs,0);assert.equal(csvClosed,1);assert.equal(csvAborted,0);assert.equal(published.length,0,'disk CSV is not downloaded a second time');
+ const csvBytes=Buffer.concat(await Promise.all(csvParts.map(async part=>ArrayBuffer.isView(part)?Buffer.from(part.buffer,part.byteOffset,part.byteLength):Buffer.from(await part.arrayBuffer()))));
+ assert.deepStrictEqual([...csvBytes.subarray(0,3)],[0xEF,0xBB,0xBF]);
+ const csvText=csvBytes.toString('utf8');assert(csvText.includes('short'));
+ // XLSX→CSV overflow cannot reuse the .xlsx destination. It aborts cleanly and
+ // asks for a new CSV click; the no-picker confirmation path above is unchanged.
+ ctx.$=id=>({value:id==='#expFmt'?'xlsx':id==='#expDelim'?';':'cp1251'});
+ let overflowAborts=0;const beforeZip=zipCalls;
+ const overflowDisk={disk:true,userFile:true,abort:async()=>{overflowAborts++}};
+ const overflowResult=await ctx.Exp._runImpl([{oe:long}],overflowDisk);
+ assert.equal(overflowResult,false);assert.equal(overflowAborts,1);assert.equal(zipCalls,beforeZip);assert.equal(unexpectedOpfs,0);
  // Exporting the WHOLE catalogue must not fall back to ensureEconomics(),
  // whose normal interactive pipeline persists to IndexedDB.
  const econ=h.indexOf('async function ensureEconomicsFor(rows)'),econEnd=h.indexOf('/* v12.9.87: пайплайн при упаковке',econ);
