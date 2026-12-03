@@ -27,6 +27,14 @@ const {chromium:pw}=require('playwright-core'),chromium=require('@sparticuz/chro
   }
   // Retained heap should stabilize after warm-up, not grow by a catalog per run.
   const warm=samples[1].after.usedSize,last=samples[3].after.usedSize;assert(last-warm<16*1048576,'retained heap grows >16MiB after warm-up');
-  assert.equal(errors.length,0,errors.join('\n'));const result={rows:n,sourceRows:n*4,cycles:4,warmToLastBytes:last-warm,samples};if(process.env.REPEAT_MEMORY_OUTPUT)fs.writeFileSync(process.env.REPEAT_MEMORY_OUTPUT,JSON.stringify(result,null,2));console.log(JSON.stringify(result));
+  // The last generation, not merely the RAM left by Apply, must survive a real
+  // reload. toArray() reads and validates every published gzip product page.
+  await page.reload();await page.waitForFunction(()=>S._bootReady||S._bootError,null,{timeout:60000});
+  const reopened=await page.evaluate(async n=>{
+   const stored=await BrowserProductStore.toArray(),pointer=await BrowserProductStore.pointer(),valid=rows=>rows.length===n&&rows.every(row=>{const suffix=String(row.article).slice(1);return row.article==='A'+Number(suffix)&&row.oe_numbers==='OE'+suffix&&row.cost===12.5});
+   return {memory:valid(S.rows),stored:valid(stored),parts:HVC.parts.size,oe:HVC.oe.size,cross:HVC.cross.size,storedCount:pointer?pointer.count:await db.products.count(),checkpoint:!!await db.meta.get(BrowserApplyCheckpoint.KEY),error:S._bootError||S._cacheWriteError||S._cacheAuxError||S._hvcPersistError||''};
+  },n);
+  assert(reopened.memory&&reopened.stored);assert.equal(reopened.parts,n);assert.equal(reopened.oe,n);assert.equal(reopened.cross,n);assert.equal(reopened.storedCount,n);assert(!reopened.checkpoint&&!reopened.error);
+  assert.equal(errors.length,0,errors.join('\n'));const result={rows:n,sourceRows:n*4,cycles:4,reloaded:true,warmToLastBytes:last-warm,samples};if(process.env.REPEAT_MEMORY_OUTPUT)fs.writeFileSync(process.env.REPEAT_MEMORY_OUTPUT,JSON.stringify(result,null,2));console.log(JSON.stringify(result));
  }finally{if(browser)await browser.close();await new Promise(r=>server.close(r));}
 })().catch(e=>{console.error(e);process.exitCode=1});

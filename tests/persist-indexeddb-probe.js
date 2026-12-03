@@ -5,6 +5,7 @@ const h=fs.readFileSync(__dirname+'/../index.html','utf8');const lib=[...h.match
 const c={...fidb,location:{protocol:'http:'},console,setTimeout,clearTimeout,queueMicrotask,AbortController,structuredClone,performance,CustomEvent:class{constructor(type){this.type=type}},navigator:{},BrowserProductStore:{pointer:async()=>null,isPaged:async()=>false,THRESHOLD:20000},S:{rows:[],settings:{},custom:[],tariffs:[],cats:[],rules:[],excs:[],_catalogToken:'нет_метаданных'},lsGet:()=>null,lsSet:()=>true,nowISO:()=>new Date().toISOString(),num:x=>Number(x)||0,fmt:String,catFp:rows=>({fp:'probe',count:rows.length}),PyEngine:{processingMode:()=> 'browser'},warnIfLowStorage:()=>{},HVC:{save:async()=>{}},CONST:{CHUNKED_WRITE_ROWS:20000,DEXIE_ATOMIC_ROWS:20000},Toast:{err:console.error}};c.window=c;c.self=c;
 vm.createContext(c);vm.runInContext(lib,c);
 vm.runInContext("this.db=new Dexie('probe');db.version(1).stores({products:'++id',products_stage:'++id',productPages:'id',meta:'key',cats:'++id',rules:'++id',excs:'++id',hvcOe:'++id,&oeNorm',hvcParts:'++id,&key',hvcCross:'++id,&key',hvcPrices:'++id,&key'});",c);
+vm.runInContext(h.slice(h.indexOf('const BrowserImportIO = {'),h.indexOf('const BrowserPageCodec = {')),c);
 vm.runInContext(h.slice(h.indexOf('const BrowserProductStore = {'),h.indexOf('const BrowserApplyCheckpoint = {'))+';this.BrowserProductStore=BrowserProductStore;BrowserProductStore.THRESHOLD=Infinity;',c);
 vm.runInContext(h.slice(h.indexOf('const BrowserHvcRecords = {'),h.indexOf('const browserHvcByArt=')),c);
 const a=h.indexOf('const StorageCtl = {'),b=h.indexOf('\n};',a)+3;vm.runInContext(h.slice(a,b)+';this.StorageCtl=StorageCtl;StorageCtl.refresh=()=>{};',c);
@@ -57,6 +58,17 @@ const x=h.indexOf('async function _persistNowImpl('),y=h.indexOf('\n}\n',x)+2;vm
  c.S.cats=[{id:1,name:'category'}];const auxFail=()=>{throw Error('rules injected failure')};c.db.cats.hook('creating',auxFail);
  assert.equal(await c._persistNowImpl(undefined,false,true),false);assert(c.S._cacheAuxError.includes('rules injected failure'));assert.equal(hvcCalls,1);
  c.db.cats.hook('creating').unsubscribe(auxFail);assert(await c._persistNowImpl(undefined,false,true));assert.equal(c.S._cacheAuxError,'');
+ // A late AbortError AFTER the atomic categories/rules commit is safe to retry:
+ // the same IDs and values replace the same generation, with no partial clear/add.
+ const realTransaction=c.db.transaction.bind(c.db);let auxAttempts=0,failCommittedAux=true;
+ c.db.transaction=async function(...args){
+  const stores=args.slice(1,-1),aux=args[0]==='rw'&&stores.length===4&&stores.includes(c.db.cats)&&stores.includes(c.db.rules)&&stores.includes(c.db.excs)&&stores.includes(c.db.meta);
+  if(!aux)return realTransaction(...args);auxAttempts++;
+  const result=await realTransaction(...args);if(failCommittedAux){failCommittedAux=false;throw Object.assign(Error('injected late aux AbortError'),{name:'AbortError'});}return result;
+ };
+ c.S.cats=[{id:41,name:'late-commit-category'}];c.S.rules=[{id:42,name:'late-commit-rule'}];c.S.excs=[{id:43,name:'late-commit-exclusion'}];
+ assert(await c._persistNowImpl(undefined,false,true));c.db.transaction=realTransaction;
+ assert.equal(auxAttempts,2);assert.equal((await c.db.cats.get(41)).name,'late-commit-category');assert.equal((await c.db.rules.get(42)).name,'late-commit-rule');assert.equal((await c.db.excs.get(43)).name,'late-commit-exclusion');assert.equal(c.S._cacheAuxError,'');
  // A stale revision must not trigger additional auxiliary writes after failure.
  const freshToken=c.S._catalogToken;hvcCalls=0;c.S._catalogToken='other-tab';assert.equal(await c._persistNowImpl(),false);assert.equal(hvcCalls,0);c.S._catalogToken=freshToken;
  // Execute actual HVC.save against real transactional stores.
@@ -66,11 +78,21 @@ const x=h.indexOf('async function _persistNowImpl('),y=h.indexOf('\n}\n',x)+2;vm
  assert(await c.HVC.save());const stable=(await c.db.hvcOe.where('oeNorm').equals('OE1').first()).id;
  let writes=0;const count=()=>{writes++};for(const name of ['hvcOe','hvcParts','hvcCross','hvcPrices'])for(const event of ['creating','updating','deleting'])c.db[name].hook(event,count);
  assert(await c.HVC.save());assert.equal(writes,0,'unchanged HVC must not be rewritten');
+ // Small HVC uses one atomic multi-registry transaction. A late AbortError after
+ // commit repeats the whole sync; the logical key reclaims its original auto ID.
+ let hvcAtomicAttempts=0,failCommittedHvc=true;
+ c.db.transaction=async function(...args){
+  const stores=args.slice(1,-1),atomic=args[0]==='rw'&&stores.length===5&&['hvcOe','hvcParts','hvcCross','hvcPrices','meta'].every(name=>stores.includes(c.db[name]));
+  if(!atomic)return realTransaction(...args);hvcAtomicAttempts++;
+  const result=await realTransaction(...args);if(failCommittedHvc){failCommittedHvc=false;throw Object.assign(Error('injected late HVC atomic AbortError'),{name:'AbortError'});}return result;
+ };
+ c.HVC.oe.get('OE1').name='late-committed';assert(await c.HVC.save());c.db.transaction=realTransaction;
+ assert.equal(hvcAtomicAttempts,2);assert.equal((await c.db.hvcOe.where('oeNorm').equals('OE1').first()).id,stable);assert.equal((await c.db.hvcOe.where('oeNorm').equals('OE1').first()).name,'late-committed');
  c.HVC.oe.delete('OE0');c.HVC.oe.get('OE1').name='changed';c.HVC.oe.set('ADDED',{name:'new'});
  assert(await c.HVC.save());assert.equal((await c.db.hvcOe.where('oeNorm').equals('OE1').first()).id,stable);assert.equal(await c.db.hvcOe.where('oeNorm').equals('OE0').count(),0);assert.equal((await c.db.hvcOe.where('oeNorm').equals('OE1').first()).name,'changed');
  const before=await c.db.hvcOe.toArray();c.HVC.oe.set('PROVISIONAL',{name:'not committed'});c.HVC.parts.set('FAIL|B',{name:'fail'});
  const fail=()=>{throw Error('injected registry failure')};c.db.hvcParts.hook('creating',fail);
  assert.equal(await c.HVC.save(),false);assert.deepEqual(await c.db.hvcOe.toArray(),before);assert(c.S._hvcPersistError.includes('injected registry failure'));c.db.hvcParts.hook('creating').unsubscribe(fail);
- console.log('PASS actual HVC bounded save: no unchanged writes, stable IDs, add/update/delete, multi-registry atomic rollback');
+ console.log('PASS actual HVC bounded save: no unchanged writes, late-commit atomic retry, stable IDs, add/update/delete, multi-registry atomic rollback');
  c.db.close();
 })().catch(e=>{console.error(e);process.exitCode=1});

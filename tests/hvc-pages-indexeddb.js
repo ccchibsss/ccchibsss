@@ -32,8 +32,43 @@ const state=()=>JSON.stringify(names.map(name=>[name,[...H[name]].map(([k,v])=>[
  writes=0;writeEvents=[];for(let i=1000;i<=10000;i+=1000)H.parts.get('A'+i+'|BRAND').name='g';assert(await H.save());
  assert.equal(writes,20,'ten changed pages are created and ten old pages collected');assert.equal(c.S._lastHvcPagedWrite.writeGroups,3,'ten short page writes are grouped 4+4+2');
  assert.equal(writeEvents.filter(e=>e==='hvcParts:creating').length,10);assert(!writeEvents.some(e=>!e.startsWith('hvcParts:')),'unchanged registries stay untouched');
+ // Late AbortError AFTER a page commit: repeat only that identical page batch.
+ const realHvcTransaction=db.transaction.bind(db),realHvcMetaPut=db.meta.put.bind(db.meta),lateHvcAbort=()=>Object.assign(Error('injected late HVC AbortError'),{name:'AbortError'});
+ let hvcPageAttempts=0,failHvcPage=true;
+ db.transaction=async function(...args){
+  const stores=args.slice(1,-1),pageWrite=args[0]==='rw'&&stores.length===2&&stores[0]?.name==='hvcParts'&&stores[1]===db.meta;
+  if(!pageWrite)return realHvcTransaction(...args);hvcPageAttempts++;
+  const result=await realHvcTransaction(...args);if(failHvcPage){failHvcPage=false;throw lateHvcAbort();}db.transaction=realHvcTransaction;return result;
+ };
+ H.parts.get('A1234|BRAND').name='late page commit';assert(await H.save());db.transaction=realHvcTransaction;
+ assert.equal(hvcPageAttempts,2);assert.equal(await H.load(),N);assert.equal(H.parts.get('A1234|BRAND').name,'late page commit');
+ // Late AbortError AFTER the hvcStorage commit: prove the exact generation and
+ // persistent GC job, never replay publication and never delete its new pages.
+ let hvcPointerPuts=0,failHvcPublication=true;
+ db.meta.put=async record=>{if(record&&record.key==='hvcStorage')hvcPointerPuts++;return realHvcMetaPut(record)};
+ db.transaction=async function(...args){
+  const publication=args[0]==='rw'&&args.length===3&&args[1]===db.meta;if(!publication)return realHvcTransaction(...args);
+  const result=await realHvcTransaction(...args);if(failHvcPublication){failHvcPublication=false;throw lateHvcAbort();}return result;
+ };
+ H.parts.get('A1234|BRAND').name='late pointer commit';assert(await H.save());db.transaction=realHvcTransaction;db.meta.put=realHvcMetaPut;
+ assert.equal(hvcPointerPuts,1,'HVC pointer publication must not be retried');assert.equal(await H.load(),N);assert.equal(H.parts.get('A1234|BRAND').name,'late pointer commit');
  const snapshot=async()=>{const result={};for(const name of [...tables,'meta'])result[name]=structuredClone(await db[name].toArray());return result};
- const stable=await snapshot();format.value=plain(stable.meta.find(r=>r.key==='hvcStorage').value);H.oe.get('OE1').name='uncommitted';H.prices.get('A1|BRAND').cost=99;
+ const stable=await snapshot();
+ // A genuine pre-commit pointer abort preserves the complete prior snapshot.
+ // Cleanup repeats safely even when its own delete commits before AbortError.
+ let abortedHvcPointerPuts=0,hvcCleanupAttempts=0,hvcCleanupActive=false,failHvcCleanup=true;
+ db.meta.put=async record=>{
+  if(record&&record.key==='hvcStorage'&&abortedHvcPointerPuts===0){abortedHvcPointerPuts++;hvcCleanupActive=true;throw lateHvcAbort();}
+  return realHvcMetaPut(record);
+ };
+ db.transaction=async function(...args){
+  const stores=args.slice(1,-1),cleanup=hvcCleanupActive&&args[0]==='rw'&&stores.length===2&&stores[0]?.name==='hvcParts'&&stores[1]===db.meta;
+  if(!cleanup)return realHvcTransaction(...args);hvcCleanupAttempts++;
+  const result=await realHvcTransaction(...args);if(failHvcCleanup){failHvcCleanup=false;throw lateHvcAbort();}return result;
+ };
+ H.parts.get('A1234|BRAND').name='must stay unpublished';assert.equal(await H.save(),false);db.transaction=realHvcTransaction;db.meta.put=realHvcMetaPut;
+ assert.equal(abortedHvcPointerPuts,1);assert.equal(hvcCleanupAttempts,2);assert.deepEqual(await snapshot(),stable);await H.load();
+ format.value=plain(stable.meta.find(r=>r.key==='hvcStorage').value);H.oe.get('OE1').name='uncommitted';H.prices.get('A1|BRAND').cost=99;
  const fail=()=>{throw Error('late page write failure')};db.hvcPrices.hook('creating',fail);assert.equal(await H.save(),false);assert.deepEqual(await snapshot(),stable);db.hvcPrices.hook('creating').unsubscribe(fail);await H.load();
  const loaded=state(),revision=H.ozonRevision,page=await db.hvcPrices.get(stable.meta.find(r=>r.key==='hvcStorage').value.hvcPrices.keys[20]),short=values(page);short.pop();await db.hvcPrices.put(plainPage(page,short));
  assert.equal(await H.load(),0);assert.equal(state(),loaded);assert.equal(H.ozonRevision,revision);assert.equal(await H.save(),false);await db.hvcPrices.put(stable.hvcPrices.find(r=>JSON.stringify(r.id)===JSON.stringify(page.id)));await H.load();
@@ -58,5 +93,5 @@ const state=()=>JSON.stringify(names.map(name=>[name,[...H[name]].map(([k,v])=>[
  assert(wideFormat.pageSize<1000);
  for(const row of await db.hvcOe.toArray())assert(JSON.stringify(values(row)).length*2<512*1024);
  db.close();await db.open();await H.load();assert.equal(H.oe.size,31);assert.equal(H.oe.get('W29').name,'Ж'.repeat(20000));
- await db.delete();console.log('OK: HVC pages <=1000, legacy migration, exact reopen, unchanged/one-page delta, atomic rollback, corrupt/duplicate/missing pages and metadata fail closed, shrink/empty');
+ await db.delete();console.log('OK: HVC pages <=1000, legacy migration, exact reopen, unchanged/one-page delta, late-abort page/pointer recovery, safe cleanup, atomic rollback, corrupt/duplicate/missing pages and metadata fail closed, shrink/empty');
 })().catch(e=>{console.error(e);process.exitCode=1});
