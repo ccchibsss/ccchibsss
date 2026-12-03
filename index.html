@@ -13885,7 +13885,7 @@ const ROWH = 34, PAGE = 60;
 /* ================== ЕДИНЫЙ РЕЕСТР ЛИМИТОВ (без магических чисел) ==================
    Все пороги производительности/квот собраны здесь; меняются в одном месте. */
 /* v10.4: единая версия приложения (зеркало APP_VERSION в GAS-бэкенде) */
-const APP_VERSION = '12.9.185-export-direct-target';
+const APP_VERSION = '12.9.186-export-memory-reuse';
 const CONST = {
   WORKER_THRESHOLD: 20000,    // с этого размера filter/sort уходят в Web Worker
   GAS_SYNC_MAX: 20000,        // клиентский предел синхронизации в GAS (лимит 6 мин)
@@ -20595,7 +20595,7 @@ const MemGuard = {
     } catch (e) { return 0; }
   },
   /* 0 — свободно; 1 — задействован мягкий сброс; 2 — критично (жёсткий сброс) */
-  check(stage) {
+  pressureLevel() {
     let used = 0, lim = 0, estimated = false;
     try {
       if (performance.memory) {
@@ -20615,7 +20615,11 @@ const MemGuard = {
        чтобы сбросы кэшей не срабатывали раньше реального давления памяти. */
     if (estimated) { soft = 700; hard = 950; }
     if (used < soft) return 0;
-    const level = used >= hard ? 2 : 1;
+    return used >= hard ? 2 : 1;
+  },
+  check(stage) {
+    const level = this.pressureLevel();
+    if (!level) return 0;
     this.relief(level, stage);
     return level;
   },
@@ -47788,13 +47792,15 @@ const Exp = {
       if (directTarget) try { await directTarget.abort(); } catch (e) { }
     }
   },
-  /* v12.9.87: лёгкий режим — после успешной выгрузки расчётные данные
-     сбрасываются (releaseEconomics), каталог снова занимает минимум памяти. */
+  /* v12.9.186: лёгкий режим не означает обязательный пересчёт после КАЖДОЙ
+     выгрузки. Пока heap в норме сохраняем результат для следующего раздела и
+     файла; при реальном давлении памяти прежний releaseEconomics обязателен. */
   async _releaseAfterExport() {
     try {
       if (!S.settings || !S.settings.importLightMode) return;
+      if (typeof MemGuard === 'undefined' || typeof MemGuard.pressureLevel !== 'function' || !MemGuard.pressureLevel()) return;
       await releaseEconomics();
-      Toast.info('Память освобождена', 'Лёгкий режим: расчётные данные сброшены после экспорта и посчитаются заново при следующей выгрузке.');
+      Toast.info('Память освобождена', 'После выгрузки обнаружено высокое использование heap: расчётные данные сброшены и будут восстановлены по требованию.');
     } catch (e) { console.warn('[UC] releaseEconomics:', e); }
   },
   async _runImpl(forceRows, directTarget) {

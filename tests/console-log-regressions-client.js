@@ -65,6 +65,17 @@ const fs=require('fs'),vm=require('vm'),assert=require('assert'),h=fs.readFileSy
  ctx.M.relief(2,'test');assert.equal(ctx.S.pending.body.length,1);
  ctx.BrowserImportSources.active.clear();ctx.S._pipeActive=true;ctx.M._lastActionAt=0;ctx.M.relief(2,'test');assert.equal(ctx.S.pending.body.length,1);
  ctx.S._pipeActive=false;ctx.M._lastActionAt=0;ctx.M.relief(2,'test');assert.equal(ctx.S.pending.body.length,0);
+ // Export must reuse calculated economics at normal heap and release it only
+ // under the SAME pressure thresholds used by MemGuard.check().
+ ctx.performance={memory:{usedJSHeapSize:500*1048576,jsHeapSizeLimit:2000*1048576}};assert.equal(ctx.M.pressureLevel(),0);
+ ctx.performance.memory.usedJSHeapSize=700*1048576;assert.equal(ctx.M.pressureLevel(),1);
+ ctx.performance.memory.usedJSHeapSize=900*1048576;assert.equal(ctx.M.pressureLevel(),2);
+ const releaseAfter=h.indexOf('  async _releaseAfterExport()'),releaseAfterEnd=h.indexOf('  async _runImpl(forceRows, directTarget)',releaseAfter);
+ vm.runInContext('this.AfterExport={'+h.slice(releaseAfter,releaseAfterEnd)+'};',ctx);
+ let exportReleases=0;ctx.releaseEconomics=async()=>{exportReleases++};ctx.Toast.info=()=>{};ctx.S.settings.importLightMode=true;ctx.M.pressureLevel=()=>0;
+ await ctx.AfterExport._releaseAfterExport();assert.equal(exportReleases,0,'normal heap must not force another calculation');
+ ctx.M.pressureLevel=()=>1;await ctx.AfterExport._releaseAfterExport();assert.equal(exportReleases,1,'memory pressure relief regressed');
+ ctx.S.settings.importLightMode=false;await ctx.AfterExport._releaseAfterExport();assert.equal(exportReleases,1);
  assert(!h.includes('sourceMappingURL=dexie.js.map'));assert(!h.includes('sourceMappingURL=chart.umd.js.map'));assert(h.includes('rel="icon" href="data:'));
- console.log('OK: reported console regressions: oversized OE preflight, complete Unicode CSV, browser-mode no SQL health probe, favicon/source maps');
+ console.log('OK: reported console regressions: oversized OE preflight, complete Unicode CSV, browser-mode no SQL health probe, pressure-only export relief, favicon/source maps');
 })().catch(e=>{console.error(e);process.exitCode=1});

@@ -11,7 +11,7 @@ const app = scripts[scripts.length - 1];
 // v12.9.171: единственная строгая проверка версии. Раньше каждая проверка
 // перечисляла «или старая, или новая» строку — такая проверка проходит и на
 // необновлённой сборке, то есть ничего не гарантирует.
-const VERSION_OK = /const APP_VERSION = '12\.9\.185-export-direct-target';/.test(app);
+const VERSION_OK = /const APP_VERSION = '12\.9\.186-export-memory-reuse';/.test(app);
 new vm.Script(app); // синтаксис клиентского скрипта
 const gas = html.match(/<script type="text\/plain" id="gas-backend">([\s\S]*?)<\/script>/)[1];
 new vm.Script(gas); // синтаксис GAS-бэкенда
@@ -118,6 +118,7 @@ assert(app.includes('changedRows: allRows?null:new WeakSet(rows), changedList: a
 assert(app.includes('function refreshRowRefs(rows)'), 'лёгкий экспорт: обновление ссылок после упаковки строк');
 assert(app.includes('async function releaseEconomics()'), 'лёгкий экспорт: сброс расчётных данных после выгрузки');
 assert(app.includes('_releaseAfterExport()'), 'лёгкий экспорт: точка сброса в экспорте');
+assert(app.includes("typeof MemGuard.pressureLevel !== 'function' || !MemGuard.pressureLevel()"), 'экспорт: без давления памяти экономика сохраняется для повторной выгрузки');
 assert(app.includes('usedEstMB()'), 'MemGuard: эвристика памяти без performance.memory');
 assert(app.includes('function persistEconPending()'), 'лёгкий старт: флаг ожидания сохраняется');
 assert(app.includes("lsGet('uc.econPending') === '1'"), 'лёгкий старт: флаг восстанавливается при загрузке');
