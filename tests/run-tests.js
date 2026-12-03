@@ -11,7 +11,7 @@ const app = scripts[scripts.length - 1];
 // v12.9.171: единственная строгая проверка версии. Раньше каждая проверка
 // перечисляла «или старая, или новая» строку — такая проверка проходит и на
 // необновлённой сборке, то есть ничего не гарантирует.
-const VERSION_OK = /const APP_VERSION = '12\.9\.184-indexeddb-late-abort';/.test(app);
+const VERSION_OK = /const APP_VERSION = '12\.9\.185-export-direct-target';/.test(app);
 new vm.Script(app); // синтаксис клиентского скрипта
 const gas = html.match(/<script type="text\/plain" id="gas-backend">([\s\S]*?)<\/script>/)[1];
 new vm.Script(gas); // синтаксис GAS-бэкенда
@@ -137,9 +137,12 @@ assert(app.includes('async function exportGuard'), 'страж выгрузки'
 assert(app.includes('ensureCatalogSafeBeforeExport'), 'проверка статуса сохранения перед выгрузкой');
 assert(app.includes('данные НЕ потеряны'), 'честное сообщение об ошибке выгрузки');
 assert(app.includes("return await exportGuard('Экспорт', () => this._runImpl(forceRows, directTarget))"), 'общий экспорт под стражем');
-assert(app.includes("return exportGuard('Экспорт в OZON', () => this._runImpl())"), 'Ozon экспорт под стражем');
+assert(app.includes("return await exportGuard('Экспорт в OZON', () => this._runImpl(directTarget, directDirectory))"), 'Ozon экспорт под стражем');
 assert(app.includes('_persistDirty = true'), 'флаг несохранённых изменений');
-assert((app.match(/exportGuard\('/g) || []).length >= 5, 'все кнопки выгрузки под стражем');
+assert(app.includes("return await exportGuard('Экспорт в OZON ' + label"), 'прямые Ozon CSV/XLSX под общим стражем');
+assert(app.includes("bindBtn('#btnExportOzonCsvDirect', () => OzonExport.runViewDirect('csv'))"), 'прямая Ozon CSV использует disk-first обработчик');
+assert(app.includes("bindBtn('#btnExportOzonXlsxDirect', () => OzonExport.runViewDirect('xlsx'))"), 'прямая Ozon XLSX использует disk-first обработчик');
+assert((app.match(/exportGuard\('/g) || []).length >= 4, 'общий, модальный и прямой Ozon, калькулятор — под стражем');
 assert(!app.includes('OFFICIAL_ALL_MP_TARIFFS_2026 = ['), 'мёртвый справочник тарифов удалён');
 assert(app.includes('p.profitEstimate = p.priceInputsIncomplete'), 'прибыль помечается оценкой');
 assert(app.includes('ОЦЕНКА по '), 'KPI показывает долю оценочной прибыли');
@@ -912,7 +915,7 @@ assert(app.includes("warnIfLowStorage('сохранения каталога')")
 assert(app.includes('async exportCatalogFormat') && app.includes('_download('), 'движок: общий экспорт каталога по формату');
 assert(app.includes("PyEngine.exportOzon(opts0.fmt === 'xlsx' ? 'xlsx' : 'csv'"), 'OzonExport.run ходит в движок');
 assert(app.includes('await PyEngine.exportCatalogFormat(fmtChoice'), 'Exp.run ходит в движок для общих форматов');
-assert(app.includes("return PyEngine.exportOzon('xlsx'"), 'прямая кнопка XLSX ходит в движок');
+assert(app.includes("await PyEngine.exportOzon(isXlsx ? 'xlsx' : 'csv'"), 'прямые кнопки Ozon CSV/XLSX ходят в движок при SQL');
 
 // v12.9.132: массовый пересчёт каталога — на движке (SQL), браузер — запасной путь
 assert(app.includes('async recalcAndApply(prog, overrides)') && app.includes('await PyEngine.recalcAndApply(null)'), 'ensureEconomics сначала идёт в движок');
