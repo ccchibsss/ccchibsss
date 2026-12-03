@@ -39,6 +39,13 @@ const {chromium:pw}=require('playwright-core'),ch=require('@sparticuz/chromium')
   // Automatic click might be blocked by browser policy: ready URL still works
   // after the old 800ms lifetime and lets the user click a real visible link.
   await page.waitForTimeout(1200);const retry=await download(()=>page.locator('a[download]').last().click());assert.deepEqual(retry.bytes,fallback.bytes);
+  // v12.9.187: original OE columns need the same protection as the normalized
+  // export-only list. Real OZON.csv had 41,066 characters in oe_numbers/oe_norm.
+  await page.evaluate(()=>{Exp.pick=Object.fromEntries(exportCatalog().map(c=>[c.k,['article','oe_numbers','oe_norm'].includes(c.k)]))});
+  await open('xlsx');await page.click('#expRun');await page.waitForSelector('#mGen.on');
+  assert(await page.locator('#mgBody').innerText().then(t=>t.includes('OE-номера')&&t.includes('32767')));
+  const originalFallback=await download(()=>page.click('#mgApply'));assert(originalFallback.name.endsWith('.csv'));assert(originalFallback.bytes.toString('utf8').includes(expected));
+  await page.waitForFunction(()=>!document.querySelector('#expRun').disabled);
   // Declining keeps the export dialog open and publishes no new file.
   let unexpected=0;const observe=()=>unexpected++;page.on('download',observe);
   await open('xlsx');await page.click('#expRun');await page.waitForSelector('#mGen.on');await page.locator('#mGen [data-close]').first().click();
@@ -76,6 +83,6 @@ const {chromium:pw}=require('playwright-core'),ch=require('@sparticuz/chromium')
   const directXlsx=await page.evaluate(async()=>{const d=window.__direct,bytes=new Uint8Array(await d.current.file.arrayBuffer()),wb=XLSX.read(bytes,{type:'array'}),rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:true});return {name:d.current.name,count:rows.length,last:rows[rows.length-1][0],aborts:d.current.aborts,opfs:d.opfs,signature:bytes[0]+bytes[1]*256}});
   assert(directXlsx.name.endsWith('.xlsx'));assert.equal(directXlsx.signature,0x4b50);assert.equal(directXlsx.count,n+1);assert.equal(directXlsx.last,String(n-1).padStart(8,'0'));assert.equal(directXlsx.aborts,0);assert.equal(directXlsx.opfs,0);
   assert.equal(await page.evaluate(()=>persistAttempts),0);assert.equal(errors.length,0,errors.join('\n'));
-  console.log(JSON.stringify({rows:n,csvBytes:csv.bytes.length,xlsxBytes:xlsx.bytes.length,xlsxReadback:readback,longOeLength:expected.length,overflowCsvBytes:fallback.bytes.length,manualRetry:true,declineKeepsModal:true,valuesOnlyCsv:true,directCsv:true,directXlsx:true,opfsCallsUnderQuota:0,persistAttempts:0}));
+  console.log(JSON.stringify({rows:n,csvBytes:csv.bytes.length,xlsxBytes:xlsx.bytes.length,xlsxReadback:readback,longOeLength:expected.length,overflowCsvBytes:fallback.bytes.length,originalOeCsvBytes:originalFallback.bytes.length,manualRetry:true,declineKeepsModal:true,valuesOnlyCsv:true,directCsv:true,directXlsx:true,opfsCallsUnderQuota:0,persistAttempts:0}));
  }finally{if(browser)await browser.close();await new Promise(r=>server.close(r));}
 })().catch(e=>{console.error(e);process.exitCode=1});

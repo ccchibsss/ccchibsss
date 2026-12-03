@@ -13885,7 +13885,7 @@ const ROWH = 34, PAGE = 60;
 /* ================== ЕДИНЫЙ РЕЕСТР ЛИМИТОВ (без магических чисел) ==================
    Все пороги производительности/квот собраны здесь; меняются в одном месте. */
 /* v10.4: единая версия приложения (зеркало APP_VERSION в GAS-бэкенде) */
-const APP_VERSION = '12.9.186-export-memory-reuse';
+const APP_VERSION = '12.9.187-xlsx-long-text-guard';
 const CONST = {
   WORKER_THRESHOLD: 20000,    // с этого размера filter/sort уходят в Web Worker
   GAS_SYNC_MAX: 20000,        // клиентский предел синхронизации в GAS (лимит 6 мин)
@@ -47937,11 +47937,17 @@ const Exp = {
 
   /* Потоковая сборка ОДНОЙ книги XLSX: лист «Юнит-экономика» + сводные листы. */
   async xlsxTextOverflow(cat,rows) {
-    const checked=cat.filter(c=>c.rejectLongText);
+    /* v12.9.187: ограничение Excel относится к ЛЮБОЙ текстовой ячейке, а не
+       только к специально нормализованным OE-спискам. Реальный OZON.csv уже
+       содержал 41 066 символов в исходных oe_numbers/oe_norm: старая проверка
+       их пропускала, а _txt незаметно обрезал значение до 32 767. Проверяем
+       то же значение, которое пойдёт в ячейку; числовые c.f можно пропустить,
+       потому что cellFor перед записью приводит их через num(). */
+    const checked=cat.filter(c=>c.txt||!c.f);
     if(!checked.length)return '';
     for(let i=0;i<rows.length;i++){
       for(const c of checked){
-        const p=rows[i],v=c.src?c.src(p):c.custom?(p.custom||{})[c.custom]:p[c.k];
+        const v=exportCatalogCellValue(c,rows[i]);
         if(typeof v==='string'&&v.length>XLSX_CELL_MAX)return 'Колонка «'+c.n+'», строка '+(i+2)+': '+v.length+' символов при лимите XLSX '+XLSX_CELL_MAX+'.';
       }
       if(i%1000===999){if(typeof UCCancel!=='undefined')UCCancel.check();await Exp._yield();}
@@ -48133,13 +48139,15 @@ const Exp = {
        буква колонки зависит от листа (у вводов — межлистовая ссылка в ref). */
     const cellFor = (p, R, c, letter) => {
       let v = c.src ? c.src(p) : c.custom ? (p.custom || {})[c.custom] : p[c.k];
-      if (c.rejectLongText && typeof v === 'string' && v.length > XLSX_CELL_MAX)
-        throw new Error('Колонка «' + c.n + '», строка ' + R + ': больше ' + XLSX_CELL_MAX + ' символов. Используйте CSV или сократите список.');
       const unavailable = exportCellUnavailable(p, c.k, c.g);
       if (unavailable) v = '';
       if (v instanceof Date) v = c.custom && c.txt ? (Number.isFinite(v.getTime()) ? v.toISOString() : '') : 0;
       if (c.txt) v = (v == null ? '' : String(v));
       else if (c.f && v !== '' && v !== null && v !== undefined && typeof v !== 'number') v = num(v);
+      /* Последний барьер против скрытой обрезки в _txt: preflight предлагает
+         CSV, а прямой вызов streamXlsx обязан остановиться на любой колонке. */
+      if (typeof v === 'string' && v.length > XLSX_CELL_MAX)
+        throw new Error('Колонка «' + c.n + '», строка ' + R + ': больше ' + XLSX_CELL_MAX + ' символов. Используйте CSV или сократите список.');
       let fml = null;
       if (useF && c.xl && !unavailable) {
         const fs = formulaFor(c, R);
