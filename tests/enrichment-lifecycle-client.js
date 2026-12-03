@@ -72,5 +72,13 @@ const P=ctx.P;let mode='sql',calls=0;P.processingMode=()=>mode;
  const oldPreview=ctx.preview.renderInView(),newPreview=ctx.preview.renderInView();
  ctx.preview._renderInViewRequest++; // a later UI request supersedes both
  releases.forEach(r=>r());await Promise.all([oldPreview,newPreview]);assert.equal(domWrites,0);
+ // Preview typing and row rendering are draft-only, including browser-mode
+ // lazy Ozon enrichment. Only the ten visible rows need preparation.
+ const liveRows=Array.from({length:12},(_,i)=>({article:'LIVE'+i,custom:{source:i}}));let preparedPreview=0;
+ ctx.PyEngine={prepareOzonTyping:async rows=>{preparedPreview=rows.length;assert.equal(rows.length,10);rows.forEach((p,i)=>{assert.notEqual(p,liveRows[i]);p.ozon_type='Draft';p._ozonNameStatus='auto';});}};
+ ctx.preview.getRows=()=>liveRows;ctx.preview.getViewOptions=()=>({});ctx.preview.renderViewDiag=()=>{};
+ ctx.preview.rowToOzon=p=>{p.ozon_error='preview-only';return [];};ctx.OzonReference.exportPair=()=>({});
+ await ctx.preview.renderInView();assert.equal(preparedPreview,10);
+ liveRows.forEach(p=>assert.deepEqual(Object.keys(p),['article','custom']));
  console.log('OK: SQL export typing and staged hydration lifecycle');
 })().catch(e=>{console.error(e);process.exitCode=1});

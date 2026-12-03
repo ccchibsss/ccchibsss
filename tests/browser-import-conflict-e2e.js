@@ -44,6 +44,10 @@ const {chromium:pw}=require('playwright-core'),chromium=require('@sparticuz/chro
    S.settings.autoStdDims=false;S.settings.autoOeAnomalyOnImport=false;S.settings.enrichRelatedOnImport=false;
    if(!await persistNow())throw Error('seed save failed');
    const token=S._catalogToken;
+   /* Страница #export запускает Ozon-предпросмотр в фоне. Дожидаемся именно
+      этого цикла между записью baseline и no-op сверкой: предпросмотр обязан
+      работать с копиями и не менять живую строку/ревизию каталога. */
+   await OzonExport.renderInView();
    if(!await persistNow())throw Error('baseline verification failed');
    window.dispatchEvent(new PageTransitionEvent('pagehide'));await _persistQueue;
    if(S._catalogToken!==token){

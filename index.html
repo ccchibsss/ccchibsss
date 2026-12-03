@@ -13885,7 +13885,7 @@ const ROWH = 34, PAGE = 60;
 /* ================== ЕДИНЫЙ РЕЕСТР ЛИМИТОВ (без магических чисел) ==================
    Все пороги производительности/квот собраны здесь; меняются в одном месте. */
 /* v10.4: единая версия приложения (зеркало APP_VERSION в GAS-бэкенде) */
-const APP_VERSION = '12.9.187-xlsx-long-text-guard';
+const APP_VERSION = '12.9.188-ozon-preview-isolation';
 const CONST = {
   WORKER_THRESHOLD: 20000,    // с этого размера filter/sort уходят в Web Worker
   GAS_SYNC_MAX: 20000,        // клиентский предел синхронизации в GAS (лимит 6 мин)
@@ -40200,7 +40200,13 @@ const OzonExport = {
   async _renderInView(request) {
     const scope = $('#ozViewScope')?.value || 'filter';
     const rows = this.getRows(scope);
-    await PyEngine.prepareOzonTyping(rows);
+    /* Предпросмотр — read-only операция. prepareOzonTyping()/rowToOzon() могут
+       дописать производные ozon_/_ozonName поля, поэтому живые строки каталога
+       сюда не передаём. Копии нужны только десяти видимым строкам: типизировать
+       весь каталог ради карточки предпросмотра и менять его ревизию в фоне нельзя.
+       Настоящий экспорт по-прежнему готовит все выбранные строки отдельно. */
+    const previewRows = rows.slice(0, 10).map(p => ({...p}));
+    await PyEngine.prepareOzonTyping(previewRows);
     if(request!==this._renderInViewRequest)return;
     const countEl = $('#ozViewCountSku');
     if (countEl) countEl.innerHTML = `${fmt(rows.length)} SKU (из ${fmt(S.rows.length)} всего)`;
@@ -40208,7 +40214,7 @@ const OzonExport = {
     const opts = this.getViewOptions('csv_utf8');
     /* v12.9.11: держим карточку рядом со строкой шаблона — в предпросмотре нужны
        категория и подкатегория Ozon, которых в 46 колонках шаблона нет. */
-    const previewPairs = rows.slice(0, 10).map((p, i) => ({ r: this.rowToOzon(p, i, opts), pair:OzonReference.exportPair(p) }));
+    const previewPairs = previewRows.map((p, i) => ({ r: this.rowToOzon(p, i, opts), pair:OzonReference.exportPair(p) }));
     this.renderViewDiag(scope, rows.length);
 
     const t = $('#ozViewPreviewTable');
