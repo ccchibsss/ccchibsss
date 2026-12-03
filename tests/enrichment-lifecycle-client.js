@@ -57,7 +57,7 @@ const P=ctx.P;let mode='sql',calls=0;P.processingMode=()=>mode;
  ctx.mapProduct({article:'A'},true);assert.equal(deferred,true);
  ctx.mapProduct({article:'A'});assert.equal(deferred,false);
  assert(h.includes("if(sqlHydration)await PyEngine.enrichCategoryKinds(null,false,pulledRows,'hydrate');\n        S.rows=pulledRows;"));
- for(const method of ['generateCsv','generateXlsx'])assert(h.includes('async '+method+'(rows, opts, prog) {\n    await PyEngine.prepareOzonTyping(rows);'));
+ for(const method of ['generateCsv','generateXlsx'])assert(h.includes('async '+method+'(rows, opts, prog, directTarget) {\n    await PyEngine.prepareOzonTyping(rows);'));
  assert(h.includes("PyEngine.processingMode()!=='sql' && !p.ozon_type"));
  // Execute the real preview renderer up to its await boundary. A superseded
  // request must not touch DOM elements after typing finishes.

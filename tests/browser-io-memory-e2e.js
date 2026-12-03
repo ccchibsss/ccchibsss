@@ -60,9 +60,12 @@ const {chromium:pw}=require('playwright-core'),ch=require('@sparticuz/chromium')
    const report=await OzonReference.reportBlob(rows,()=>{});
    if(old.report){const legacy=(0,eval)('({'+old.report+'})');same(await inspect(report),await inspect(await legacy.reportBlob.call(OzonReference,rows,null)),'category-report XML');}
    let downloaded;const download=Exp.download;Exp.download=b=>{downloaded=b};document.querySelector('#dataExportFormat').value='xlsx';S._econPending=true;
-   const aoa=XLSX.utils.sheet_add_aoa;XLSX.utils.sheet_add_aoa=()=>{throw Error('must not materialize all cells')};
-   try{await DataOnlyExport.run();}finally{XLSX.utils.sheet_add_aoa=aoa;Exp.download=download;}
-   if(!downloaded)throw Error('values-only download missing');
+   const aoa=XLSX.utils.sheet_add_aoa,savePicker=window.showSaveFilePicker;XLSX.utils.sheet_add_aoa=()=>{throw Error('must not materialize all cells')};
+   // This is the portable/programmatic API contract. Real user picker routing is
+   // covered by browser-export-e2e.js and browser-export-quota-paths-e2e.js.
+   window.showSaveFilePicker=undefined;
+   try{await DataOnlyExport.run();}finally{window.showSaveFilePicker=savePicker;XLSX.utils.sheet_add_aoa=aoa;Exp.download=download;}
+   if(!downloaded)throw Error('values-only download missing: '+document.querySelector('#toasts').textContent+' / activation='+String(navigator.userActivation?.isActive));
    const dw=XLSX.read(await downloaded.arrayBuffer(),{type:'array'}),actual=XLSX.utils.sheet_to_json(dw.Sheets['Данные'],{header:1,raw:true,defval:''});
    const specs=DataOnlyExport.specs(),present=specs.filter(c=>c.custom||rows.some(p=>p[c.key]!==undefined));
    const expected=rows.map(p=>present.map(c=>DataOnlyExport.value(p,c)));
