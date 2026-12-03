@@ -31,6 +31,15 @@ const {chromium:pw}=require('playwright-core'),chromium=require('@sparticuz/chro
    StorageCtl.saveDiffAtomic=function(a){ window.__rev.push('DIFF fullWrite='+a.fullWrite+' rowCount='+a.rowCount+' changed='+(Array.isArray(a.changedList)?a.changedList.length:'нет')); return _da(a); };
    const _cv=StorageCtl.catalogValue.bind(StorageCtl);
    StorageCtl.catalogValue=(...a)=>{const v=_cv(...a);window.__rev.push('PUBLISH '+v.revision+' :: '+(new Error().stack||'').split('\n').slice(2,7).join(' | '));return v;};
+   window.__rowDiffs=[];const _same=StorageCtl.same;
+   StorageCtl.same=function(a,b,seen,depth){
+     const equal=_same.call(this,a,b,seen,depth);
+     if(!equal&&(depth===undefined||depth===0)&&a&&b&&(a.article||b.article)){
+       const keys=[...new Set([...Object.keys(a),...Object.keys(b)])];
+       window.__rowDiffs.push({fields:keys.filter(k=>!_same.call(this,a[k],b[k])).map(k=>({key:k,memory:a[k],disk:b[k]})),memory:a,disk:b});
+     }
+     return equal;
+   };
    S.rows=[{id:1,article:'00001',brand:'Brand',cost:10,custom:{}}];S._econPending=true;
    S.settings.autoStdDims=false;S.settings.autoOeAnomalyOnImport=false;S.settings.enrichRelatedOnImport=false;
    if(!await persistNow())throw Error('seed save failed');
@@ -46,7 +55,7 @@ const {chromium:pw}=require('playwright-core'),chromium=require('@sparticuz/chro
      d.tariffsEqual=StorageCtl.same(mt&&mt.value,S.tariffs);
      d.settingsDisk=ms&&ms.value&&Object.keys(ms.value).filter(k=>JSON.stringify(ms.value[k])!==JSON.stringify(({...S.settings,lastPersistError:''})[k]));
      d.lastPersistError=String(S.settings.lastPersistError||'');
-     d.rev=(window.__rev||[]).slice(-6);
+     d.rev=(window.__rev||[]).slice(-6);d.rowDiffs=(window.__rowDiffs||[]).slice(-3);
      throw Error('unchanged baseline created a false revision · '+JSON.stringify(d));
    }
    await Import.read(new File(['Артикул;Бренд;Наименование\n00001;Brand;Imported title\n'],'enrich.csv',{type:'text/csv'}));
