@@ -13880,7 +13880,7 @@ const ROWH = 34, PAGE = 60;
 /* ================== ЕДИНЫЙ РЕЕСТР ЛИМИТОВ (без магических чисел) ==================
    Все пороги производительности/квот собраны здесь; меняются в одном месте. */
 /* v10.4: единая версия приложения (зеркало APP_VERSION в GAS-бэкенде) */
-const APP_VERSION = '12.9.183-ozon-standard-dims';
+const APP_VERSION = '12.9.184-indexeddb-late-abort';
 const CONST = {
   WORKER_THRESHOLD: 20000,    // с этого размера filter/sort уходят в Web Worker
   GAS_SYNC_MAX: 20000,        // клиентский предел синхронизации в GAS (лимит 6 мин)
@@ -23591,14 +23591,16 @@ async function _persistNowImpl(changedList, forceBrowserStorage=false, verifyUnc
      файлы было нечем обогащать. */
   const _auxPersist = () => Promise.resolve().then(async () => {
     try {
-      await db.transaction('rw', db.cats, db.rules, db.excs, db.meta, async () => {
+      // The whole replacement is idempotent, including IDs. A late AbortError
+      // may therefore retry the entire transaction, never an individual clear/add.
+      await BrowserImportIO.run(db,()=>db.transaction('rw', db.cats, db.rules, db.excs, db.meta, async () => {
         await StorageCtl.assertCatalogFresh();
         for (const [table, values] of [[db.cats, S.cats], [db.rules, S.rules], [db.excs, S.excs]]) {
           // IDs are identities used by edit/delete. Stripping them here caused
           // memory and IndexedDB to disagree after an unrelated catalogue save.
           await table.clear(); if (values.length) await table.bulkAdd(values.map(x => ({...x})));
         }
-      });
+      }),{label:'Сохранение категорий и правил'});
       S._cacheAuxError = '';
     } catch (e) {
       S._cacheAuxError = storageErrorText(e);
@@ -26644,7 +26646,7 @@ const HVC = {
     const names=['hvcOe','hvcParts','hvcCross','hvcPrices'];
     const specs=[[HVC.oe,(oeNorm,v)=>({oeNorm,...BrowserHvcRecords.materialize(v,'oe')}),'oeNorm'],[HVC.parts,(key,v)=>({key,...BrowserHvcRecords.materialize(v,'parts')}),'key'],[HVC.cross,(key)=>{const p=HVC.crossParts(key);return {key,oeNorm:p.oeNorm,artKey:p.artKey};},'key'],[HVC.prices,(key,v)=>({key,...v}),'key']];
     const baseline=await db.meta.get('hvcStorage'),old=this.storageFormats(baseline),next={};
-    const generation=StorageCtl.newRevision(),created=[];let writeGroups=0;
+    const generation=StorageCtl.newRevision(),created=[];let writeGroups=0,publicationAttempted=false,gcJob=null;
     const report=text=>{if(typeof Prog!=='undefined')Prog.msg(text);};
     try{
       for(let t=0;t<names.length;t++){
@@ -26660,7 +26662,8 @@ const HVC = {
         const drainWrites=async()=>{
           if(!pendingWrites.length)return;
           const batch=pendingWrites;created.push(...batch.map(stored=>[name,stored.id]));
-          await db.transaction('rw',table,db.meta,async()=>{await StorageCtl.assertCatalogFresh();await table.bulkPut(batch);});
+          await BrowserImportIO.run(db,()=>db.transaction('rw',table,db.meta,async()=>{await StorageCtl.assertCatalogFresh();await table.bulkPut(batch);}),
+            {label:'Запись gzip-страниц реестра '+name});
           writeGroups++;pendingWrites=[];pendingBytes=0;
         };
         const flush=async()=>{
@@ -26686,19 +26689,47 @@ const HVC = {
       }
       // Publish all four registries together. Failed/stale writes leave the
       // prior generation readable; no clear/replay transaction is necessary.
+      // As with products, never replay this pointer transaction after an
+      // ambiguous AbortError: verify its unique generation instead.
+      gcJob={key:this.GC_KEY,value:{expected:next,started:Date.now()}};publicationAttempted=true;
       await db.transaction('rw',db.meta,async()=>{
         await StorageCtl.assertCatalogFresh();
         if(!StorageCtl.same(await db.meta.get('hvcStorage'),baseline))throw new Error('Реестры изменены другой вкладкой');
         await db.meta.put({key:'hvcStorage',value:next});
         /* GC — восстанавливаемая часть публикации, а не необязательный finally.
            При аварии эта запись останется и продолжит удаление под HVC-lock. */
-        await db.meta.put({key:this.GC_KEY,value:{expected:next,started:Date.now()}});
+        await db.meta.put(gcJob);
         await db.meta.put({key:'hvcRules',value:{rules:HVC.rules,exclusions:HVC.exclusions,descTemplate:HVC.descTemplate}});
         await db.meta.put({key:'ozonApplicability',value:[...HVC.ozonApplicability.entries()]});
       });
     }catch(e){
-      for(let i=0;i<created.length;i+=100){const batch=created.slice(i,i+100);for(const name of names)try{await db.table(name).bulkDelete(batch.filter(x=>x[0]===name).map(x=>x[1]));}catch(_){} }
-      throw e;
+      let confirmed=false;
+      if(publicationAttempted&&gcJob)try{
+        confirmed=await BrowserImportIO.run(db,()=>db.transaction('r',db.meta,async()=>
+          StorageCtl.same(await db.meta.get('hvcStorage'),{key:'hvcStorage',value:next})&&
+          StorageCtl.same(await db.meta.get(this.GC_KEY),gcJob)
+        ),{label:'Проверка публикации реестров Каталога V',recovery:true});
+      }catch(verifyError){console.warn('[UC] не удалось подтвердить публикацию реестров; страницы сохранены',verifyError);}
+      if(!confirmed){
+        /* A late AbortError may follow a real pointer commit. Check the current
+           hvcStorage pointer and delete in the same transaction; on any read
+           failure retain orphans rather than risk a published registry page. */
+        for(let i=0;i<created.length;i+=100){
+          const batch=created.slice(i,i+100);
+          for(const name of names){
+            const keys=batch.filter(x=>x[0]===name).map(x=>x[1]);if(!keys.length)continue;
+            try{
+              await BrowserImportIO.run(db,()=>db.transaction('rw',db.table(name),db.meta,async()=>{
+                const formats=this.storageFormats(await db.meta.get('hvcStorage')),format=formats[name];
+                const keep=new Set((format?.format==='pages-v2'?format.keys:[]).map(key=>JSON.stringify(key)));
+                const doomed=keys.filter(key=>!keep.has(JSON.stringify(key)));
+                if(doomed.length)await db.table(name).bulkDelete(doomed);
+              }),{label:'Очистка неопубликованных страниц реестра '+name,recovery:true});
+            }catch(cleanup){console.warn('[UC] очистка неопубликованных страниц реестра не подтверждена; опубликованные страницы не удаляются',cleanup);}
+          }
+        }
+        throw e;
+      }
     }
     // Every batch rechecks both the published pointer and the persistent job.
     // A crash leaves the job for HVC.load()/the next save instead of forgetting
@@ -26733,7 +26764,9 @@ const HVC = {
       if(registryBytes>4*1024*1024||Object.values(formats).some(v=>v.format==='pages-v2')||Math.max(HVC.oe.size,HVC.parts.size,HVC.cross.size,HVC.prices.size)>=20000){
         await HVC.savePaged();S._hvcPersistError='';StorageCtl.refresh();return true;
       }
-      await db.transaction('rw', db.hvcOe, db.hvcParts, db.hvcCross, db.hvcPrices, db.meta, async () => {
+      // Replaying the WHOLE atomic synchronization is idempotent: stable logical
+      // keys reclaim their prior IDs, and all tables/meta commit or roll back together.
+      await BrowserImportIO.run(db,()=>db.transaction('rw', db.hvcOe, db.hvcParts, db.hvcCross, db.hvcPrices, db.meta, async () => {
         await StorageCtl.assertCatalogFresh();
         const storageRecord=await db.meta.get('hvcStorage');
         const storage=HVC.storageFormats(storageRecord);
@@ -26802,7 +26835,7 @@ const HVC = {
         if(Object.keys(storage).length)await db.meta.put({key:'hvcStorage',value:storage});
         await db.meta.put({ key: 'hvcRules', value: { rules: HVC.rules, exclusions: HVC.exclusions, descTemplate: HVC.descTemplate } });
         await db.meta.put({ key: 'ozonApplicability', value: [...HVC.ozonApplicability.entries()] });
-      });
+      }),{label:'Атомарное сохранение реестров Каталога V'});
       S._hvcPersistError = '';
       /* Дублируем реестры в Google Sheets через GAS-прокси (ограниченные порции, fire-and-forget) */
       if ((typeof BrowserApplyCheckpoint==='undefined'||!BrowserApplyCheckpoint.owner) && S.settings && S.settings.gasUrl && HVC.parts.size && !pendingDimensionChecks().length) {
@@ -31092,8 +31125,13 @@ const DiskImport = {
 /* Browser-only immutable input tables. Never used by SQL processing. */
 /* A dedicated undo checkpoint for browser Apply, not historical catalog recovery.
    Backup and publication markers share the main database transaction domain. */
-/* Retry only idempotent reads or a WHOLE aborted atomic restore transaction.
-   Never retry Apply or a portion of a write that may already have committed. */
+/* v12.9.184: восстановление после AbortError без повторной публикации ревизии.
+   Поздний ответ об ошибке может прийти после commit: сначала доказывается точный
+   указатель, а удаление страниц выполняется только под актуальным указателем. */
+/* Retry only idempotent reads, same-key page writes/deletes, or a WHOLE atomic
+   restore/replacement transaction. Repeating an identical page put/delete is safe
+   even when an AbortError arrived after commit. Never retry Apply or publication
+   of a new catalog/HVC pointer: an ambiguous pointer commit is verified instead. */
 const BrowserImportIO = {
   assertStorage() {
     if(PyEngine.processingMode()!=='browser'||!S._volatileStorage)return;
@@ -31114,6 +31152,21 @@ const BrowserImportIO = {
     }
     return retry;
   },
+  async reconnect(database) {
+    /* Dexie normally reopens InvalidStateError from transaction.create() itself.
+       After its attempts are exhausted, open() alone can be a no-op on a stale
+       open state. Probe the NATIVE connection synchronously; close only when a
+       fresh native transaction proves it invalid, never merely because a Dexie
+       transaction became inactive or aborted. Parallel work on a live connection
+       is therefore left untouched. */
+    if(database.isOpen()&&database.idbdb){
+      const native=database.idbdb,store=database.tables[0]?.name;let invalid=false;
+      if(store)try{const probe=native.transaction([store],'readonly');probe.abort();}
+      catch(error){invalid=error?.name==='InvalidStateError';}
+      if(invalid)database.close({disableAutoOpen:false});
+    }
+    await database.open();
+  },
   async run(database,task,{label='Чтение импорта',recovery=false}={}) {
     for(let attempt=0;;attempt++){
       if(!recovery&&typeof UCCancel!=='undefined')UCCancel.check();
@@ -31123,9 +31176,9 @@ const BrowserImportIO = {
         console.warn('[UC] '+label+': транзакция прервана, повтор '+(attempt+1)+'/2',error.name);
         if(typeof Prog!=='undefined'&&Prog.n>0)Prog.msg(label+': восстановление соединения IndexedDB, повтор '+(attempt+1)+'/2');
         await new Promise(resolve=>setTimeout(resolve,150*(attempt+1)));
-        // Do not close a live connection: that could abort another queued
-        // operation ourselves. Dexie.open reopens an explicitly closed DB too.
-        try{await database.open();}catch(openError){if(!this.transient(openError))throw openError;}
+        // A native health probe distinguishes a stale connection from an
+        // inactive transaction. reconnect() closes only the proven-stale case.
+        try{await this.reconnect(database);}catch(openError){if(!this.transient(openError))throw openError;}
       }
     }
   }
@@ -31337,9 +31390,9 @@ const BrowserProductStore = {
     const flush=async()=>{
       if(!pending.length)return;
       const keys=pending.map(plan=>plan.key);created.push(...keys);
-      await db.transaction('rw',db.productPages,db.meta,async()=>{
+      await BrowserImportIO.run(db,()=>db.transaction('rw',db.productPages,db.meta,async()=>{
         await StorageCtl.assertCatalogFresh();await db.productPages.bulkPut(pending.map(plan=>plan.stored));
-      });
+      }),{label:'Запись подготовленных gzip-страниц товаров'});
       groups++;pending=[];bytes=0;await new Promise(resolve=>setTimeout(resolve,0));
     };
     for(const plan of plans){
@@ -31358,6 +31411,19 @@ const BrowserProductStore = {
     let sorted=true;for(let i=1;i<rows.length;i++)if(Dexie.cmp(rows[i-1].id,rows[i].id)>=0){sorted=false;break;}
     const ordered=sorted?rows:rows.slice().sort((a,b)=>Dexie.cmp(a.id,b.id));
     const keys=[],lastIds=[];let values=[],bytes=64,rawBytes=0,storedBytes=0,written=0,reusedPages=0,newPages=0,published=false,fastPartial=false,writeGroups=0;
+    let next=null,committedCatalog,publicationAttempted=false;
+    const acceptPublication=async()=>{
+      published=true;StorageCtl.acceptCatalog(committedCatalog);
+      S._cacheLastWrite={mode:'paged',count:rows.length,written:rows.length,deleted:0,
+        partial:Array.isArray(options.changedList)&&options.changedList.length>0&&options.changedList.length<rows.length,
+        pages:keys.length,newPages,reusedPages,fastPartial,writeGroups,rawBytes,bytes:storedBytes};
+      // Garbage collection is recoverable and must not turn an already published
+      // catalog into a reported write failure. A checkpoint retains old pages.
+      if(typeof BrowserApplyCheckpoint==='undefined'||!BrowserApplyCheckpoint.owner){
+        try{await this.collectGarbage();}catch(error){console.warn('[UC] отложена очистка прежних gzip-страниц товаров',error);}
+      }
+      return true;
+    };
     const clearValues=()=>{values=[];bytes=64;};
     const flush=async()=>{
       if(!values.length)return;
@@ -31372,10 +31438,13 @@ const BrowserProductStore = {
         key=priorKey;stored=prior;reusedPages++;
       }else{
         key=['products',generation,pos];stored=BrowserPageCodec.record({id:key,__ucProductPage:'v1'},values,'values');
-        await db.transaction('rw',db.productPages,db.meta,async()=>{
+        // Track before the first attempt: a late AbortError can follow a real
+        // commit. Retry only this identical key/value, never catalog publication.
+        created.push(key);
+        await BrowserImportIO.run(db,()=>db.transaction('rw',db.productPages,db.meta,async()=>{
           await StorageCtl.assertCatalogFresh();await db.productPages.put(stored);
-        });
-        created.push(key);newPages++;
+        }),{label:'Запись gzip-страницы товаров '+(pos+1)});
+        newPages++;
       }
       keys.push(key);lastIds.push(values[values.length-1].id);written+=values.length;
       rawBytes+=Number.isSafeInteger(stored.rawBytes)?stored.rawBytes:StorageCtl.recordBytes(values);
@@ -31403,8 +31472,11 @@ const BrowserProductStore = {
         await flush();
       }
       if(written!==rows.length)throw new Error('Число подготовленных gzip-строк не совпадает с каталогом');
-      const next={format:'pages-v1',count:rows.length,pageSize:this.BATCH,keys,lastIds,rawBytes,storedBytes};
-      let committedCatalog;
+      next={format:'pages-v1',count:rows.length,pageSize:this.BATCH,keys,lastIds,rawBytes,storedBytes};
+      // This transaction is deliberately NOT inside BrowserImportIO.run(). Its
+      // commit status can be ambiguous; an identical retry would create a new
+      // revision in memory and could overwrite a concurrent legitimate writer.
+      publicationAttempted=true;
       await db.transaction('rw',db.products,db.products_stage,db.productPages,db.meta,async()=>{
         await StorageCtl.assertCatalogFresh();
         if(!StorageCtl.same(await db.meta.get(this.KEY),baselineRecord))throw new Error('Gzip-поколение товаров изменилось другой вкладкой');
@@ -31417,17 +31489,36 @@ const BrowserProductStore = {
         await db.meta.put({key:'tariffs',value:S.tariffs});
         await db.meta.delete('incomplete');
       });
-      published=true;StorageCtl.acceptCatalog(committedCatalog);
-      S._cacheLastWrite={mode:'paged',count:rows.length,written:rows.length,deleted:0,
-        partial:Array.isArray(options.changedList)&&options.changedList.length>0&&options.changedList.length<rows.length,
-        pages:keys.length,newPages,reusedPages,fastPartial,writeGroups,rawBytes,bytes:storedBytes};
-      // A checkpoint owns the old generation until commit/restore. Outside an
-      // Apply, garbage collection is safe only while no new writer has appeared.
-      if(typeof BrowserApplyCheckpoint==='undefined'||!BrowserApplyCheckpoint.owner)await this.collectGarbage();
-      return true;
+      return await acceptPublication();
     }catch(error){
+      /* A browser may report AbortError after the publication transaction really
+         committed. Confirm BOTH the exact generation and its catalog revision.
+         Only this proof allows success; an unreadable pointer remains a failure. */
+      if(publicationAttempted&&committedCatalog){
+        let confirmed=false;
+        try{
+          confirmed=await BrowserImportIO.run(db,()=>db.transaction('r',db.meta,async()=>{
+            const pointer=await db.meta.get(this.KEY),catalog=await db.meta.get('catalog');
+            return StorageCtl.same(pointer,{key:this.KEY,value:next})&&
+              StorageCtl.same(catalog,{key:'catalog',value:committedCatalog});
+          }),{label:'Проверка публикации gzip-товаров',recovery:true});
+        }catch(verifyError){console.warn('[UC] не удалось подтвердить публикацию gzip-товаров; страницы сохранены',verifyError);}
+        if(confirmed)return await acceptPublication();
+      }
+      /* Read the pointer and delete in ONE transaction. If publication committed
+         despite the exception, every referenced key is kept. If the pointer is
+         unreadable/corrupt, fail closed and retain orphans instead of deleting
+         what may now be the only complete catalog generation. */
       if(!published)for(let i=0;i<created.length;i+=100){
-        try{await db.productPages.bulkDelete(created.slice(i,i+100));}catch(cleanup){console.warn('[UC] очистка неопубликованных gzip-страниц товаров',cleanup);break;}
+        const batch=created.slice(i,i+100);
+        try{
+          await BrowserImportIO.run(db,()=>db.transaction('rw',db.productPages,db.meta,async()=>{
+            const pointer=this.pointerRecord(await db.meta.get(this.KEY));
+            const keep=new Set((pointer?.keys||[]).map(key=>JSON.stringify(key)));
+            const doomed=batch.filter(key=>!keep.has(JSON.stringify(key)));
+            if(doomed.length)await db.productPages.bulkDelete(doomed);
+          }),{label:'Очистка неопубликованных gzip-страниц товаров',recovery:true});
+        }catch(cleanup){console.warn('[UC] очистка неопубликованных gzip-страниц товаров не подтверждена; опубликованные страницы не удаляются',cleanup);break;}
       }
       throw error;
     }
