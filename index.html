@@ -1,4 +1,9 @@
 <!--
+  v12.9.191 — СПАСЕНИЕ ОБЩЕГО ЭКСПОРТА ПОСЛЕ QUOTAEXCEEDEDERROR НА ЗАПИСИ OPFS.
+  Если прямой выбор конечного файла недоступен и временное хранилище переполняется
+  не при создании, а во время CSV/XLSX-записи, сборка один раз повторяется в память
+  и завершается обычным скачиванием. OPFS повторно не вызывается, экономика и строки
+  не пересчитываются. Ошибки выбранного пользователем disk sink не перенаправляются.
   v12.9.185 — ЭКСПОРТ БЕЗ ВРЕМЕННОГО ФАЙЛА В КВОТЕ БРАУЗЕРА. Прямые Ozon CSV/XLSX,
   Ozon-форматы общего окна и «данные без расчётов» используют тот же заранее
   выбранный конечный файл, что общий экспорт: после импорта 120k+ SKU временный
@@ -13748,7 +13753,7 @@ const ROWH = 34, PAGE = 60;
 /* ================== ЕДИНЫЙ РЕЕСТР ЛИМИТОВ (без магических чисел) ==================
    Все пороги производительности/квот собраны здесь; меняются в одном месте. */
 /* v10.4: единая версия приложения (зеркало APP_VERSION в GAS-бэкенде) */
-const APP_VERSION = '12.9.190-duplicate-options-memory';
+const APP_VERSION = '12.9.191-opfs-write-fallback';
 const CONST = {
   WORKER_THRESHOLD: 20000,    // с этого размера filter/sort уходят в Web Worker
   GAS_SYNC_MAX: 20000,        // клиентский предел синхронизации в GAS (лимит 6 мин)
@@ -28793,6 +28798,20 @@ const BrowserExportSpool = {
       async abort(){if(closed)return;closed=true;try{await writer.abort();}catch(e){}}
     };
   },
+  isQuotaError(error){
+    return !!(error&&(error.name==='QuotaExceededError'||/quota|квот|storage.*(?:full|exceed)|exceed.*storage/i.test(String(error.message||error))));
+  },
+  memory(){
+    /* Последний rescue-путь для браузеров без File System Access API: OPFS уже
+       дал QuotaExceededError на write/close, поэтому повторять его бессмысленно.
+       Чанки остаются Blob-частями и скачиваются обычным способом. */
+    const parts=[];
+    return {disk:false,memory:true,
+      async write(blobs){for(const blob of blobs)parts.push(blob);},
+      async finish(type){const blob=new Blob(parts,{type});parts.length=0;return blob;},
+      async abort(){parts.length=0;}
+    };
+  },
   /* Очистка временных файлов выгрузок по запросу пользователя.
      Возвращает освобождённые мегабайты (0 — чистить было нечего). */
   async clearTemp(){
@@ -28828,8 +28847,7 @@ const BrowserExportSpool = {
       name=Date.now()+'-'+crypto.randomUUID()+'.xlsx';handle=await dir.getFileHandle(name,{create:true});writer=await handle.createWritable();
     }catch(e){
       if(dir&&name)try{await dir.removeEntry(name);}catch(ignore){}
-      const parts=[];
-      return {disk:false,async write(blobs){for(const blob of blobs)parts.push(blob);},async finish(type){const blob=new Blob(parts,{type});parts.length=0;return blob;},async abort(){parts.length=0;}};
+      return this.memory();
     }
     const remove=async()=>{try{await dir.removeEntry(name);}catch(e){}};
     return {disk:true,
@@ -47477,11 +47495,17 @@ const Exp = {
       }
     }
     const label = `${isCsv ? 'CSV' : 'XLSX'} · ${fmt(rows.length)} строк × ${cat.length} колонок · одна книга`;
-    await withProgress('Формирование файла', label, async prog => {
+    let memoryFallback=false;
+    const writeWithProgress=()=>withProgress('Формирование файла',label+(memoryFallback?' · повтор без OPFS':''),async prog=>{
+      /* Если File System Access API недоступен, BrowserExportSpool.create()
+         выбирает OPFS. Его квота может закончиться не при создании, а на любом
+         write/close. Тогда один раз повторяем только сборку в memory sink;
+         экономика и сами строки заново не рассчитываются. */
+      const outputTarget=directTarget||(memoryFallback?BrowserExportSpool.memory():null);
       if (isCsv) {
         prog('CSV: сериализация чанками…'); Prog.step(10);
         const name = 'UC_economics_' + mpTag() + '_' + new Date().toISOString().slice(0, 10) + '.csv';
-        const blob = await Exp.csvAsync(cat, rows, prog,undefined,undefined,{utf8:overflowCsv,target:directTarget});
+        const blob = await Exp.csvAsync(cat, rows, prog,undefined,undefined,{utf8:overflowCsv,target:outputTarget});
         Prog.step(92);
         if (directTarget) Toast.ok('Файл сохранён на диск', name + ' — место в браузере при этом не потрачено');
         else Exp.download(blob, name);
@@ -47495,7 +47519,7 @@ const Exp = {
           try { await Exp.streamXlsx(cat, rows, prog, directTarget); Prog.step(96); }
           catch (e) { try { await directTarget.abort(); } catch (_) { } throw e; }
         } else {
-          blob = await Exp.streamXlsx(cat, rows, prog);
+          blob = await Exp.streamXlsx(cat, rows, prog, outputTarget);
           Prog.step(96);
         }
         if (blob) Exp.download(blob, name);
@@ -47523,6 +47547,14 @@ const Exp = {
         }
       } catch (e) { }
     }, { silentError: true });
+    try{await writeWithProgress();}
+    catch(e){
+      if(directTarget||memoryFallback||!BrowserExportSpool.isQuotaError(e))throw e;
+      memoryFallback=true;
+      console.warn('[UC] OPFS переполнен при экспорте; повторяю сборку в памяти:',e);
+      Toast.warn('Временное хранилище переполнено','Повторяю формирование файла в памяти, без OPFS. Не закрывайте вкладку; каталог и расчёты не изменяются.');
+      await writeWithProgress();
+    }
     return true;
   },
 
