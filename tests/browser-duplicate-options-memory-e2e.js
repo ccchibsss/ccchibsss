@@ -102,7 +102,27 @@ const ch = require('@sparticuz/chromium');
         referenceCacheReleased: OzonReference._skCache.size === 0
       };
       const recovered = CsvNameMatcher.stem('фильтры');
-      return { deletion, classifier: { first, second, singleStemCache, sharedStemEntries, piston, exceptionIsolated, ozonPiston, pistonAfterBaseLookup, recovered }, relief };
+
+      // Exercise a real open preview, not just a synthetic lastPlan object.
+      const std = STD_DIMS.find(candidate => {
+        if (!['l', 'w', 'h', 'wt'].some(field => Number(candidate[field]) > 0)) return false;
+        const found = StdDims.match({ name: candidate.c }, false);
+        return found.status === 'match' && found.match === 'exact' && found.std === candidate;
+      });
+      if (!std) throw Error('No unique standard-dimension fixture');
+      const previewRow = { article: 'ACTIVE-PREVIEW', brand: 'Audit', name: std.c, category: 'Без категории', dimensionAnomalyBlocked: true };
+      replaceCatalogRows([previewRow]);
+      AnomalyDetector.found = [{ p: previewRow, _sel: false }];
+      StdDimsApply.open();
+      const activeBefore = StdDimsApply.lastPlan && StdDimsApply.lastPlan.exact.some(entry => entry.p === previewRow) && document.querySelector('#mStdApply').classList.contains('on');
+      MemGuard.level = 0; MemGuard._lastActionAt = 0;
+      MemGuard.relief(2, 'active-preview-audit');
+      const activeReleased = StdDimsApply.lastPlan === null;
+      StdDimsApply.render();
+      const activeRebuilt = StdDimsApply.lastPlan && StdDimsApply.lastPlan.exact.some(entry => entry.p === previewRow);
+      const activePreview = { activeBefore, activeReleased, activeRebuilt, modalOpen: document.querySelector('#mStdApply').classList.contains('on') };
+      document.querySelector('#mStdApply').classList.remove('on');
+      return { deletion, classifier: { first, second, singleStemCache, sharedStemEntries, piston, exceptionIsolated, ozonPiston, pistonAfterBaseLookup, recovered }, relief, activePreview };
     });
 
     assert.deepStrictEqual(result.deletion, {
@@ -117,6 +137,7 @@ const ch = require('@sparticuz/chromium');
       ozonPiston: 'поршн', pistonAfterBaseLookup: 'поршень', recovered: 'фильтр'
     });
     for (const [name, passed] of Object.entries(result.relief)) assert.strictEqual(passed, true, name);
+    assert.deepStrictEqual(result.activePreview, { activeBefore: true, activeReleased: true, activeRebuilt: true, modalOpen: true });
     assert.strictEqual(errors.length, 0, errors.join('\n'));
     console.log(JSON.stringify({ ...result, pageErrors: 0 }));
   } finally {
