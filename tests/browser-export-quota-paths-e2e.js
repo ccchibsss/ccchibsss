@@ -13,6 +13,11 @@ const {chromium:pw}=require('playwright-core'),ch=require('@sparticuz/chromium')
   await page.route('**/*',r=>new URL(r.request().url()).hostname==='127.0.0.1'?r.continue():r.abort());
   await page.goto('http://127.0.0.1:'+server.address().port+'/#export');
   await page.waitForFunction(()=>S._bootReady||S._bootError,null,{timeout:60000});
+  // UI.go('export') schedules Exp.render() 30 ms after boot. Let that initial
+  // render finish before instrumenting the tab click; otherwise its bounded
+  // preview races the measured click and converted is intermittently 20, not 10.
+  await page.waitForFunction(()=>document.querySelector('#expSheets').children.length>0);
+  await page.evaluate(()=>OzonExport.renderInView());
   const n=Number(process.env.E2E_ROWS||250);
   await page.evaluate(n=>{
    if(S._bootError)throw Error(S._bootError);
