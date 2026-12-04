@@ -8648,16 +8648,10 @@ try {
         </div>
         <div class="sp" style="flex:1"></div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-          <button type="button" class="btn ok" id="btnExportOzonCsvDirect" style="font-size:13px;padding:9px 18px;font-weight:700">
-            <i class="fa-solid fa-file-csv"></i> Скачать CSV (UTF-8)
-          </button>
-          <button type="button" class="btn tl" id="btnExportOzonXlsxDirect" style="font-size:13px;padding:9px 18px;font-weight:700">
-            <i class="fa-solid fa-file-excel"></i> Скачать Excel (.xlsx)
+          <button type="button" class="btn ok" id="ozBtnDownload" style="font-size:13px;padding:9px 18px;font-weight:700" title="Единый полный экспорт: все выбранные строки, формат и параметры ниже">
+            <i class="fa-solid fa-cloud-arrow-down"></i> Сформировать полный экспорт
           </button>
           <button class="btn gh sm" id="btnExportOzonCalcDirect" title="Отдельная книга Ozon: формулы прибыли, маржи, безубыточности и рекомендуемой цены" type="button"><i class="fa-solid fa-calculator"></i> Калькулятор Ozon (.xlsx)</button>
-          <button type="button" class="btn gh sm" id="btnExportOzonConfigModal" title="Окно тонких настроек: свой объём выборки, формат, статью НДС, цены, скидку и предпросмотр строк">
-            <i class="fa-solid fa-sliders"></i> Все параметры…
-          </button>
           <button type="button" class="btn gh sm" id="btnOzonSharedSettings"><i class="fa-solid fa-code"></i> Исключения, описание и Liquid</button>
           <button type="button" class="btn gh sm" id="btnOzonAdvisorExport"><i class="fa-solid fa-list-check"></i> Помощник Ozon</button>
         </div>
@@ -8694,6 +8688,22 @@ try {
             </select>
           </div>
           <div>
+            <label class="f" for="ozViewFmt"><b style="color:var(--text)">Формат полного файла</b></label>
+            <select id="ozViewFmt" style="width:100%;background:#1b223c;color:#fff">
+              <option value="csv_utf8" selected>CSV (UTF-8 + BOM, «;»)</option>
+              <option value="csv_cp1251">CSV (Windows-1251, «;»)</option>
+              <option value="xlsx">Excel XLSX (.xlsx)</option>
+            </select>
+          </div>
+          <div>
+            <label class="f" for="ozViewMassSplit"><b style="color:var(--text)">Группировка файлов</b></label>
+            <select id="ozViewMassSplit" style="width:100%;background:#1b223c;color:#fff">
+              <option value="one" selected>Один полный файл — все категории</option>
+              <option value="cat">По категориям Ozon</option>
+              <option value="catsub">По категориям и пути дерева</option>
+            </select>
+          </div>
+          <div>
             <label class="f"><b style="color:var(--text)">4. Ставка НДС *</b></label>
             <select id="ozViewVat" style="width:100%;background:#1b223c;color:#fff">
               <option value="Не облагается" selected>Не облагается (УСН / Автозапчасти)</option>
@@ -8718,6 +8728,7 @@ try {
               <option value="Легковые автомобили" selected>Легковые автомобили</option>
               <option value="Коммерческий транспорт, Легковые автомобили">Легковые + Коммерческий</option>
               <option value="Грузовые автомобили и спецтехника">Грузовые автомобили</option>
+              <option value="Мототехника">Мототехника</option>
             </select>
           </div>
           <div>
@@ -8726,13 +8737,22 @@ try {
               <option value="12 месяцев">12 месяцев</option>
               <option value="6 месяцев">6 месяцев</option>
               <option value="24 месяца">24 месяца</option>
+              <option value="36 месяцев">36 месяцев</option>
               <option value="" selected>Из данных SKU</option>
             </select>
           </div>
-          <div style="display:flex;align-items:center;gap:12px;padding-bottom:6px">
+          <div>
+            <label class="f">Страна · только данные SKU</label>
+            <select id="ozViewCountry" disabled title="Только данные SKU" style="width:100%;background:#1b223c;color:#fff"><option value="" selected>Из данных SKU</option></select>
+          </div>
+          <div style="display:flex;align-items:center;gap:12px;padding-bottom:6px;flex-wrap:wrap">
             <label style="display:flex;gap:7px;align-items:center;cursor:pointer;font-size:12px">
               <input role="switch" class="uc-switch" type="checkbox" id="ozViewFastRev" style="accent-color:var(--teal)">
-              <span><b>Ускоренный сбор отзывов</b> («Да» в шаблоне)</span >
+              <span><b>Ускоренный сбор отзывов</b> («Да» в шаблоне)</span>
+            </label>
+            <label style="display:flex;gap:7px;align-items:center;cursor:pointer;font-size:12px">
+              <input role="switch" class="uc-switch" type="checkbox" id="ozViewInstallment" style="accent-color:var(--teal)">
+              <span>Пометка «Рассрочка 0–0–6»</span>
             </label>
           </div>
         </div>
@@ -8768,6 +8788,16 @@ try {
       <div class="pad" style="padding:0;overflow-x:auto">
         <table class="plain" id="ozViewPreviewTable" style="width:100%;font-size:11.5px"></table>
       </div>
+    </div>
+    <div class="card" style="margin-bottom:14px">
+      <div class="cardtop" style="padding:10px 14px;flex-wrap:wrap;gap:7px">
+        <i class="fa-solid fa-layer-group" style="color:var(--violet)"></i><h3>Сводка групп полного экспорта</h3>
+        <div class="sp" style="flex:1"></div>
+        <button type="button" class="btn sm gh" id="ozViewMassRefresh"><i class="fa-solid fa-rotate"></i> Обновить сводку</button>
+        <button type="button" class="btn sm gh" id="ozViewMassReport"><i class="fa-solid fa-file-csv"></i> Отчёт по группам</button>
+        <button type="button" class="btn sm tl" id="ozViewKwFill" title="Заполнить пустые типы Ozon по названию товара (черновая разметка)"><i class="fa-solid fa-wand-magic-sparkles"></i> Черновой тип по названию</button>
+      </div>
+      <div id="ozViewMassSummary" class="pad" style="max-height:260px;overflow:auto"><span class="hint">Выбран один полный файл. Сводка нужна только при разбиении по категориям или по запросу.</span></div>
     </div>
   </div>
 
@@ -9496,9 +9526,7 @@ try {
       <button type="button" class="btn sm ok" id="btnExportOzonFromModal" style="font-weight:700"><i class="fa-solid fa-file-export"></i> Экспорт OZON (рабочий файл)</button>
     </div>
     <div style="display:flex;gap:9px;align-items:flex-end;flex-wrap:wrap;padding-bottom:11px;border-bottom:1px solid var(--line)">
-      <div><label class="f">Формат</label><select id="expFmt" style="min-width:120px"><option value="xlsx">Excel XLSX (с форматированием)</option><option value="csv">CSV (значения, без форматирования)</option>
-        <option value="ozon_csv">Рабочая выгрузка Ozon (CSV)</option>
-        <option value="ozon_xlsx">Рабочая выгрузка Ozon (Excel XLSX)</option></select></div>
+      <div><label class="f">Формат</label><select id="expFmt" style="min-width:120px"><option value="xlsx">Excel XLSX (с форматированием)</option><option value="csv">CSV (значения, без форматирования)</option></select></div>
       <div id="csvOpts" style="display:none;gap:9px">
         <div><label class="f">Разделитель</label><select id="expDelim" style="min-width:130px"><option value=";">точка с запятой</option><option value=",">запятая</option><option value="&#9;">табуляция</option></select></div>
         <div><label class="f">Кодировка</label><select id="expEnc" style="min-width:130px"><option value="utf8">UTF-8 + BOM</option><option value="cp1251">Windows-1251</option></select></div>
@@ -9688,171 +9716,6 @@ try {
       <div class="sp" style="flex:1"></div>
       <button type="button" class="btn gh" data-close>Отмена</button>
       <button type="button" class="btn ok" id="plBtnApply"><i class="fa-solid fa-cloud-arrow-up"></i> Применить к каталогу (Обновить и добавить)</button>
-    </div>
-  </div>
-</div>
-
-
-<!-- ===== МОДАЛЬНОЕ ОКНО: ЭКСПОРТ ПО ШАБЛОНУ OZON ===== -->
-<div class="modal" id="mExportOzon" role="dialog" aria-modal="true" aria-label="Рабочая выгрузка Ozon">
-  <div class="mbox" style="width:1160px;max-width:96vw">
-    <div class="mhead">
-      <i class="fa-solid fa-cloud-arrow-down" style="color:var(--teal)"></i>
-      <h3>Рабочая выгрузка Ozon <span class="tag" style="background:#13274f;color:#60a5fa;margin-left:8px;font-size:11px">46 полей + 2 справочные колонки · не официальный шаблон</span></h3>
-      <div class="sp" style="flex:1"></div>
-      <span class="hint mono" id="ozCountInfo">Подготовка...</span>
-      <button type="button" class="btn sm gh" data-close><i class="fa-solid fa-xmark"></i></button>
-    </div>
-    <div class="mbody" style="display:flex;flex-direction:column;gap:14px;max-height:78vh;overflow-y:auto">
-      <!-- v12.1: диагностика выборки (сколько SKU и что отсеяно) -->
-      <div id="ozDiag" style="font-size:11.5px;padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:#10121f;display:flex;gap:12px;flex-wrap:wrap;align-items:center"></div>
-      <!-- Блок параметров выгрузки -->
-      <div class="card" style="margin:0;border:1px solid var(--line);background:var(--bg)">
-        <div class="cardtop" style="padding:9px 12px">
-          <i class="fa-solid fa-sliders" style="color:var(--teal)"></i>
-          <b>Параметры выгрузки и формат файла</b>
-        </div>
-        <div class="pad" style="padding:12px;display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px">
-          <div>
-            <label class="f">Объём каталога</label>
-            <select id="ozScope" style="width:100%">
-              <option value="filter" selected>Текущий фильтр таблицы</option>
-              <option value="all">Весь каталог</option>
-              <option value="sel">Только выделенные позиции</option>
-            </select>
-          </div>
-          <div><label class="f" for="ozChzFilter">ЧЗ по списку (справочно)</label><select id="ozChzFilter" style="width:100%"><option value="all">Все</option><option value="yes">Да — совпало</option><option value="no">Нет — не совпало</option><option value="unknown">Проверить</option></select><button type="button" class="btn sm gh" id="ozChzSettings">Настроить список</button></div>
-          <div>
-            <label class="f">Формат файла</label>
-            <select id="ozFmt" style="width:100%">
-              <option value="csv_cp1251">CSV (Windows-1251, «;»; только представимые символы)</option>
-              <option value="csv_utf8" selected>CSV (UTF-8 + BOM, «;»)</option>
-              <option value="xlsx">Excel XLSX (.xlsx)</option>
-            </select>
-          </div>
-          <div>
-            <label class="f">Режим цен продажи</label>
-            <select id="ozPriceMode" style="width:100%">
-              <option value="cost" selected>Себестоимость (= цена без акций)</option>
-              <option value="eff">Текущая цена каталога (price / effPrice)</option>
-              <option value="ozon_calc">Рекомендованная цена OZON (под целевую маржу)</option>
-            </select>
-          </div>
-          <div>
-            <label class="f">Зачёркнутая цена (скидка)</label>
-            <select id="ozDiscountPct" style="width:100%">
-              <option value="0">Не заполнять (пусто)</option>
-              <option value="25">+25% к цене продажи</option>
-              <option value="20">+20% к цене продажи</option>
-              <option value="30" selected>+30% к цене продажи</option>
-              <option value="15">+15% к цене продажи</option>
-            </select>
-          </div>
-        </div>
-      </div>
-
-      <!-- Блок характеристик Ozon -->
-      <div class="card" style="margin:0;border:1px solid var(--line);background:var(--bg)">
-        <div class="cardtop" style="padding:9px 12px">
-          <i class="fa-solid fa-car" style="color:var(--blue)"></i>
-          <b>Характеристики и параметры категории OZON</b>
-          <span class="hint" style="margin-left:8px">Проверка ориентировочная: набор обязательных полей зависит от актуального шаблона</span>
-        </div>
-        <div class="pad" style="padding:12px;display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;align-items:flex-end">
-          <div>
-            <label class="f">Ставка НДС *</label>
-            <select id="ozVat" style="width:100%">
-              <option value="Не облагается" selected>Не облагается</option>
-              <option value="22%">22% (с 2026 года)</option>
-              <option value="10%">10%</option>
-              <option value="7%">7%</option>
-              <option value="5%">5%</option>
-              <option value="0%">0%</option>
-              <option value="20%">20% (до 2026 года)</option>
-            </select>
-          </div>
-          <div>
-            <label class="f">Вид техники *</label>
-            <select id="ozVehicleType" style="width:100%">
-              <option value="Легковые автомобили" selected>Легковые автомобили</option>
-              <option value="Коммерческий транспорт, Легковые автомобили">Легковые + Коммерческий</option>
-              <option value="Грузовые автомобили и спецтехника">Грузовые автомобили</option>
-              <option value="Мототехника">Мототехника</option>
-            </select>
-          </div>
-          <div>
-            <label class="f">ТН ВЭД · данные SKU / справочник</label>
-            <input id="ozTnved" value="" readonly title="Значение SKU или черновая подстановка из справочника по точной паре категории и вида; код необходимо проверить" style="width:100%" placeholder="из SKU / справочника">
-          </div>
-          <div>
-            <label class="f">Гарантия · только данные SKU</label>
-            <select id="ozWarranty" disabled title="Только данные SKU" style="width:100%">
-              <option value="12 месяцев">12 месяцев</option>
-              <option value="6 месяцев">6 месяцев</option>
-              <option value="24 месяца">24 месяца</option>
-              <option value="36 месяцев">36 месяцев</option>
-              <option value="" selected>Из данных SKU</option>
-            </select>
-          </div>
-          <div>
-            <label class="f">Страна · только данные SKU</label>
-            <select id="ozCountry" disabled title="Только данные SKU" style="width:100%">
-              <option value="Россия">Россия</option>
-              <option value="Китай">Китай</option>
-              <option value="Германия">Германия</option>
-              <option value="Южная Корея">Южная Корея</option>
-              <option value="Япония">Япония</option>
-              <option value="" selected>Из данных SKU</option>
-            </select>
-          </div>
-          <div style="display:flex;flex-direction:column;gap:6px">
-            <label style="display:flex;gap:7px;align-items:center;cursor:pointer;font-size:12px">
-              <input role="switch" class="uc-switch" type="checkbox" id="ozFastReviews" style="accent-color:var(--teal)">
-              <span>Ускоренный сбор отзывов</span>
-            </label>
-            <label style="display:flex;gap:7px;align-items:center;cursor:pointer;font-size:12px">
-              <input role="switch" class="uc-switch" type="checkbox" id="ozInstallment" style="accent-color:var(--teal)">
-              <span>Пометка «Рассрочка 0–0–6»</span>
-            </label>
-          </div>
-        </div>
-      </div>
-
-      <!-- Информационная плашка -->
-      <div id="ozStatInfo" class="warnbox" style="display:block;margin:0;border-left:4px solid var(--teal);background:rgba(45,212,191,0.08);color:var(--text);padding:10px 14px">
-        <div style="display:flex;gap:18px;align-items:center;flex-wrap:wrap">
-          <div><i class="fa-solid fa-weight-hanging" style="color:var(--teal)"></i> Автоконвертация веса: <b>кг → граммы (г)</b></div>
-          <div><i class="fa-solid fa-ruler-combined" style="color:var(--blue)"></i> Автоконвертация ОВХ: <b>см → миллиметры (мм)</b></div>
-          <div><i class="fa-solid fa-barcode" style="color:var(--amber)"></i> OEM-номера: <b>формат «; » для ранжирования Ozon</b></div>
-          <div><i class="fa-solid fa-qrcode" style="color:var(--teal)"></i> Маркировка: <b>Да / Нет по Честному знаку</b></div>
-        </div>
-      </div>
-
-      <!-- Предпросмотр строк Ozon -->
-      <div style="overflow-x:auto;max-height:240px;border:1px solid var(--line);border-radius:8px">
-        <table class="plain" id="ozPreviewTable" style="width:100%;font-size:11.5px"></table>
-      </div>
-    </div>
-    <div class="mfoot" style="display:flex;gap:10px;align-items:center;padding:12px 16px;border-top:1px solid var(--line)">
-      <span class="hint mono">Рабочая выгрузка: 46 полей + 2 справочные колонки · проверьте текущий шаблон категории</span>
-      <div class="sp" style="flex:1"></div>
-      <button type="button" class="btn gh" data-close>Отмена</button>
-      <div class="sep" style="margin:11px 0 9px"></div>
-      <label class="f" for="ozMassSplit" style="display:block;margin-bottom:5px"><i class="fa-solid fa-layer-group" style="color:var(--violet)"></i> Рабочая группировка файлов</label>
-      <select id="ozMassSplit" style="width:100%;background:#1b223c;color:#fff">
-        <option value="one">один файл — все категории вместе</option>
-        <option value="cat" selected>по категориям Ozon (файл на категорию)</option>
-        <option value="catsub">по категориям и пути дерева (рабочая группировка)</option>
-      </select>
-      <div class="hint" style="margin-top:4px">Разбивка по категориям — рабочая группировка, а не подтверждение соответствия шаблону. Для каждой категории скачайте актуальный файл в кабинете Ozon.</div>
-      <div id="ozMassSummary" style="margin-top:8px;max-height:230px;overflow:auto;border:1px solid var(--line);border-radius:9px;padding:7px;background:#10142a"></div>
-      <div style="display:flex;gap:7px;margin-top:8px;flex-wrap:wrap">
-        <button type="button" class="btn sm gh" id="ozMassRefresh"><i class="fa-solid fa-rotate"></i> Обновить сводку</button>
-        <button type="button" class="btn sm gh" id="ozMassReport"><i class="fa-solid fa-file-csv"></i> Отчёт по группам</button>
-        <button type="button" class="btn sm tl" id="ozKwFill" title="Заполнить пустые типы Ozon по названию товара (черновая разметка)"><i class="fa-solid fa-wand-magic-sparkles"></i> Черновой тип по названию</button>
-      </div>
-      <div class="sep" style="margin:11px 0 9px"></div>
-      <button type="button" class="btn ok" id="ozBtnDownload"><i class="fa-solid fa-cloud-arrow-down"></i> Сформировать и скачать рабочую выгрузку</button>
     </div>
   </div>
 </div>
@@ -13885,7 +13748,7 @@ const ROWH = 34, PAGE = 60;
 /* ================== ЕДИНЫЙ РЕЕСТР ЛИМИТОВ (без магических чисел) ==================
    Все пороги производительности/квот собраны здесь; меняются в одном месте. */
 /* v10.4: единая версия приложения (зеркало APP_VERSION в GAS-бэкенде) */
-const APP_VERSION = '12.9.188-ozon-preview-isolation';
+const APP_VERSION = '12.9.189-single-ozon-export';
 const CONST = {
   WORKER_THRESHOLD: 20000,    // с этого размера filter/sort уходят в Web Worker
   GAS_SYNC_MAX: 20000,        // клиентский предел синхронизации в GAS (лимит 6 мин)
@@ -39156,10 +39019,9 @@ const ChzTnved = {
   isFiltered(){return this.filter!=='all';},
   setFilter(v) {
     this.filter=Object.prototype.hasOwnProperty.call(this.labels,v)?v:'all';
-    for(const id of ['expChzFilter','ozViewChzFilter','ozChzFilter']){const el=document.getElementById(id);if(el)el.value=this.filter;}
+    for(const id of ['expChzFilter','ozViewChzFilter']){const el=document.getElementById(id);if(el)el.value=this.filter;}
     try{OzonExport.lastValidation=null;}catch(e){}
     try{if(document.getElementById('v-export')?.classList.contains('active'))OzonExport.renderInView();}catch(e){console.warn('[ЧЗ] preview:',e);}
-    try{if(document.getElementById('mExportOzon')?.classList.contains('on'))OzonExport.updatePreview();}catch(e){console.warn('[ЧЗ] modal:',e);}
     try{if(document.getElementById('mExport')?.classList.contains('on'))Exp.renderReadiness(Exp.rows());}catch(e){console.warn('[ЧЗ] export:',e);}
   }
 };
@@ -39173,10 +39035,9 @@ const ChzTnvedUI = {
     const add=document.getElementById('chzTnvedAddBtn'); if(add)add.onclick=()=>this.add();
     const scan=document.getElementById('chzTnvedScan'); if(scan)scan.onclick=()=>this.scan();
     const download=document.getElementById('chzTnvedDownload'); if(download)download.onclick=()=>this.download();
-    for(const id of ['expChzFilter','ozViewChzFilter','ozChzFilter']){const el=document.getElementById(id);if(el)el.onchange=()=>ChzTnved.setFilter(el.value);}
-    for(const id of ['expChzSettings','ozViewChzSettings','ozChzSettings']){const el=document.getElementById(id);if(el)el.onclick=()=>{
+    for(const id of ['expChzFilter','ozViewChzFilter']){const el=document.getElementById(id);if(el)el.onchange=()=>ChzTnved.setFilter(el.value);}
+    for(const id of ['expChzSettings','ozViewChzSettings']){const el=document.getElementById(id);if(el)el.onclick=()=>{
       if(document.getElementById('mExport')?.classList.contains('on'))modal('#mExport',false);
-      if(document.getElementById('mExportOzon')?.classList.contains('on'))modal('#mExportOzon',false);
       UI.go('cats');document.getElementById('chzTnvedCard')?.scrollIntoView({block:'start',behavior:'smooth'});
     };}
     this.renderStatus();
@@ -39185,7 +39046,7 @@ const ChzTnvedUI = {
     const editor=document.getElementById('chzTnvedCodes');
     if(editor && (force || !this.dirty)){editor.value=String(S.settings.chzTnvedList || '');this.dirty=false;}
     this.renderStatus();
-    for(const id of ['expChzFilter','ozViewChzFilter','ozChzFilter']){const el=document.getElementById(id);if(el)el.value=ChzTnved.filter;}
+    for(const id of ['expChzFilter','ozViewChzFilter']){const el=document.getElementById(id);if(el)el.value=ChzTnved.filter;}
   },
   renderStatus(message=''){
     const box=document.getElementById('chzTnvedStatus');if(!box)return;
@@ -40025,27 +39886,24 @@ function syncSharedExclusionControl() {
   const oz = document.getElementById('ozViewExclTxt'); if (oz) oz.checked = on;
 }
 
-/* «Зачёркнутая цена» — один выбор для панели и модального окна, сохраняется. */
+/* «Зачёркнутая цена» — один сохраняемый выбор единой панели. */
 function ozonDiscountPct() {
-  const el = document.querySelector('#ozViewDiscount') || document.querySelector('#ozDiscountPct');
+  const el = document.querySelector('#ozViewDiscount');
   const v = el ? Number(el.value) : NaN;
   if (Number.isFinite(v)) return Math.max(0, Math.min(90, v));
   const s = Number(S.settings && S.settings.ozonDiscountPct);
   return Number.isFinite(s) ? Math.max(0, Math.min(90, s)) : 30;
 }
 function syncOzonDiscountPct() {
+  const el = document.querySelector('#ozViewDiscount'); if (!el) return;
   const stored = Number(S.settings && S.settings.ozonDiscountPct);
   const want = String(Math.max(0, Math.min(90, Number.isFinite(stored) ? stored : 30)));
-  ['#ozViewDiscount', '#ozDiscountPct'].forEach(sel => {
-    const el = document.querySelector(sel); if (!el) return;
-    if ([...el.options].some(o => o.value === want)) el.value = want;
-    if (el.dataset.discountBound) return;
-    el.dataset.discountBound = '1';
-    el.addEventListener('change', () => {
-      S.settings.ozonDiscountPct = Number(el.value) || 0;
-      try { if (typeof UI2 !== 'undefined' && UI2.saveSettings) UI2.saveSettings(); } catch (e) { }
-      syncOzonDiscountPct();
-    });
+  if ([...el.options].some(o => o.value === want)) el.value = want;
+  if (el.dataset.discountBound) return;
+  el.dataset.discountBound = '1';
+  el.addEventListener('change', () => {
+    S.settings.ozonDiscountPct = Number(el.value) || 0;
+    try { if (typeof UI2 !== 'undefined' && UI2.saveSettings) UI2.saveSettings(); } catch (e) { }
   });
 }
 const OZON_WORKING_HEADERS = OZON_TEMPLATE_HEADERS.map((row,i)=>row.concat([
@@ -40168,18 +40026,25 @@ const OzonExport = {
     } catch (e) { }
   },
 
-  /* Открытие модального окна */
+  /* Единственная полная панель Ozon. Все остальные кнопки лишь открывают её,
+     а не запускают параллельный сценарий экспорта. */
   open() {
-    this.updatePreview();
-    modal('#mExportOzon');
+    if(document.getElementById('mExport')?.classList.contains('on'))modal('#mExport',false);
+    UI.go('export');
+    const tab=document.querySelector('[data-etab="ozon"]');
+    if(tab)tab.click();
+    else {
+      const panel=$('#exportPanelOzon');if(panel)panel.style.display='block';
+      this.renderInView();
+    }
   },
 
-  /* Получение опций из встроенной панели на странице #v-export */
-  getViewOptions(format) {
+  /* Единый источник параметров для предпросмотра, CSV/XLSX, отчётов и SQL. */
+  getOptions(format) {
     return {
       scope: $('#ozViewScope')?.value || 'filter',
       _chzRules: ChzTnved.rules(),
-      fmt: format || 'csv_utf8',
+      fmt: format || $('#ozViewFmt')?.value || 'csv_utf8',
       priceMode: $('#ozViewPriceMode')?.value || 'cost',
       discountPct: ozonDiscountPct(),
       vat: $('#ozViewVat')?.value || 'Не облагается',
@@ -40187,8 +40052,9 @@ const OzonExport = {
       tnved: String($('#ozViewTnved')?.value || '').trim(),
       warranty: String($('#ozViewWarranty')?.value || '').trim(),
       country: '',
-      fastReviews: $('#ozViewFastRev')?.checked === true,   /* v12.9.15: платная услуга — только по явному включению */
-      installment: ''
+      fastReviews: $('#ozViewFastRev')?.checked === true,
+      installment: $('#ozViewInstallment')?.checked ? 'Да' : '',
+      split: $('#ozViewMassSplit')?.value || 'one'
     };
   },
 
@@ -40211,7 +40077,7 @@ const OzonExport = {
     const countEl = $('#ozViewCountSku');
     if (countEl) countEl.innerHTML = `${fmt(rows.length)} SKU (из ${fmt(S.rows.length)} всего)`;
 
-    const opts = this.getViewOptions('csv_utf8');
+    const opts = this.getOptions('csv_utf8');
     /* v12.9.11: держим карточку рядом со строкой шаблона — в предпросмотре нужны
        категория и подкатегория Ozon, которых в 46 колонках шаблона нет. */
     const previewPairs = previewRows.map((p, i) => ({ r: this.rowToOzon(p, i, opts), pair:OzonReference.exportPair(p) }));
@@ -40306,25 +40172,6 @@ const OzonExport = {
       OzonExport.lastValidation = null;
       syncSharedExclusionControl();
       OzonExport.renderInView();
-    };
-  },
-
-  /* Получение опций из формы */
-  getOptions() {
-    return {
-      scope: $('#ozScope')?.value || 'filter',
-      _chzRules: ChzTnved.rules(),
-      fmt: $('#ozFmt')?.value || 'csv_utf8',
-      priceMode: $('#ozPriceMode')?.value || 'cost',
-      discountPct: ozonDiscountPct(),
-      vat: $('#ozVat')?.value || 'Не облагается',
-      vehicleType: $('#ozVehicleType')?.value || 'Легковые автомобили',
-      tnved: String($('#ozTnved')?.value || '').trim(),
-      warranty: String($('#ozWarranty')?.value || '').trim(),
-      country: String($('#ozCountry')?.value || '').trim(),
-      fastReviews: $('#ozFastReviews')?.checked === true,
-      installment: $('#ozInstallment')?.checked ? 'Да' : '',
-      split: $('#ozMassSplit')?.value || 'one'
     };
   },
 
@@ -40544,7 +40391,7 @@ const OzonExport = {
       if (box) box.innerHTML = '<span class="hint" style="color:var(--amber)">нет строк для проверки — ' + esc(this.emptyReason(catalogSelectionStats(scope))) + '</span>';
       return null;
     }
-    const opts = this.getViewOptions('csv_utf8');
+    const opts = this.getOptions('csv_utf8');
     const res = OzonTemplate.validate(rows, { tnvedRequired: true, rowFor: (p, i) => {
       const r = this.rowToOzon(p, i, opts);
       return r;
@@ -40577,7 +40424,7 @@ const OzonExport = {
     const res = await this.validateNow(false);
     if (!res) return;
     const scope = $('#ozViewScope')?.value || 'filter';
-    const opts = this.getViewOptions('csv_utf8');
+    const opts = this.getOptions('csv_utf8');
     const rows = this.getRows(scope);
     const out = [['Артикул', 'Бренд', 'Название', 'Категория Ozon', 'Подкатегория Ozon', 'Тип Ozon', 'Цена', 'Вес, г', 'Ошибка', 'Недочёты']];
     rows.forEach((p, i) => {
@@ -40595,85 +40442,6 @@ const OzonExport = {
         new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8' }), 'text/csv;charset=utf-8');
     }
     Toast.ok('Отчёт проверки сформирован', `${rows.length} SKU · ошибок ${fmt(res.withErrors)}`);
-  },
-
-  /* Обновление сводки и предпросмотра */
-  updatePreview() {
-    const request=this._updatePreviewRequest=(this._updatePreviewRequest||0)+1;
-    return this._updatePreview(request).catch(e=>{Toast.err('Подготовка Ozon не выполнена',String(e.message||e));});
-  },
-  async _updatePreview(request) {
-    const scope = $('#ozScope')?.value || 'filter';
-    const rows = this.getRows(scope);
-    await PyEngine.prepareOzonTyping(rows);
-    if(request!==this._updatePreviewRequest)return;
-    const st = catalogSelectionStats(scope);
-    const countEl = $('#ozCountInfo');
-    if (countEl) {
-      countEl.innerHTML = rows.length
-        ? `Будет выгружено: <b style="color:var(--teal)">${fmt(rows.length)} SKU</b> (в каталоге ${fmt(S.rows.length)})`
-        : `<b style="color:#ff9aa5">0 SKU</b> · <span style="font-size:11px">${esc(this.emptyReason(st))}</span>`;
-    }
-    const diag = document.getElementById('ozDiag');
-    if (diag) {
-      const chips = [`<span class="mono" style="color:#93c5fd">в каталоге: ${fmt(st.total)}</span>`];
-      if (scope === 'filter') chips.push(`<span class="mono" style="color:#93c5fd">после фильтра: ${fmt(st.base)}</span>`);
-      if (st.excluded) chips.push(`<span class="mono" style="color:#f7b32b">политика: −${fmt(st.excluded)}</span>`);
-      if (st.hvcExcluded) chips.push(`<span class="mono" style="color:#fb923c">текстовые исключения: −${fmt(st.hvcExcluded)}</span>`);
-      chips.push(`<span class="mono" style="color:${rows.length ? '#5ff0b6' : '#ff9aa5'};font-weight:700">к выгрузке: ${fmt(rows.length)}</span>`);
-      diag.innerHTML = chips.join('') + (rows.length ? '' :
-        `<div style="flex:1 1 100%;display:flex;gap:10px;align-items:center;flex-wrap:wrap;border-top:1px dashed #2a3150;padding-top:7px;margin-top:2px">
-           <i class="fa-solid fa-triangle-exclamation" style="color:#ff9aa5"></i>
-           <span style="font-size:11.5px;color:#ffc9d2">${esc(this.emptyReason(st))}</span>
-           <div style="flex:1"></div>
-           <button type="button" class="btn sm ok" id="ozDiagUseAll" style="font-weight:700">Выгрузить весь каталог (${fmt(st.total)})</button>
-         </div>`);
-      diag.style.display = 'flex';
-      const ua = diag.querySelector('#ozDiagUseAll');
-      if (ua) ua.onclick = () => { const sel = $('#ozScope'); if (sel) sel.value = 'all'; OzonExport.updatePreview(); };
-    }
-
-    const opts = this.getOptions();
-    const previewPairs = rows.slice(0, 5).map((p, i) => ({ r: this.rowToOzon(p, i, opts), pair:OzonReference.exportPair(p) }));
-
-    const t = $('#ozPreviewTable');
-    if (t) {
-      const headHtml = `
-        <thead>
-          <tr>
-            <th>№</th>
-            <th>Артикул*</th>
-            <th>Бренд*</th>
-            <th>Название товара</th>
-            <th>Аннотация</th>
-            <th class="t-r">Цена (без акций)*</th>
-            <th class="t-r">Зачёркнутая цена</th>
-            <th class="t-r">Вес (г)*</th>
-            <th class="t-r">Габариты Д×Ш×В (мм)*</th>
-            <th>OEM-номер</th>
-            <th>Тип OZON</th>
-            <th>Категория / Подкатегория</th>
-          </tr>
-        </thead>
-      `;
-      const bodyHtml = previewPairs.map(({ r, pair }) => `
-        <tr>
-          <td class="mono">${r[0]}</td>
-          <td class="mono"><b>${esc(r[1])}</b></td>
-          <td><b>${esc(r[19])}</b></td>
-          <td class="hint" style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r[2])}</td>
-          <td class="hint" style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(r[30] || '')}">${esc(r[30] || '—')}</td>
-          <td class="t-r mono" style="color:var(--teal);font-weight:600">${r[3]} ₽</td>
-          <td class="t-r mono" style="text-decoration:line-through;color:var(--amber)">${r[4]} ₽</td>
-          <td class="t-r mono">${r[12]} г</td>
-          <td class="t-r mono">${r[15]}×${r[13]}×${r[14]} мм</td>
-          <td class="hint mono" style="max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r[33] || '—')}</td>
-          <td class="hint" style="max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(r[21] || '')}">${esc(r[21] || '—')}</td>
-          <td class="hint" style="max-width:190px">${esc(pair.category || '—')}<br><span style="color:var(--mut)">${esc((pair.path || []).slice(0,-1).join(' › ') || '—')}</span></td>
-        </tr>
-      `).join('');
-      t.innerHTML = headHtml + '<tbody>' + (bodyHtml || '<tr><td colspan="12" class="t-c hint">Нет данных для выгрузки</td></tr>') + '</tbody>';
-    }
   },
 
   /* Формирование CSV */
@@ -40736,7 +40504,7 @@ const OzonExport = {
     if(last>1048576)throw new Error('Превышен лимит строк XLSX; разделите выгрузку');
     opts=Object.assign({},opts,{_chzRules:(opts&&opts._chzRules)||ChzTnved.rules()});
     // SheetJS builds only the tiny, unchanged template/header, never product cells.
-    const template=await this._generateXlsxLegacy([],opts,null);
+    const template=await this._xlsxTemplate();
     this._resetTruncated();
     const yel={bg:'FFFFFF00',bold:true,fg:'FF000000'},headers=this.HEADERS.map((r,i)=>[...r,i===hdr-1?'ТН ВЭД: автоподстановка':'']);
     let raw=new Uint8Array(await template.arrayBuffer());
@@ -40792,136 +40560,17 @@ const OzonExport = {
       await flush();return await sink.finish('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     }catch(e){zip.terminate();chunks.length=0;await sink.abort();throw e;}
   },
-  async _generateXlsxLegacy(rows, opts, prog) {
-    await PyEngine.prepareOzonTyping(rows);
-    opts=Object.assign({},opts,{_chzRules:(opts && opts._chzRules) || ChzTnved.rules()});
-    if (prog) prog('Ozon XLSX: построение листа по шаблону…');
-    this._resetTruncated();
-    /* v12.2: заголовки тоже чистим от недопустимых символов */
-    const allData = this.HEADERS.map(r => r.map(c => clampCellText(c, XLSX_CELL_MAX)));
-    const CHUNK = 4000;
-    for (let i = 0; i < rows.length; i += CHUNK) {
-      const end = Math.min(i + CHUNK, rows.length);
-      if (prog) prog(`Ozon XLSX: строки ${fmt(i + 1)}–${fmt(end)} из ${fmt(rows.length)}…`);
-      for (let j = i; j < end; j++) {
-        // Не пропускаем карточки молча: все строки проходят одинаковую очистку.
-        allData.push(this._xlsxNumericRow(this.rowToOzon(rows[j], j, opts)));
-      }
-      await Exp._yield();
-    }
-
-    /* v12.9.68: служебная колонка AY — маркер автоподстановки ТН ВЭД для
-       жёлтой заливки (сама колонка в шаблон Ozon не входит). */
-    try {
-      const hdrN = OzonExport.HEADERS.length;
-      for (let j = 0; j < hdrN; j++) allData[j].push(j === hdrN - 1 ? 'ТН ВЭД: автоподстановка' : '');
-      for (let j = 0; j < rows.length; j++) allData[hdrN + j].push(CategoryTnved.isCurrentAuto(rows[j]) ? 'АВТО — проверьте код' : '');
-    } catch (e) { }
-    /* v12.9.68: стандартные ОВХ при выгрузке — жёлтая заливка. */
-    const stdRows = [];
-    try {
-      for (let j = 0; j < rows.length; j++) {
-        const ed = typeof exportDimsFor === 'function' ? exportDimsFor(rows[j]) : null;
-        if (ed && ed.stdFields && ed.stdFields.length) stdRows.push([j, ed.stdFields]);
-      }
-    } catch (e) { }
-    const ws = XLSX.utils.aoa_to_sheet(allData);
-    try {
-      const hdrRows = OzonExport.HEADERS.length;
-      for (const [j, fields] of stdRows) {
-        const cols = [];
-        if (fields.includes('weight')) cols.push(12);
-        if (fields.some(k => k !== 'weight')) cols.push(13, 14, 15);
-        for (const c of cols) {
-          const ref = XLSX.utils.encode_cell({ r: hdrRows + j, c });
-          if (ws[ref]) ws[ref].s = { fill: { patternType: 'solid', fgColor: { rgb: 'FFFFFF00' } }, font: { bold: true, color: { rgb: 'FF000000' } } };
-        }
-      }
-    } catch (e) { }
-    ws['!cols'] = [
-      { wch: 5 },  // №
-      { wch: 18 }, // Артикул*
-      { wch: 35 }, // Название товара
-      { wch: 18 }, // Предельная цена
-      { wch: 18 }, // Зачёркнутая цена
-      { wch: 15 }, // НДС
-      { wch: 12 }, // Рассрочка
-      { wch: 16 }, // Ускоренный сбор отзывов
-      { wch: 16 }, // Сбор первых отзывов
-      { wch: 14 }, // SKU
-      { wch: 18 }, // Штрихкод
-      { wch: 16 }, // ТН ВЭД
-      { wch: 14 }, // Вес в упаковке, г*
-      { wch: 14 }, // Ширина упаковки, мм*
-      { wch: 14 }, // Высота упаковки, мм*
-      { wch: 14 }, // Длина упаковки, мм*
-      { wch: 25 }, // Ссылка главное фото
-      { wch: 25 }, // Ссылки доп фото
-      { wch: 16 }, // Артикул фото
-      { wch: 20 }, // Бренд*
-      { wch: 20 }, // Партномер
-      { wch: 25 }, // Тип*
-      { wch: 25 }, // Название модели*
-      { wch: 15 }, // Нужен код маркировки*
-      { wch: 15 }, // Кол-во в упаковке
-      { wch: 14 }, // Вес товара, г
-      { wch: 15 }, // Класс опасности
-      { wch: 12 }, // УЕИ
-      { wch: 15 }, // Мин кол-во оптом
-      { wch: 20 }, // Хештеги
-      { wch: 35 }, // Аннотация
-      { wch: 18 }, // Rich контент
-      { wch: 20 }, // Похожие товары
-      { wch: 25 }, // OEM-номер
-      { wch: 25 }, // Альтернативные артикулы
-      { wch: 12 }, // Количество, штук
-      { wch: 15 }, // Внутренний диаметр
-      { wch: 18 }, // Материал
-      { wch: 22 }, // Вид техники
-      { wch: 15 }, // Цвет товара
-      { wch: 15 }, // Гарантия
-      { wch: 18 }, // Страна
-      { wch: 25 }, // Комплектация
-      { wch: 15 }, // Заводские упаковки
-      { wch: 12 }, // Ошибка
-      { wch: 12 }, // Недочёты
-      { wch: 24 }, // ЧЗ по пользовательскому списку; не поле шаблона Ozon
-      { wch: 34 }, // ОВХ из стандартных весогабаритов; не поле шаблона Ozon
-      { wch: 22 }  // ТН ВЭД: автоподстановка; не поле шаблона Ozon
-    ];
-
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Шаблон');
-    let buf;
-    try {
-      buf = XLSX.write(wb, { bookType: 'xlsx', type: 'array', cellStyles: true });
-    } catch (e) {
-      /* Если SheetJS всё-таки отказался — повторяем на «жёстко обрезанных» данных:
-         так пользователь получит файл, а не ошибку Text length. */
-      const safe = allData.map(r => r.map(c => typeof c === 'string' ? clampCellText(c, XLSX_CELL_MAX) : c));
-      const ws2 = XLSX.utils.aoa_to_sheet(safe);
-      ws2['!cols'] = ws['!cols'];
-      const wb2 = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb2, ws2, 'Шаблон');
-      buf = XLSX.write(wb2, { bookType: 'xlsx', type: 'array' });
-      if (!OzonExport._truncated.other) OzonExport._truncated.other = 1;
-    }
-    /* v12.9.68: SheetJS CE не пишет стили ячеек — жёлтую заливку для стандартных
-       ОВХ (колонки M:P, маркер AX) и автоподстановки ТН ВЭД (колонка L, маркер AY)
-       добавляем условным форматированием через патч OOXML (dxf). */
-    try {
-      const hdr = OzonExport.HEADERS.length, lastRow = allData.length;
-      if (lastRow > hdr && typeof Exp !== 'undefined' && Exp._patchSimpleXlsx) {
-        const yel = { bg: 'FFFFFF00', bold: true, fg: 'FF000000' };
-        buf = Exp._patchSimpleXlsx(new Uint8Array(buf), [{ name: 'Шаблон', aoa: allData, conditionalFormatting: [
-          { range: `M${hdr + 1}:P${lastRow}`, type: 'expression', formula: `$AX${hdr + 1}<>""`, style: yel },
-          { range: `AX${hdr + 1}:AX${lastRow}`, type: 'containsText', text: 'СТАНДАРТ', style: yel },
-          { range: `L${hdr + 1}:L${lastRow}`, type: 'expression', formula: `$AY${hdr + 1}<>""`, style: yel },
-          { range: `AY${hdr + 1}:AY${lastRow}`, type: 'containsText', text: 'АВТО', style: yel }
-        ] }]);
-      }
-    } catch (e) { console.warn('[UC] std dims xlsx marking:', e); }
-    return new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  /* Шаблон содержит только заголовки и ширины. Товарные строки пишет единственный
+     потоковый generateXlsx; второго полнобуферного XLSX writer больше нет. */
+  _xlsxTemplate() {
+    if(typeof XLSX==='undefined'||!XLSX.utils)throw new Error('Встроенный XLSX-модуль недоступен');
+    const hdr=this.HEADERS.length;
+    const aoa=this.HEADERS.map((row,i)=>row.map(c=>clampCellText(c,XLSX_CELL_MAX)).concat(i===hdr-1?'ТН ВЭД: автоподстановка':''));
+    const ws=XLSX.utils.aoa_to_sheet(aoa);
+    const widths=[5,18,35,18,18,15,12,16,16,14,18,16,14,14,14,14,25,25,16,20,20,25,25,15,15,14,15,12,15,20,35,18,20,25,25,12,15,18,22,15,15,18,25,15,12,12,24,34,22];
+    ws['!cols']=widths.map(wch=>({wch}));
+    const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Шаблон');
+    return new Blob([XLSX.write(wb,{bookType:'xlsx',type:'array',cellStyles:true})],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
   },
 
   /* v12.9.81: калькулятор на единицу товара в два листа. «Калькулятор» —
@@ -41146,7 +40795,6 @@ const OzonExport = {
         }
         if (!directDirectory) await new Promise(r => setTimeout(r, 450));   /* зазор для обычных скачиваний */
       }
-      modal('#mExportOzon', false);
       Toast.ok('Массовая выгрузка готова',
         `${done} файлов · ${fmt(rows.length)} SKU · режим: ${mode === 'catsub' ? 'категории + подкатегории' : 'категории'}. ` +
         (directDirectory ? 'Файлы записаны в выбранную папку; квота браузера не использована.' : 'Файлы в папке «Загрузки».'));
@@ -41179,11 +40827,12 @@ const OzonExport = {
 
   /* Таблица сводки в панели Ozon */
   renderMassSummary() {
-    const box = $('#ozMassSummary'); if (!box) return;
+    const box = $('#ozViewMassSummary'); if (!box) return;
     const opts = this.getOptions();
+    if(opts.split==='one'){box.innerHTML='<span class="hint">Выбран один полный файл. Сводка нужна только при разбиении по категориям или по запросу.</span>';return;}
     const rows = this.getRows(opts.scope);
     if (!rows.length) { box.innerHTML = '<span class="hint">нет строк для сводки</span>'; return; }
-    const mode = ($('#ozMassSplit') && $('#ozMassSplit').value) || 'catsub';
+    const mode = opts.split === 'catsub' ? 'catsub' : 'cat';
     const sum = this.massSummary(rows, mode);
     const typeCount = g => new Set(g.rows.map(p => OzonReference.exportPair(p).type || '—')).size;
     box.innerHTML = `<table class="plain" style="width:100%;font-size:11.5px">
@@ -41244,11 +40893,11 @@ const OzonExport = {
     const pick = this.resolveRows(opts.scope);
     const rows = pick.rows;
     if (pick.fallback) {
-      const sel = $('#ozScope'); if (sel) sel.value = 'all';
+      const sel = $('#ozViewScope'); if (sel) sel.value = 'all';
       opts.scope = 'all';
       Toast.warn('Фильтр не дал строк — выгружен весь каталог',
         this.emptyReason(pick.stats) + ` Выгружается весь каталог: ${fmt(rows.length)} SKU.`);
-      this.updatePreview();
+      this.renderInView();
     }
     if (!rows.length) {
       Toast.warn('Нет строк для выгрузки', this.emptyReason(pick.stats));
@@ -41272,7 +40921,6 @@ const OzonExport = {
 
       if (directTarget) Toast.ok('Файл сохранён на диск', fileName + ' — место в браузере при этом не потрачено');
       else Exp.download(blob, fileName);
-      modal('#mExportOzon', false);
       const note = OzonExport._truncatedNote();
       const sourceNote = OzonExport._sourceNote();
       if (note || sourceNote) Toast.warn('Экспорт OZON готов — проверьте данные', `Файл «${fileName}» · ${fmt(rows.length)} SKU. ${[note, sourceNote].filter(Boolean).join(' ')}`);
@@ -41281,64 +40929,16 @@ const OzonExport = {
     });
   },
 
-  /* Прямые кнопки встроенной панели: тот же disk-first путь, что и у модального
-     экспорта. Не дублируем скачивание после записи в выбранный файл. */
-  async runViewDirect(format) {
-    const isXlsx = format === 'xlsx';
-    const opts = this.getViewOptions(isXlsx ? 'xlsx' : 'csv_utf8');
-    const now = new Date(), pad = n => String(n).padStart(2, '0');
-    const fn = `Ozon_рабочая_выгрузка_${pad(now.getDate())}.${pad(now.getMonth()+1)}.${now.getFullYear()}.${isXlsx ? 'xlsx' : 'csv'}`;
-    let directTarget = null;
-    try {
-      if (PyEngine.processingMode() === 'browser') {
-        const choice = await BrowserExportSpool.chooseDisk(fn);
-        if (choice.cancelled) return false;
-        directTarget = choice.target;
-      }
-      if (PyEngine.processingMode() !== 'browser' && await PyEngine.processingAvailable()) {
-        const pick0 = this.resolveRows(opts.scope);
-        if (!pick0.rows.length) { Toast.warn('Нет строк для выгрузки', this.emptyReason(pick0.stats)); return false; }
-        await PyEngine.exportOzon(isXlsx ? 'xlsx' : 'csv', pick0.rows.map(p => ({ article: p.article, brand: p.brand || '' })));
-        return true;
-      }
-      const pick = this.resolveRows(opts.scope), rows = pick.rows;
-      if (pick.fallback) Toast.warn('Фильтр не дал строк — выгружен весь каталог', this.emptyReason(pick.stats) + ` Выгружается весь каталог: ${fmt(rows.length)} SKU.`);
-      if (!rows.length) { Toast.warn('Нет строк для выгрузки', this.emptyReason(pick.stats)); return false; }
-      const label = isXlsx ? 'XLSX' : 'CSV';
-      return await exportGuard('Экспорт в OZON ' + label, () => withProgress('Экспорт в OZON ' + label, `${fmt(rows.length)} SKU · 46 полей + 2 справочные колонки…`, async prog => {
-        const blob = isXlsx ? await this.generateXlsx(rows, opts, prog, directTarget) : await this.generateCsv(rows, opts, prog, directTarget);
-        if (directTarget) Toast.ok('Файл сохранён на диск', fn + ' — место в браузере при этом не потрачено');
-        else Exp.download(blob, fn);
-        const note = this._truncatedNote();
-        if (note) Toast.warn('Экспорт OZON готов (текст обрезан)', `Файл «${fn}» · ${fmt(rows.length)} SKU. ${note}`);
-        else Toast.ok('Экспорт OZON готов', `Файл «${fn}» сформирован (${fmt(rows.length)} SKU)`);
-        return true;
-      }));
-    } finally {
-      if (directTarget) try { await directTarget.abort(); } catch (e) { }
-    }
-  },
-
-  /* Привязка обработчиков */
+  /* Привязка обработчиков единственной полной панели. */
   bind() {
     const bindBtn = (id, fn) => { const el = $(id); if (el) el.onclick = fn; };
-    bindBtn('#btnExportOzon', async () => { // v12.9.121: движок встроен в существующую кнопку
-      warnIfLowStorage('экспорта');
-      if (await PyEngine.processingAvailable()) PyEngine.exportOzon(); else OzonExport.open();
-    });
-    bindBtn('#btnExportOzonTop', () => OzonExport.open());
-    bindBtn('#btnExportOzonCard', () => OzonExport.open());
+    bindBtn('#btnExportOzon', () => { warnIfLowStorage('экспорта'); OzonExport.open(); });
+    ['#btnExportOzonTop','#btnExportOzonCard','#btnTopOzon'].forEach(id=>bindBtn(id,()=>OzonExport.open()));
     bindBtn('#btnExportOzonFromModal', () => { modal('#mExport', false); OzonExport.open(); });
-    bindBtn('#btnTopOzon', () => OzonExport.open());
-    
-    // Прямые кнопки скачивания в разделе #v-export
-    bindBtn('#btnExportOzonCsvDirect', () => OzonExport.runViewDirect('csv'));
-
-    bindBtn('#btnExportOzonXlsxDirect', () => OzonExport.runViewDirect('xlsx'));
-
+    bindBtn('#ozBtnDownload', () => OzonExport.run());
 
     bindBtn('#btnExportOzonCalcDirect', async () => {
-      const opts = OzonExport.getViewOptions('xlsx');
+      const opts = OzonExport.getOptions('xlsx');
       const pick = OzonExport.resolveRows(opts.scope); let rows = pick.rows;
       if (pick.fallback) Toast.warn('Фильтр не дал строк — калькулятор для всего каталога', OzonExport.emptyReason(pick.stats));
       if (!rows.length) return Toast.warn('Нет строк для калькулятора', OzonExport.emptyReason(pick.stats));
@@ -41356,65 +40956,38 @@ const OzonExport = {
       }));
     });
 
-    bindBtn('#btnExportOzonConfigModal', () => OzonExport.open());
     bindBtn('#btnOzonSharedSettings', () => document.getElementById('exportSharedSettings')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
-
-    // Переключение табов в разделе #v-export
     $$('#exportViewTabs button').forEach(btn => {
       btn.onclick = () => {
         $$('#exportViewTabs button').forEach(b => b.classList.remove('on'));
         btn.classList.add('on');
         const tab = btn.dataset.etab;
-        const pOz = $('#exportPanelOzon');
-        const pGen = $('#exportPanelGeneral');
-        const pData = $('#exportPanelData');
+        const pOz = $('#exportPanelOzon'), pGen = $('#exportPanelGeneral'), pData = $('#exportPanelData');
         if(pData)pData.style.display=tab==='data'?'block':'none';
-        if (tab === 'ozon') {
-          if (pOz) pOz.style.display = 'block';
-          if (pGen) pGen.style.display = 'none';
-          OzonExport.renderInView();
-        } else {
-          if (pOz) pOz.style.display = 'none';
-          if (pGen) pGen.style.display = tab==='general'?'block':'none';
-        }
+        if(pOz)pOz.style.display=tab==='ozon'?'block':'none';
+        if(pGen)pGen.style.display=tab==='general'?'block':'none';
+        if(tab==='ozon')OzonExport.renderInView();
       };
     });
 
-    // Реактивность параметров встроенной панели Ozon
-    ['#ozViewScope', '#ozViewPriceMode', '#ozViewDiscount', '#ozViewVat', '#ozViewVehicle', '#ozViewWarranty'].forEach(sel => {
-      const el = $(sel);
-      if (el) el.onchange = () => OzonExport.renderInView();
+    ['#ozViewScope','#ozViewFmt','#ozViewPriceMode','#ozViewDiscount','#ozViewVat',
+      '#ozViewVehicle','#ozViewWarranty','#ozViewFastRev','#ozViewInstallment'].forEach(sel => {
+      const el = $(sel); if (el) el.onchange = () => OzonExport.renderInView();
     });
-    const fRev = $('#ozViewFastRev');
-    if (fRev) fRev.onchange = () => OzonExport.renderInView();
-    bindBtn('#btnExportOzonTop', () => { UI.go('export'); const ozBtn = $('[data-etab="ozon"]'); if (ozBtn) ozBtn.click(); });
-    bindBtn('#btnExportOzonCard', () => { UI.go('export'); const ozBtn = $('[data-etab="ozon"]'); if (ozBtn) ozBtn.click(); });
-    bindBtn('#btnTopOzon', () => { UI.go('export'); const ozBtn = $('[data-etab="ozon"]'); if (ozBtn) ozBtn.click(); });
-        bindBtn('#ozBtnDownload', () => OzonExport.run());
-        bindBtn('#ozMassRefresh', () => { OzonExport.renderMassSummary(); Toast.info('Сводка обновлена', 'группы по категориям и подкатегориям'); });
-        bindBtn('#ozKwFill', () => {
-          if (typeof OzonAuto === 'undefined') return Toast.err('Модуль не загружен', 'OzonAuto недоступен');
-          const rows = OzonExport.getRows(OzonExport.getOptions().scope);
-          const st = OzonAuto.apply(rows, {});
-          bumpVersion(); if (typeof persistSoon === 'function') persistSoon();
-          OzonExport.refreshIfVisible(); OzonExport.renderMassSummary();
-          Toast.ok('Черновая типизация выполнена', `заполнено ${fmt(st.filled)} из ${fmt(st.total)} · без совпадений ${fmt(st.none)}`);
-        });
-        bindBtn('#ozMassReport', () => OzonExport.massReport());
-        const msp = $('#ozMassSplit');
-        if (msp) msp.onchange = () => OzonExport.renderMassSummary();
-
-    ['#ozScope', '#ozFmt', '#ozPriceMode', '#ozDiscountPct', '#ozVat', '#ozVehicleType', '#ozWarranty', '#ozCountry'].forEach(sel => {
-      const el = $(sel);
-      if (el) el.onchange = () => OzonExport.updatePreview();
+    bindBtn('#ozViewMassRefresh', () => { OzonExport.renderMassSummary(); Toast.info('Сводка обновлена', 'группы по категориям и подкатегориям'); });
+    bindBtn('#ozViewMassReport', () => OzonExport.massReport());
+    bindBtn('#ozViewKwFill', () => {
+      if (typeof OzonAuto === 'undefined') return Toast.err('Модуль не загружен', 'OzonAuto недоступен');
+      const rows = OzonExport.getRows(OzonExport.getOptions().scope);
+      const st = OzonAuto.apply(rows, {});
+      bumpVersion(); if (typeof persistSoon === 'function') persistSoon();
+      OzonExport.refreshIfVisible(); OzonExport.renderMassSummary();
+      Toast.ok('Черновая типизация выполнена', `заполнено ${fmt(st.filled)} из ${fmt(st.total)} · без совпадений ${fmt(st.none)}`);
     });
-
-    const fastRev = $('#ozFastReviews');
-    if (fastRev) fastRev.onchange = () => OzonExport.updatePreview();
-
-    const inst = $('#ozInstallment');
-    if (inst) inst.onchange = () => OzonExport.updatePreview();
+    const split=$('#ozViewMassSplit');
+    if(split)split.onchange=()=>{OzonExport.renderMassSummary();OzonExport.renderInView();};
   }
+
 };
 
 
@@ -45964,7 +45537,7 @@ const OzonReference = {
     }catch(e){await archive.abort();throw e;}
   },
   async report() {
-    const opts=OzonExport.getViewOptions('xlsx'), rows=OzonExport.getRows(opts.scope);
+    const opts=OzonExport.getOptions('xlsx'), rows=OzonExport.getRows(opts.scope);
     if (!rows.length) return Toast.warn('Нет SKU для отчёта','Выберите объём каталога для выгрузки.');
     await withProgress('Отчёт категорий Ozon', `${fmt(rows.length)} SKU`, async prog => {
       const b=await this.reportBlob(rows,prog);
@@ -47728,11 +47301,9 @@ const Exp = {
        режиме CSV и XLSX теперь используют один заранее открытый disk sink. */
     let directTarget = null;
     const requestedFormat = $('#expFmt') ? $('#expFmt').value : 'xlsx';
-    const initialFormat = requestedFormat === 'csv' || requestedFormat === 'ozon_csv' ? 'csv' : 'xlsx';
+    const initialFormat = requestedFormat === 'csv' ? 'csv' : 'xlsx';
     if (PyEngine.processingMode() === 'browser' && window.isSecureContext && typeof window.showSaveFilePicker === 'function') {
-      const name = requestedFormat === 'ozon_csv' || requestedFormat === 'ozon_xlsx'
-        ? 'Ozon_рабочая_выгрузка_' + new Date().toISOString().slice(0, 10) + '.' + initialFormat
-        : (initialFormat === 'csv' ? 'UC_economics_' : 'UC_unit_economics_') + mpTag() + '_' + new Date().toISOString().slice(0, 10) + '.' + initialFormat;
+      const name = (initialFormat === 'csv' ? 'UC_economics_' : 'UC_unit_economics_') + mpTag() + '_' + new Date().toISOString().slice(0, 10) + '.' + initialFormat;
       try {
         const handle = await window.showSaveFilePicker({ suggestedName: name });
         directTarget = await BrowserExportSpool.openDisk(handle);
@@ -47782,11 +47353,7 @@ const Exp = {
           if (!rowsE.length) { Toast.warn('Нет данных', _reason + ' В каталоге ' + fmt(S.rows.length) + ' SKU — данные на месте, пуста только выборка.'); return; }
         }
         const arts = rowsE.map(p => ({ article: p.article, brand: p.brand || '' }));
-        if (fmtChoice === 'ozon_csv' || fmtChoice === 'ozon_xlsx') {
-          await PyEngine.exportOzon(fmtChoice === 'ozon_xlsx' ? 'xlsx' : 'csv', arts);
-        } else {
-          await PyEngine.exportCatalogFormat(fmtChoice === 'csv' ? 'csv' : 'xlsx', arts);
-        }
+        await PyEngine.exportCatalogFormat(fmtChoice === 'csv' ? 'csv' : 'xlsx', arts);
         try { modal('#mExport', false); } catch (e) { }
         return true;
       }
@@ -47844,37 +47411,6 @@ const Exp = {
     const needsEconomics=cat.some(c=>c.g==='calc'||c.g==='ana'||c.xl);
     if (S._econPending&&needsEconomics) { await ensureEconomicsFor(rows); rows = refreshRowRefs(rows); }
         const fmtChoice = $('#expFmt').value;
-    if (fmtChoice === 'ozon_csv' || fmtChoice === 'ozon_xlsx') {
-      if (!activeMps.has('OZON')) return Toast.warn('Ozon исключён из выгрузки', 'Включите галочку «Ozon» в блоке «Маркетплейсы в выгрузке» или выберите общий формат XLSX/CSV.');
-      const isXlsx = fmtChoice === 'ozon_xlsx';
-      const ozOpts = Object.assign(OzonExport.getOptions(), {
-        fmt: isXlsx ? 'xlsx' : 'csv_utf8',
-        scope: $('#expScope')?.value || 'filter'
-      });
-      const ozRows = forceRows ? rows.filter(p => (S.settings.showExcluded || !p.excluded) &&
-        (S.settings.exportExclusions === false || !HVC.excludedByName(p))) : OzonExport.getRows(ozOpts.scope);
-      if (!ozRows.length) return Toast.warn('Нет строк для выгрузки', OzonExport.emptyReason(catalogSelectionStats(ozOpts.scope)));
-      const now = new Date();
-      const pad = n => String(n).padStart(2, '0');
-      const dateStr = `${pad(now.getDate())}.${pad(now.getMonth() + 1)}.${now.getFullYear()}`;
-      const fileName = `Запчасти для легковых автомобилей_${dateStr}.${isXlsx ? 'xlsx' : 'csv'}`;
-
-      await withProgress('Экспорт в OZON', `${fmt(ozRows.length)} SKU · рабочий файл; шаблон проверьте в кабинете…`, async prog => {
-        let blob;
-        if (isXlsx) {
-          blob = await OzonExport.generateXlsx(ozRows, ozOpts, prog, directTarget);
-        } else {
-          blob = await OzonExport.generateCsv(ozRows, ozOpts, prog, directTarget);
-        }
-        if (directTarget) Toast.ok('Файл сохранён на диск', fileName + ' — место в браузере при этом не потрачено');
-        else Exp.download(blob, fileName);
-        await Exp._releaseAfterExport();
-        const sourceNote = OzonExport._sourceNote();
-        if (sourceNote) Toast.warn('Экспорт OZON готов — есть пустые атрибуты', `Файл «${fileName}» · ${fmt(ozRows.length)} SKU. ${sourceNote}`);
-        else Toast.ok('Экспорт OZON готов', `Файл «${fileName}» сформирован (${fmt(ozRows.length)} SKU)`);
-      });
-      return true;
-    }
     let isCsv = fmtChoice === 'csv',overflowCsv=false;
     if(!isCsv){
       const overflow=await Exp.xlsxTextOverflow(cat,rows);
@@ -53974,9 +53510,6 @@ function bindAll() {
   on('#btnBrowserSources', 'onclick', () => BrowserImportSources.show().catch(e=>Toast.err('Источники',storageErrorText(e))));
   on('#btnImport', 'onclick', () => Import.pick());
   on('#btnPriceListUpsert', 'onclick', () => PriceListManager.pickFile());
-  on('#btnExportOzon', 'onclick', () => OzonExport.open());
-  on('#btnExportOzonTop', 'onclick', () => OzonExport.open());
-  on('#btnTopOzon', 'onclick', () => OzonExport.open());
     on('#btnDemoImport', 'onclick', () => Import.demo());
   const runDataExportFormat=async format=>{
     if($('#dataExportRun').disabled)return;
