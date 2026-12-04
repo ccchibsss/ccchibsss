@@ -27,8 +27,10 @@ jobs:
       - name: Тесты приложения (без зависимостей)
         run: |
           node tests/run-tests.js
+          node tests/duplicate-options-memory-client.js
           node tests/console-log-regressions-client.js
           node tests/export-run-destination-client.js
+          node tests/export-xlsx-overflow-client.js
           node tests/volatile-storage-client.js
           node tests/sql-memory-client.js
           node tests/sql-memory-guards-client.js
@@ -90,6 +92,7 @@ jobs:
           export NODE_PATH=.arena/browser-tests/node_modules
           npm install --prefix .arena/browser-tests playwright-core@1.58.2 @sparticuz/chromium@143.0.4 --no-save --no-audit --no-fund
           smoke node tests/browser-worker-memory-e2e.js
+          smoke node tests/browser-duplicate-options-memory-e2e.js
           smoke node tests/browser-ozon-stream-xlsx-e2e.js
           smoke env E2E_ROWS=20000 node tests/browser-io-memory-e2e.js
           smoke node tests/browser-sql-paged-import-e2e.js
@@ -107,6 +110,7 @@ jobs:
           smoke node tests/browser-anomaly-bulk-edit-e2e.js
           smoke node tests/browser-ozon-standard-dims-e2e.js
           smoke node tests/browser-export-e2e.js
+          smoke node tests/browser-export-memory-reuse-e2e.js
           smoke node tests/browser-export-quota-paths-e2e.js
           smoke node tests/browser-import-date-cells-e2e.js
           smoke env E2E_ROWS=1000 node tests/browser-import-e2e.js

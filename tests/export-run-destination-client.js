@@ -3,7 +3,7 @@
 const fs=require('fs'),vm=require('vm'),assert=require('assert');
 const html=fs.readFileSync(__dirname+'/../index.html','utf8');
 const start=html.indexOf('  async run(forceRows) {',html.indexOf('const Exp = {'));
-const end=html.indexOf('  /* v12.9.87:',start);assert(start>0&&end>start);
+const end=html.indexOf('  async _releaseAfterExport()',start);assert(start>0&&end>start);
 const source=html.slice(start,end);
 (async()=>{
  let format='xlsx',mode='browser',order=[],aborts=0,builds=0,pickerOptions;

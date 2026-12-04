@@ -11,7 +11,7 @@ const app = scripts[scripts.length - 1];
 // v12.9.171: единственная строгая проверка версии. Раньше каждая проверка
 // перечисляла «или старая, или новая» строку — такая проверка проходит и на
 // необновлённой сборке, то есть ничего не гарантирует.
-const VERSION_OK = /const APP_VERSION = '12\.9\.185-export-direct-target';/.test(app);
+const VERSION_OK = /const APP_VERSION = '12\.9\.190-duplicate-options-memory';/.test(app);
 new vm.Script(app); // синтаксис клиентского скрипта
 const gas = html.match(/<script type="text\/plain" id="gas-backend">([\s\S]*?)<\/script>/)[1];
 new vm.Script(gas); // синтаксис GAS-бэкенда
@@ -64,7 +64,7 @@ assert(app.includes('запись стандартных ОВХ в катало�
 assert(app.includes('function exportDimsFor'), 'стандартные ОВХ применяются при выгрузке');
 // v12.9.68: стандартные ОВХ и автоподстановка — жёлтая заливка, не красный шрифт
 assert(!app.includes('FFFF0000'), 'красной пометки ОВХ не осталось');
-assert(app.includes("fgColor: { rgb: 'FFFFFF00' }"), 'Ozon XLSX: жёлтая заливка стандартных ОВХ');
+assert(app.includes("const yel={bg:'FFFFFF00',bold:true,fg:'FF000000'}"), 'Ozon XLSX: жёлтая заливка стандартных ОВХ в едином потоковом writer');
 assert(app.includes("dxf('FFFFFF00', true, 'FF000000')"), 'юнит-экономика XLSX: жёлтая заливка');
 assert(app.includes('function autoFillFields'), 'маркеры автоподстановки категорий/ТН ВЭД');
 assert(app.includes('function autoFillNote'), 'служебная колонка автозаполнения в экспорте');
@@ -118,6 +118,7 @@ assert(app.includes('changedRows: allRows?null:new WeakSet(rows), changedList: a
 assert(app.includes('function refreshRowRefs(rows)'), 'лёгкий экспорт: обновление ссылок после упаковки строк');
 assert(app.includes('async function releaseEconomics()'), 'лёгкий экспорт: сброс расчётных данных после выгрузки');
 assert(app.includes('_releaseAfterExport()'), 'лёгкий экспорт: точка сброса в экспорте');
+assert(app.includes("typeof MemGuard.pressureLevel !== 'function' || !MemGuard.pressureLevel()"), 'экспорт: без давления памяти экономика сохраняется для повторной выгрузки');
 assert(app.includes('usedEstMB()'), 'MemGuard: эвристика памяти без performance.memory');
 assert(app.includes('function persistEconPending()'), 'лёгкий старт: флаг ожидания сохраняется');
 assert(app.includes("lsGet('uc.econPending') === '1'"), 'лёгкий старт: флаг восстанавливается при загрузке');
@@ -139,10 +140,10 @@ assert(app.includes('данные НЕ потеряны'), 'честное со�
 assert(app.includes("return await exportGuard('Экспорт', () => this._runImpl(forceRows, directTarget))"), 'общий экспорт под стражем');
 assert(app.includes("return await exportGuard('Экспорт в OZON', () => this._runImpl(directTarget, directDirectory))"), 'Ozon экспорт под стражем');
 assert(app.includes('_persistDirty = true'), 'флаг несохранённых изменений');
-assert(app.includes("return await exportGuard('Экспорт в OZON ' + label"), 'прямые Ozon CSV/XLSX под общим стражем');
-assert(app.includes("bindBtn('#btnExportOzonCsvDirect', () => OzonExport.runViewDirect('csv'))"), 'прямая Ozon CSV использует disk-first обработчик');
-assert(app.includes("bindBtn('#btnExportOzonXlsxDirect', () => OzonExport.runViewDirect('xlsx'))"), 'прямая Ozon XLSX использует disk-first обработчик');
-assert((app.match(/exportGuard\('/g) || []).length >= 4, 'общий, модальный и прямой Ozon, калькулятор — под стражем');
+assert(app.includes("bindBtn('#ozBtnDownload', () => OzonExport.run())"), 'единая кнопка полного Ozon-экспорта использует disk-first обработчик');
+assert(!app.includes('runViewDirect') && !app.includes('_generateXlsxLegacy'), 'параллельный экспорт и полнобуферный legacy writer удалены');
+assert(!html.includes('id="mExportOzon"') && !html.includes('value="ozon_csv"'), 'дублирующие окно и форматы Ozon в общем экспорте удалены');
+assert((app.match(/exportGuard\('/g) || []).length >= 3, 'общий и полный Ozon, калькулятор — под стражем');
 assert(!app.includes('OFFICIAL_ALL_MP_TARIFFS_2026 = ['), 'мёртвый справочник тарифов удалён');
 assert(app.includes('p.profitEstimate = p.priceInputsIncomplete'), 'прибыль помечается оценкой');
 assert(app.includes('ОЦЕНКА по '), 'KPI показывает долю оценочной прибыли');
@@ -518,6 +519,7 @@ assert(!/\n        HVC\.rebuildIndex\(S\.rows\);\n        rowsChanged/.test(app)
     'function sourceSkuKey(v) { return String(v || ""); }\nfunction sourceBrandKey(v) { return String(v || ""); }\n' +
     'function ozonSourceMap() { return {}; }\nfunction isRemovedDbsName() { return false; }\n' +
     'const CategoryTnved = { typeInfo() { return { value: "", conflict: false }; }, findCode() { return ""; } };\n' +
+    grab(/function replaceCatalogRows\(nextRows\) \{[\s\S]*?\n\}\n/) +
     grab(/function dedupeCatalog\(onlyFull\) \{[\s\S]*?\n  return merged;\n\}\n/) +
     'this.S = S; this.dedupeCatalog = dedupeCatalog;', c4);
   const mk = () => ([
@@ -873,7 +875,7 @@ assert(app.includes('инкрементальный пересчёт'), 'при�
 // v12.9.121: движок встроен в существующие кнопки, отдельной Python-строки нет
 assert(!app.includes('Python: пересчитать каталог') && !app.includes('>Python: '), 'отдельных Python-кнопок в интерфейсе нет');
 assert(app.includes("await PyEngine.processingAvailable(); Import.pick();"), 'импорт: движок первым, мастер — откат');
-assert(app.includes("if (await PyEngine.processingAvailable()) PyEngine.exportOzon(); else OzonExport.open();"), 'экспорт OZON: движок первым, обычная выгрузка — откат');
+assert(app.includes("await PyEngine.exportOzon(opts0.fmt === 'xlsx' ? 'xlsx' : 'csv'"), 'единый полный Ozon-экспорт использует движок при его доступности');
 assert(html.includes('Локальный движок (SQLite) · операции с каталогом'), 'действия движка живут в окне Каталог V');
 
 // v12.9.122: токен проверяется автоматически после сохранения
@@ -915,7 +917,7 @@ assert(app.includes("warnIfLowStorage('сохранения каталога')")
 assert(app.includes('async exportCatalogFormat') && app.includes('_download('), 'движок: общий экспорт каталога по формату');
 assert(app.includes("PyEngine.exportOzon(opts0.fmt === 'xlsx' ? 'xlsx' : 'csv'"), 'OzonExport.run ходит в движок');
 assert(app.includes('await PyEngine.exportCatalogFormat(fmtChoice'), 'Exp.run ходит в движок для общих форматов');
-assert(app.includes("await PyEngine.exportOzon(isXlsx ? 'xlsx' : 'csv'"), 'прямые кнопки Ozon CSV/XLSX ходят в движок при SQL');
+assert((html.match(/id="ozBtnDownload"/g)||[]).length===1 && !app.includes('btnExportOzonCsvDirect') && !app.includes('runViewDirect'), 'одна кнопка полного Ozon-экспорта; дублирующие прямые кнопки и runner удалены');
 
 // v12.9.132: массовый пересчёт каталога — на движке (SQL), браузер — запасной путь
 assert(app.includes('async recalcAndApply(prog, overrides)') && app.includes('await PyEngine.recalcAndApply(null)'), 'ensureEconomics сначала идёт в движок');
