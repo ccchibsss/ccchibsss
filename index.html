@@ -1,4 +1,10 @@
 <!--
+  v12.9.192 — ЖИЗНЕННЫЙ ЦИКЛ ФАЙЛОВЫХ ДИАЛОГОВ И ПЕРВЫЙ ЭКСПОРТ.
+  Ожидающий выбор источника больше не оставляет безвладельный input/onchange:
+  новый импорт, cancel и любая выгрузка отзывают только ещё не выбранный файл.
+  Уже начавшийся Import.read не отменяется. Конфликт Web Locks маркируется как
+  предупреждение импорта, а не ошибка чтения; реальная защита RAM сохранена.
+  Первый CSV/XLSX-экспорт с отложенной экономикой проверен при занятом import lock.
   v12.9.191 — СПАСЕНИЕ ОБЩЕГО ЭКСПОРТА ПОСЛЕ QUOTAEXCEEDEDERROR НА ЗАПИСИ OPFS.
   Если прямой выбор конечного файла недоступен и временное хранилище переполняется
   не при создании, а во время CSV/XLSX-записи, сборка один раз повторяется в память
@@ -13753,7 +13759,7 @@ const ROWH = 34, PAGE = 60;
 /* ================== ЕДИНЫЙ РЕЕСТР ЛИМИТОВ (без магических чисел) ==================
    Все пороги производительности/квот собраны здесь; меняются в одном месте. */
 /* v10.4: единая версия приложения (зеркало APP_VERSION в GAS-бэкенде) */
-const APP_VERSION = '12.9.191-opfs-write-fallback';
+const APP_VERSION = '12.9.192-export-picker-lifecycle';
 const CONST = {
   WORKER_THRESHOLD: 20000,    // с этого размера filter/sort уходят в Web Worker
   GAS_SYNC_MAX: 20000,        // клиентский предел синхронизации в GAS (лимит 6 мин)
@@ -23915,6 +23921,9 @@ function warnQuarantinedBeforeExport() {
   } catch (e) { return 0; }
 }
 async function exportGuard(name, fn) {
+  /* Дополнительный общий барьер для calculator/rescue-выгрузок, которые не
+     проходят через три основных run(). Активный Import.read здесь не трогаем. */
+  if(typeof Import!=='undefined')Import.cancelPick();
   warnQuarantinedBeforeExport();
   const rowsRef = S.rows, n0 = rowsRef ? rowsRef.length : 0;
   const saved = await ensureCatalogSafeBeforeExport();
@@ -31901,13 +31910,14 @@ const BrowserCatalogLookup = {
 const BrowserImportSources = {
   BATCH:1000, active:new Set(), busy:false,
   async exclusive(task) {
-    if(this.busy)throw new Error('Идёт импорт, удаление источника или переключение режима. Дождитесь завершения.');
+    const conflict=(message,kind)=>Object.assign(new Error(message),{name:'ImportBusyError',_ucImportBusy:kind});
+    if(this.busy)throw conflict('Идёт импорт, удаление источника или переключение режима. Дождитесь завершения.','local');
     this.busy=true;
     try{
       const locks=typeof navigator!=='undefined'&&navigator.locks;
       const operation=()=>{
         if(locks&&typeof locks.request==='function')return locks.request('UC-import-mode-operation',{mode:'exclusive',ifAvailable:true},lock=>{
-          if(!lock)throw new Error('Операция импорта выполняется в другой вкладке');
+          if(!lock)throw conflict('Операция импорта выполняется в другой вкладке','operation');
           return task();
         });
         // Without Web Locks the existing catalog writer/checkpoint guards still
@@ -31915,7 +31925,7 @@ const BrowserImportSources = {
         return task();
       };
       if(locks&&typeof locks.request==='function')return await locks.request('UC-heavy-operation',{mode:'exclusive',ifAvailable:true},lock=>{
-        if(!lock)throw new Error('Тяжёлая операция импорта выполняется в другой вкладке. Дождитесь её завершения, чтобы не суммировать пик RAM.');
+        if(!lock)throw conflict('Тяжёлая операция импорта выполняется в другой вкладке. Дождитесь её завершения, чтобы не суммировать пик RAM.','heavy');
         return operation();
       });
       return await operation();
@@ -33086,16 +33096,37 @@ const ImportConflictRecovery = {
 };
 
 const Import = {
+  _picker:null,
+  _closePicker(inp) {
+    if(!inp)return;
+    /* Отзываем только ожидающий выбор. После change ссылка уже снята ДО await
+       Import.read: экспорт не может отменить реально начавшийся импорт. */
+    if(this._picker===inp)this._picker=null;
+    inp.onchange=null;inp.oncancel=null;inp.remove();
+  },
+  cancelPick() { this._closePicker(this._picker); },
   pick() {
+    /* Раньше каждый клик оставлял detached input с живым onchange. Запоздалый
+       change мог попасть в период экспорта и выдать ошибку «Чтение файла». */
+    this.cancelPick();
     const inp = document.createElement('input');
     inp.type = 'file'; inp.accept = PyEngine.processingMode()==='sql'?'.xlsx,.csv,.zip':'.xlsx,.xls,.csv,.ods'; inp.multiple = false;
-    inp.onchange = async () => { const f=inp.files && inp.files[0]; if (f) try{await Import.read(f);}catch(error){
-      if(!error?._ucShown){
-        const cleanup=error?._ucImportStorage?.operation==='rowPages.add'?' Сначала сохраните резервную копию. Затем освободите место: «Хранилище и квота» → «Удалить применённые источники» и «Удалить временные файлы выгрузок». Если места достаточно, проверьте диск и профиль браузера; не повторяйте запись подряд.':'';
-        Toast.err('Чтение файла',storageErrorText(error)+cleanup);
+    inp.style.display='none';document.body.appendChild(inp);this._picker=inp;
+    inp.oncancel=()=>this._closePicker(inp);
+    inp.onchange = async () => {
+      const f=inp.files&&inp.files[0];this._closePicker(inp);
+      if(f)try{await Import.read(f);}catch(error){
+        if(error?._ucImportBusy){
+          Toast.warn('Импорт уже выполняется',storageErrorText(error)+' Повторный файл не читается. Дождитесь завершения операции или закройте другую активную вкладку. Экспорт уже загруженного каталога доступен без ожидания.');
+          return;
+        }
+        if(!error?._ucShown){
+          const cleanup=error?._ucImportStorage?.operation==='rowPages.add'?' Сначала сохраните резервную копию. Затем освободите место: «Хранилище и квота» → «Удалить применённые источники» и «Удалить временные файлы выгрузок». Если места достаточно, проверьте диск и профиль браузера; не повторяйте запись подряд.':'';
+          Toast.err('Чтение файла',storageErrorText(error)+cleanup);
+        }
       }
-    } };
-    inp.click();
+    };
+    try{inp.click();}catch(error){this._closePicker(inp);throw error;}
   },
   demo() {
     if (S.rows.length && !confirm('Демо-набор будет добавлен через обычный импорт. Продолжить?')) return;
@@ -40916,6 +40947,7 @@ const OzonExport = {
   },
 
   async run() {
+    if(typeof Import!=='undefined')Import.cancelPick();
     /* v12.9.185: как и общий экспорт, выбираем конечный файл до проверки
        движка/подготовки Ozon. Раньше рабочие CSV/XLSX всегда шли через OPFS и
        после большого импорта упирались в общую квоту IndexedDB + временный файл. */
@@ -46847,6 +46879,7 @@ const DataOnlyExport = {
     return `<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${Exp._xE(text)}</t></is></c>`;
   },
   async run() {
+    if(typeof Import!=='undefined')Import.cancelPick();
     const button=$('#dataExportRun');if(button.disabled)return;button.disabled=true;
     let handle=null,sink=null,directTarget=null,needsCsv=false;
     try{
@@ -47361,6 +47394,7 @@ const Exp = {
 
   /* ГЛАВНЫЙ ЭКСПОРТ: одна книга XLSX (или один CSV) независимо от объёма. */
   async run(forceRows) {
+    if(typeof Import!=='undefined')Import.cancelPick();
     /* v12.9.181: выбираем конечный файл ДО первого ожидания пересчёта/проверки
        движка. File System Access требует transient user activation: после
        ensureEconomicsFor на 120k SKU её уже нет, picker молча отклонялся, а
@@ -53577,6 +53611,7 @@ function bindAll() {
     e && e.preventDefault();
     const button=$('#expRun'),csvButton=$('#expRunCsv');if(button.disabled)return;button.disabled=true;csvButton.disabled=true;
     $('#expFmt').value=format;Exp.toggleFmt();
+    console.info('[UC] экспорт · нажата кнопка', {format,rows:S.rows.length,economicsPending:!!S._econPending});
     try {
       if (!Exp.pick) Exp.pick = Object.fromEntries(exportCatalog().map(c => [c.k, true]));
       const completed=await Exp.run();
