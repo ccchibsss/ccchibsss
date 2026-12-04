@@ -13759,7 +13759,7 @@ const ROWH = 34, PAGE = 60;
 /* ================== ЕДИНЫЙ РЕЕСТР ЛИМИТОВ (без магических чисел) ==================
    Все пороги производительности/квот собраны здесь; меняются в одном месте. */
 /* v10.4: единая версия приложения (зеркало APP_VERSION в GAS-бэкенде) */
-const APP_VERSION = '12.9.192-export-picker-lifecycle';
+const APP_VERSION = '12.9.193-deferred-export-quarantine';
 const CONST = {
   WORKER_THRESHOLD: 20000,    // с этого размера filter/sort уходят в Web Worker
   GAS_SYNC_MAX: 20000,        // клиентский предел синхронизации в GAS (лимит 6 мин)
@@ -47510,7 +47510,16 @@ const Exp = {
     /* v12.9.87: лёгкий режим — экономика считается только для строк этой
        выгрузки, а не для всего каталога; ссылки обновляем после упаковки. */
     const needsEconomics=cat.some(c=>c.g==='calc'||c.g==='ana'||c.xl);
-    if (S._econPending&&needsEconomics) { await ensureEconomicsFor(rows); rows = refreshRowRefs(rows); }
+    if (S._econPending&&needsEconomics) {
+      await ensureEconomicsFor(rows); rows = refreshRowRefs(rows);
+      /* Первый расчёт может поставить строки в карантин уже ПОСЛЕ исходной
+         выборки. Повторно применяем тот же фильтр, иначе первый XLSX содержит
+         заблокированные SKU, а следующий CSV/XLSX — уже нет. */
+      const beforeDeferredQuarantine = rows.length;
+      rows = rows.filter(p => !p.dimensionAnomalyBlocked);
+      if (beforeDeferredQuarantine !== rows.length) Toast.warn('Карантин аномальных габаритов', `${fmt(beforeDeferredQuarantine - rows.length)} SKU не попали в выгрузку. Исправьте или подтвердите их в разделе «Аномалии».`);
+      if (!rows.length) return Toast.warn('Нет данных', 'Все выбранные SKU после расчёта оказались в карантине аномальных габаритов. Исправьте или подтвердите их в разделе «Аномалии».');
+    }
         const fmtChoice = $('#expFmt').value;
     let isCsv = fmtChoice === 'csv',overflowCsv=false;
     if(!isCsv){

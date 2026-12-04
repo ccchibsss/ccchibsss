@@ -111,6 +111,7 @@ jobs:
           smoke node tests/browser-ozon-standard-dims-e2e.js
           smoke node tests/browser-export-e2e.js
           smoke node tests/browser-export-memory-reuse-e2e.js
+          smoke node tests/browser-export-deferred-quarantine-e2e.js
           smoke node tests/browser-export-quota-paths-e2e.js
           smoke node tests/browser-export-opfs-write-quota-e2e.js
           smoke node tests/browser-export-picker-lifecycle-e2e.js
