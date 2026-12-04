@@ -52,7 +52,7 @@ vm.runInContext('this.Heavy={busy:false,'+h.slice(exclusiveStart,exclusiveEnd)+'
   const acquired=[];c.navigator.locks={request:async(name,options,callback)=>{acquired.push(name);return callback({name});}};
   let ran=0;await c.Heavy.exclusive(()=>{ran++;return 42;});assert.strictEqual(ran,1);assert.deepStrictEqual(acquired,['UC-heavy-operation','UC-import-mode-operation']);
   c.navigator.locks={request:async(name,options,callback)=>name==='UC-heavy-operation'?callback(null):callback({name})};
-  await assert.rejects(()=>c.Heavy.exclusive(()=>{ran++;}),/другой вкладке/);assert.strictEqual(ran,1);assert.strictEqual(c.Heavy.busy,false);
+  await assert.rejects(()=>c.Heavy.exclusive(()=>{ran++;}),error=>error?._ucImportBusy==='heavy'&&/другой вкладке/.test(error.message));assert.strictEqual(ran,1);assert.strictEqual(c.Heavy.busy,false);
 
   const bootStart=h.indexOf('  async boot() {',h.indexOf('const UI = {')),bootEnd=h.indexOf('  fillFilters() {',bootStart),boot=h.slice(bootStart,bootEnd);
   assert(!boot.includes('HVC.ensureIndex(S.rows)'),'boot must not rebuild the just-loaded HVC graph');
