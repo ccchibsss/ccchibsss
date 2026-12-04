@@ -13748,7 +13748,7 @@ const ROWH = 34, PAGE = 60;
 /* ================== ЕДИНЫЙ РЕЕСТР ЛИМИТОВ (без магических чисел) ==================
    Все пороги производительности/квот собраны здесь; меняются в одном месте. */
 /* v10.4: единая версия приложения (зеркало APP_VERSION в GAS-бэкенде) */
-const APP_VERSION = '12.9.189-single-ozon-export';
+const APP_VERSION = '12.9.190-duplicate-options-memory';
 const CONST = {
   WORKER_THRESHOLD: 20000,    // с этого размера filter/sort уходят в Web Worker
   GAS_SYNC_MAX: 20000,        // клиентский предел синхронизации в GAS (лимит 6 мин)
@@ -18200,7 +18200,7 @@ const S = {
        тогда считаются все пять площадок, как раньше. */
     activeMarketplace: 'OZON', calcSelectedMpOnly: true,
     activeFulfillment: 'FBS', taxRegime: 'usn_income_6', taxOsnoEligibleSharePct: 0, tariffModelVersion: '2026-10-24-r2',
-    wbCommissionPct: 15, wbAcquiringPct: 1.5, wbBaseLogistics: 46, wbExtraLiter: 14, wbWarehouseCoeff: 1.7, wbReturnExtraFixed: 0, wbStoragePerLDay: 0.15, wbStorageCoeff: 1, wbAcceptanceFee: 0, wbBoostPct: 0, wbSppPct: 0, wbFulfillment: 'FBS',
+    wbCommissionPct: 15, wbAcquiringPct: 1.5, wbBaseLogistics: 46, wbExtraLiter: 14, wbWarehouseCoeff: 1.7, wbReturnExtraFixed: 0, wbStoragePerLDay: 0.15, wbStorageCoeff: 1, wbAcceptanceFee: 0, wbBoostPct: 0, wbSppPct: 0,
     wbFailedCostManual: null, ymFailedCostManual: null, mmFailedCostManual: null, avitoFailedCostManual: null, wbStorageDaysPerUnit: 30,
     ymProcessingPerUnit: null, ymStoragePerSale: 0,
     ozonCommissionPct: 14, ozonAcquiringPct: 1.5, ozonLogisticsManual: 0, ozonProcessingManual: 0, ozonFboProcessingManual: 0, ozonRealFbsDeliveryPerUnit: 0, ozonRealFbsReturnFeeManual: 0, ozonRealFbsServiceFeeRub: 20, ozonRealFbsUnitsPerShipment: 1, ozonFbsUnitsPerShipment: 1, ozonStorageDaysPerUnit: 30, ozonRateTtlDays: 30, ozonFailedCostManual: null, ozonLastMileFixed: 25, ozonReturnHandlingManual: 0, ozonStoragePerLDayManual: 0, ozonBoostPct: 0, ozonFulfillment: 'FBS',
@@ -18211,11 +18211,11 @@ const S = {
     /* v12.9.18: статьи, которых нет в публичной документации как фиксированных значений.
        Их задаёт продавец; по умолчанию 0 — ничего не выдумываем. */
     ozonShipDiscountPp: 0, ozonLateShipPct: 0, ozonReturnStorageRub: 0, ozonNonStdExtra: '',
-    mmCommissionPct: 12, mmAcquiringPct: 1.5, mmFbsLogisticsPerUnit: 0, mmAdditionalLoyaltyPct: 0, mmReturnFeeManual: 0, mmStoragePerUnit: 0, mmBoostPct: 0, mmFulfillment: 'FBS',
-    avitoCommissionPct: 6, avitoProMinEnabled: false, avitoAcquiringPct: 0, avitoSellerDeliveryDiscount: 0, avitoListingFeePerUnit: 0, avitoBoostPct: 0,
+    mmCommissionPct: 12, mmAcquiringPct: 1.5, mmFbsLogisticsPerUnit: 0, mmAdditionalLoyaltyPct: 0, mmReturnFeeManual: 0, mmStoragePerUnit: 0, mmBoostPct: 0,
+    avitoCommissionPct: 6, avitoProMinEnabled: false, avitoSellerDeliveryDiscount: 0, avitoListingFeePerUnit: 0, avitoBoostPct: 0,
     
     /* модель фулфилмента и физические константы расчёта (значения — настройки, не тарифы) */
-    fulfillment: 'FBS', volDivisor: 5000, autoPartsMode: true, autoPartsFallbackPct: 47, fbsTariffProfile: '2026-09-01',
+    fulfillment: 'FBS', volDivisor: 5000, autoPartsMode: true, autoPartsFallbackPct: 47,
     ymPayoutFrequency: 'WEEKLY', ymPayoutDelayWeeks: 1, taxPct: 6, agencyFeePerSku: 0.12, sameCityReturnPct: 0, returnHandlingFeePerSku: 15,
     /* Почта · импорт прайсов */
     mailKey: 'article', mailExclude: false, mailSkipMark: false, mailNorm: true,
@@ -18231,10 +18231,10 @@ const S = {
     tokenTtlDays: 0.5,     // v10.8.6: TTL клиентского HMAC-токена 12 ч (было 30 дней; токен минтится заново на каждый запрос)
     manualToken: '',       // v10.4: готовый токен (запасной путь при недоступности crypto.subtle)
     secretMemoryOnly: false, // v10.4: не сохранять секрет/токен на диск, только в памяти вкладки
-    fbsPack: 18, fbsScKg: 12, fbsPick: 0, fbsWhRent: 0, fbsSla: 48, fbsUnred: 8, fbsRevLog: 70, fbsPvz: 65, // ТРАНЗИТ v10.5: fbsPick/fbsWhRent депрекейтед (=0), единый SLA=48
+    fbsPack: 18, fbsScKg: 12, fbsUnred: 8, fbsPvz: 65, // срок обработки — единственный параметр slaHours ниже
     fbsPackTransit: 30,            // упаковка в транзитную тару, ₽/ед (своего склада нет)
     seasonIdx: 1, tgtMargin: 20, tariffTtlDays: 7, promoCofinDef: 0, // v10.6: сезонность, целевая маржа, TTL тарифов, софин. по умолчанию
-    cheapFbsEnabled: true, cheapFbsRate: 42, cheapFbsPriceLimit: 300, cheapFbsVolumeLimit: 5, cheapFbsUntil: '2026-12-31T23:59:59+03:00',
+    cheapFbsEnabled: true,
     autoHideMark: true,
     autoOeAnomalyOnImport: true, // однозначные ОВХ по прямому OE — только с карантином и исходными данными
     /* Цена поставщика = закупка. По умолчанию «Цена» из файла попадает в
@@ -18275,6 +18275,18 @@ const S = {
    applyFilter()/Dash.render(), если строки мутировали in-place: по этой версии
    инвалидируются Worker-фильтр (>20K SKU), Dash.agg, excludedCount, productIndex. */
 function bumpVersion() { S.catalogVersion = (S.catalogVersion || 0) + 1; if (typeof HVC !== 'undefined') HVC._indexVersion = -1; if (typeof Dash !== 'undefined') Dash._agg = null; if (typeof clearTariffLookupCache === 'function') clearTariffLookupCache(); if (typeof RecommendedPriceScenario !== 'undefined') RecommendedPriceScenario.invalidate(); }
+/* Единственная точка замены массива каталога. Старые строки могут оставаться в
+   локальной переменной отката, но оптимизации не должны владеть ими после
+   публикации нового массива. Повторная установка той же ссылки ничего не сбрасывает. */
+function replaceCatalogRows(nextRows) {
+  if(!Array.isArray(nextRows))throw new TypeError('Каталог должен быть массивом строк');
+  const rows=nextRows;
+  if(S.rows===rows)return rows;
+  if(typeof HVC!=='undefined'&&HVC.releaseCatalogRefs)HVC.releaseCatalogRefs();
+  else S._dedupedRowsRef=null;
+  S.rows=rows;
+  return rows;
+}
 /* Crash breadcrumbs are diagnostic only, never a recovery journal. Source
    pages/checkpoints remain the authoritative crash-safe state. Keep this ring
    small and exclude row values, source contents, tokens and file names. */
@@ -19514,7 +19526,7 @@ function dedupeCatalog(onlyFull) {
     byFull.set(full, p);
     out.push(p);
   }
-  if (merged) S.rows = out;
+  if (merged) replaceCatalogRows(out);
   return merged;
 }
 
@@ -20516,6 +20528,20 @@ const MemGuard = {
       }
     } catch (e) { }
     if (level >= 2) {
+      try {
+        if(typeof HVC!=='undefined'&&HVC.releaseCatalogRefs)HVC.releaseCatalogRefs();
+        if(typeof StdDimsApply!=='undefined')StdDimsApply.lastPlan=null;
+        freed.push('ссылки прежнего каталога и план ОВХ');
+      } catch (e) { }
+      try {
+        let released=false;
+        for(const classifier of [typeof CsvNameMatcher!=='undefined'?CsvNameMatcher:null,typeof OzonAuto!=='undefined'?OzonAuto:null]){
+          if(classifier&&classifier.clearCache){classifier.clearCache();released=true;}
+        }
+        if(typeof CategoryTnved!=='undefined'&&CategoryTnved._normCache){CategoryTnved._normCache.clear();released=true;}
+        if(typeof OzonReference!=='undefined'&&OzonReference._skCache){OzonReference._skCache.clear();released=true;}
+        if(released)freed.push('кэши классификаторов');
+      } catch (e) { }
       try { if (!S._pipeActive) { FWorker.release(); freed.push('воркер'); } } catch (e) { }
       try { S.view = []; S.viewVer = -1; freed.push('срез таблицы'); } catch (e) { }
       try { if (!S._pipeActive && !(typeof BrowserImportSources!=='undefined'&&BrowserImportSources.active.size) && S.pending && S.pending.body) { S.pending.body.length = 0; freed.push('файл импорта'); } } catch (e) { }
@@ -23739,8 +23765,8 @@ const Backup = {
       'Откатить каталог к снапшоту от ' + (snap.value.saved || '—') + ' (' + fmt(rows.length) + ' SKU)? Текущее состояние кэша будет перезаписано.', 'Восстановить');
     if (!ok) return 0;
     const before = S.rows;
-    S.rows = rows.map(p => Object.assign({}, p));
-    if (!await persistNow()) { S.rows = before; Toast.warn('Восстановление не завершено', 'Проверьте данные и доступное место; резервная копия сохранена.'); return 0; }
+    replaceCatalogRows(rows.map(p => Object.assign({}, p)));
+    if (!await persistNow()) { replaceCatalogRows(before); Toast.warn('Восстановление не завершено', 'Проверьте данные и доступное место; резервная копия сохранена.'); return 0; }
     // Саму резервную копию и незавершённые черновики не удаляем автоматически.
     S.catalogVersion = (S.catalogVersion || 0) + 1;
     try { await runPipeline(true); } catch (e) { console.warn('[UC] pipeline after restore:', e); }
@@ -23895,7 +23921,7 @@ async function exportGuard(name, fn) {
     }
     return r;
   } catch (e) {
-    if (S.rows !== rowsRef) S.rows = rowsRef;
+    if (S.rows !== rowsRef) replaceCatalogRows(rowsRef);
     try { applyFilter(); Table.paint(); Dash.render(); } catch (_) { }
     try { if (e && typeof e === 'object') e._ucShown = true; } catch (_) { }
     /* Квота браузера: текст ошибки Chrome («The operation failed because it would
@@ -23936,7 +23962,7 @@ function releaseCatalogMemoryOnUnload() {
     (typeof BrowserImportSources==='undefined'||!BrowserImportSources.busy);
   if(!clean)return false;
   S._bootReady=false;
-  const rows=S.rows,view=S.view;S.rows=[];S.view=[];
+  const rows=S.rows,view=S.view;replaceCatalogRows([]);S.view=[];
   if(Array.isArray(rows))rows.length=0;if(Array.isArray(view))view.length=0;
   if(S.sel&&typeof S.sel.clear==='function')S.sel.clear();
   if(typeof HVC!=='undefined'){
@@ -24156,7 +24182,7 @@ async function loadAll(legacySqlMigration=false) {
   // Резервные копии нужны и при пустой или повреждённой таблице товаров.
   if (!stored.length) S.snaps = await safe(() => db.snaps.toArray(), []);
   if (stored.length) {
-    S.rows = stored;
+    replaceCatalogRows(stored);
     /* v12.9.170: до любых проверок разворачиваем сжатое происхождение полей —
        весь остальной код работает с полным _sources (см. SourceRegistry). */
     try {
@@ -24282,7 +24308,7 @@ async function loadAll(legacySqlMigration=false) {
     if (ms2) { const keep = S.settings.secretMemoryOnly ? { secret: S.settings.secret, manualToken: S.settings.manualToken } : {}; S.settings = { ...S.settings, ...ms2.value, ...keep }; }
     if (mt2) S.tariffs = { ...S.tariffs, ...mt2.value };
     S.cats = c2; S.rules = r2; S.excs = e2;
-    S.rows = [];
+    replaceCatalogRows([]);
     S._catalogLostWarning = true; // покажем предупреждение после отрисовки UI
     return;
   }
@@ -24294,7 +24320,7 @@ async function loadAll(legacySqlMigration=false) {
 }
 /* ------------------------- 12. ПУСТОЕ СОСТОЯНИЕ ------------------------- */
 function initializeEmptyCatalog() {
-  S.rows = [];
+  replaceCatalogRows([]);
   S.custom = [];
   if (!S.cats.length) S.cats = BASE_CATS.map((c, i) => ({ id: uid('c'), name: c[0], keywords: c[1], priority: i + 1, kind: 'base', active: 1 }));
   S.rules = [];
@@ -25373,6 +25399,14 @@ const HVC = {
      объединённый индекс только запоминается как «грязный» и пересобирается
      один раз после него. */
   _identityBulk: 0,
+  releaseCatalogRefs() {
+    /* Замена S.rows не должна оставлять старый массив в оптимизациях импорта
+       или в индексах. Данные текущего каталога здесь не изменяются. */
+    S._dedupedRowsRef=null;
+    this._identityCache=null;
+    this._indexRows=null;
+    this._indexVersion=-1;
+  },
   identityBulkBegin() { this._identityBulk++; },
   identityBulkEnd() {
     this._identityBulk = Math.max(0, this._identityBulk - 1);
@@ -25571,8 +25605,7 @@ const HVC = {
     /* v12.9.8: «себестоимость» содержит подстроку «стоимость» и раньше уходила в цену —
        из-за этого импорт себестоимости затирал цену, а расчёт оставался без закупки. */
     cost: ['себестоимость', 'cost', 'закупка', 'закупочная цена', 'цена закупки', 'входная цена'],
-    sales: ['продажи', 'sales', 'продажи шт мес', 'заказы', 'orders'],
-    currency: ['валюта', 'currency']
+    sales: ['продажи', 'sales', 'продажи шт мес', 'заказы', 'orders']
   },
   expectedMap: { oe_number: 'oe_numbers', artikul: 'article', brand: 'brand', name: 'name', applicability: 'applicability', ozon_category: 'ozon_category', ozon_type: 'ozon_type', barcode: 'barcode', multiplicity: 'multiplicity', length: 'length', width: 'width', height: 'height', weight: 'weight', image_url: 'image_url', dimensions_str: 'dimensions_str', price: 'price', cost: 'cost', sales: 'sales', currency: 'currency' },
   /* Детектор колонок v100.18+: скоринг 100/50+len/30+len, защита от дубликатов */
@@ -26453,25 +26486,35 @@ const HVC = {
   deleteByBrand(brand) {
     const bn = HVC.normalizeKey(brand); let n = 0;
     const keys = new Set();for(const p of S.rows)if(HVC.normalizeKey(p.brand || '') === bn)keys.add(HVC.keyOf(p));
-    const keep=[];for(const p of S.rows)if(!keys.has(HVC.keyOf(p)))keep.push(p);S.rows=keep;
+    /* Нет совпадений — массив каталога не копируем. При реальном удалении
+       сразу отпускаем маркер dedupe и индексы прежнего массива. */
+    if(!keys.size)return 0;
+    const keep=[];for(const p of S.rows)if(!keys.has(HVC.keyOf(p)))keep.push(p);replaceCatalogRows(keep);
     keys.forEach(k => {
       HVC.parts.delete(k); HVC.prices.delete(k);
       for (const on of (HVC.byArt.get(k) || [])) { const s = HVC.byOe.get(on); if (s) { s.delete(k); if (!s.size) HVC.byOe.delete(on); } HVC.cross.delete(HVC.crossKey(on, k)); /* ключ связи строится через \u001F (см. ingest): '|' оставлял сирот в реестре */ }
+      const skuSet=HVC.bySku.get(k.split('|')[0]);
+      if(skuSet){skuSet.delete(k);if(!skuSet.size)HVC.bySku.delete(k.split('|')[0]);}
       HVC.byArt.delete(k); n++;
     });
-    HVC._agg.clear();
+    HVC._clearEnrichCaches();
     return n;
   },
   deleteByArtikul(art) {
     const an = HVC.normalizeKey(art); let n = 0;
     const keys = new Set();for(const p of S.rows)if(HVC.normalizeKey(p.article) === an)keys.add(HVC.keyOf(p));
-    const keep=[];for(const p of S.rows)if(!keys.has(HVC.keyOf(p)))keep.push(p);S.rows=keep;
+    /* Нет совпадений — массив каталога не копируем. При реальном удалении
+       сразу отпускаем маркер dedupe и индексы прежнего массива. */
+    if(!keys.size)return 0;
+    const keep=[];for(const p of S.rows)if(!keys.has(HVC.keyOf(p)))keep.push(p);replaceCatalogRows(keep);
     keys.forEach(k => {
       HVC.parts.delete(k); HVC.prices.delete(k);
       for (const on of (HVC.byArt.get(k) || [])) { const s = HVC.byOe.get(on); if (s) { s.delete(k); if (!s.size) HVC.byOe.delete(on); } HVC.cross.delete(HVC.crossKey(on, k)); /* ключ связи строится через \u001F (см. ingest): '|' оставлял сирот в реестре */ }
+      const skuSet=HVC.bySku.get(k.split('|')[0]);
+      if(skuSet){skuSet.delete(k);if(!skuSet.size)HVC.bySku.delete(k.split('|')[0]);}
       HVC.byArt.delete(k); n++;
     });
-    HVC._agg.clear();
+    HVC._clearEnrichCaches();
     return n;
   },
   /* Четыре реестра и правила сохраняются в одной транзакции. Изменения
@@ -29102,7 +29145,7 @@ const PyEngine = {
     const allowed=['custom','settings','tariffs','cats','rules','excs','sups','orders','hist','imports','snaps','pnl','mprof','eprof'];
     for(const key of allowed)if(data.metadata[key]!==undefined)S[key]=data.metadata[key];
     S.settings={...S.settings,secret,manualToken};
-    S.rows=data.rows;S._sqlCatalogRevision=data.revision;
+    replaceCatalogRows(data.rows);S._sqlCatalogRevision=data.revision;
     S.rows.forEach(codeFieldsToStr);normalizeFormatSettings();
     const localCatalog=await db.meta.get('catalog');
     S._catalogToken=StorageCtl.catalogToken(localCatalog);
@@ -30965,7 +31008,7 @@ const DiskImport = {
       await db.imports.add(S.imports[S.imports.length - 1]).catch(e => console.warn('[UC] imports log:', e));
       /* --- каталог поднимаем из хранилища один раз, как при старте --- */
       prog('каталог загружается из приложения…');
-      S.rows = await BrowserProductStore.toArray();
+      replaceCatalogRows(await BrowserProductStore.toArray());
       S.rows.forEach(codeFieldsToStr);
       S.catalogVersion = (S.catalogVersion || 0) + 1;
       /* v12.9.94: persist пайплайна здесь — вторая полная запись каталога
@@ -33981,10 +34024,12 @@ const Import = {
       /* v12.9.77: полный dedupe — один раз на новый массив каталога (загрузка,
          серверная замена); дальше дубли могут появиться только в связках,
          затронутых этим файлом, — проверяем таргетно. */
-      const _dedupeFull = S._dedupedRowsRef !== S.rows;
+      /* WeakRef — только маркер уже обработанного массива, не владелец каталога.
+         После замены/очистки S.rows старый массив доступен сборщику мусора. */
+      const _dedupeFull = !(S._dedupedRowsRef && S._dedupedRowsRef.deref() === S.rows);
       const _dedupeKeys = _dedupeFull ? null : new Set(changedList.map(p => normArticle(p && p.article) + '|' + normArticle(p && p.brand)));
       const dedup = S.pending.advisorTemplate ? 0 : dedupeCatalog(_dedupeKeys);
-      if (!S.pending.advisorTemplate) S._dedupedRowsRef = S.rows;
+      if (!S.pending.advisorTemplate) S._dedupedRowsRef = typeof WeakRef === 'function' ? new WeakRef(S.rows) : null;
       if (dedup) Prog.msg('объединено дублей: ' + fmt(dedup));
       /* v12.9.46: пересчёт сам пересоберёт OE-группы (если он не частичный),
          поэтому не делаем ту же работу дважды на 94k строк. */
@@ -38592,14 +38637,14 @@ const CsvNameMatcher = {
   stop:new Set(['и','или','для','под','над','на','к','по','от','без','с','из','в','the','and','of','for','авто','автомобильный','автомобильная','автомобильные','автомобилей','автомобиля','система','системы','систем','систему','новый','новая','новые','оригинал']),
   weak:/^(?:передн|задн|верхн|нижн|лев|прав|боков|внутрен|наружн|внешн|нов|оригин|универс|комплект|набор|установ|креплен|крепеж|детал|запчаст|шт|размер|сторон|сбор|штуч|бренд|модел|компонент)/,
     sensitive:new Set(['клапан','форсунк','кронштей','крышк','заглушк','пробк','втулк','шестерн','пружин','трубк','патрубк','датчик','кольц','вал','вентилят','мотор','опор','подушк','пыльник','муфт','шкив','поршень','ремкомпл','накладк','решетк','реле','радиатор','насос','фильтр','шланг','тяга','тяг','рычаг','ролик','ламп','стекл']),
-  _scache:new Map(),
+  clearCache() {
+    this._idx=null;this._cache.clear();this._wcache.clear();
+  },
   stem(word) {
-    const key=String(word||''), hit=this._scache.get(key);
-    if(hit!==undefined) return hit;
-    const v=this.stemRaw(word);
-    if(this._scache.size>=60000)this._scache.clear();
-    this._scache.set(key,v);
-    return v;
+    /* Отдельный _scache на 60 000 слов удалён: базовый результат уже мемоизирует
+       OzonAuto._stem. Не объединяем КОНЕЧНЫЕ результаты в один Map: локальные
+       исключения «ремень/поршень» не должны попадать в общий кэш OzonAuto. */
+    return this.stemRaw(word);
   },
   stemRaw(word) {
     let w=String(word||'').toLowerCase().replace(/ё/g,'е'); w=OzonAuto.ALIASES[w]||w;
@@ -42899,7 +42944,7 @@ const Cloud = {
         const sqlHydration=PyEngine.processingMode()==='sql';
         const pulledRows=AnomalyOE.carryPullAudit(oeAuditPlan,r.products.map(p=>mapServerProduct(p,sqlHydration)));
         if(sqlHydration)await PyEngine.enrichCategoryKinds(null,false,pulledRows,'hydrate');
-        S.rows=pulledRows;
+        replaceCatalogRows(pulledRows);
       }
       UI.setConn('on');
       await runPipeline(true); UI.fillFilters(); Dash.render(); UE.renderTariffTable(); Cats.render(); Supply.render();
@@ -43912,7 +43957,7 @@ const Api = {
             return p;
           }));
           if(sqlKindHydration) await PyEngine.enrichCategoryKinds(null,false,pulledRows,'hydrate');
-          S.rows=pulledRows;
+          replaceCatalogRows(pulledRows);
           await runPipeline(true, { persist: true });
           Table.paint();
           Dash.render();
@@ -44408,14 +44453,14 @@ const Goods = {
     if (!S.sel.size) return Toast.warn('Ничего не выделено', 'Ctrl+клик по строке в разделе «Данные»');
     return withProgress('Удаление SKU', S.sel.size + ' поз.', async () => {
       const before = S.rows;
-      S.rows = S.rows.filter(p => !S.sel.has(selKey(p)));
+      replaceCatalogRows(S.rows.filter(p => !S.sel.has(selKey(p))));
       S.catalogVersion = (S.catalogVersion || 0) + 1;
       /* Пересчёт сначала в памяти; удаление на диске — только в транзакции persistNow. */
       let saved;
       try { await runPipeline(true, { persist:false }); saved = await persistNow(); }
-      catch (e) { S.rows = before; bumpVersion(); try { applyFilter(); Table.paint(); UI.fillFilters(); Dash.render(); UE.render(); } catch (_) {} throw e; }
+      catch (e) { replaceCatalogRows(before); bumpVersion(); try { applyFilter(); Table.paint(); UI.fillFilters(); Dash.render(); UE.render(); } catch (_) {} throw e; }
       if (!saved) {
-        S.rows = before; bumpVersion(); applyFilter(); Table.paint(); UI.fillFilters(); Dash.render(); UE.render();
+        replaceCatalogRows(before); bumpVersion(); applyFilter(); Table.paint(); UI.fillFilters(); Dash.render(); UE.render();
         Toast.warn('Удаление не сохранено', 'Товары возвращены в память вкладки; сохранённый каталог не заменён. Проверьте хранилище и выгрузите нужные данные.'); return false;
       }
       S.sel.clear(); UI.selInfo(); UI.fillFilters(); Dash.render(); UE.render();
@@ -44429,13 +44474,13 @@ const Goods = {
     if (answer !== 'УДАЛИТЬ') return Toast.warn('Удаление отменено', 'Подтверждение не совпало');
     return withProgress('Удаление помеченных товаров', marked.length + ' SKU', async () => {
       const before = S.rows, selected = new Set(marked);
-      S.rows = S.rows.filter(p => !selected.has(p));
+      replaceCatalogRows(S.rows.filter(p => !selected.has(p)));
       S.catalogVersion = (S.catalogVersion || 0) + 1;
       let saved;
       try { saved = await persistNow(); }
-      catch (e) { S.rows = before; bumpVersion(); try { applyFilter(); UI.fillFilters(); Cats.render(); Dash.render(); Table.paint(); } catch (_) {} throw e; }
+      catch (e) { replaceCatalogRows(before); bumpVersion(); try { applyFilter(); UI.fillFilters(); Cats.render(); Dash.render(); Table.paint(); } catch (_) {} throw e; }
       if (!saved) {
-        S.rows = before; bumpVersion(); applyFilter(); UI.fillFilters(); Cats.render(); Dash.render(); Table.paint();
+        replaceCatalogRows(before); bumpVersion(); applyFilter(); UI.fillFilters(); Cats.render(); Dash.render(); Table.paint();
         Toast.warn('Удаление не сохранено', 'Товары возвращены в память вкладки; сохранённый каталог не заменён. Проверьте хранилище и выгрузите нужные данные.'); return false;
       }
       applyFilter(); UI.fillFilters(); Cats.render(); Dash.render(); Table.paint();
@@ -45700,6 +45745,10 @@ const OzonAuto = {
      на одну и ту же строку: _tokens для поиска, _tokens с лексиконом,
      _nameLead. Кэш по исходной строке убирает повторную работу. */
   _mem: { exp:new Map(), stem:new Map(), tok:new Map(), lit:new Map() },
+  clearCache() {
+    this._idx=null;this._cache.clear();
+    for(const cache of Object.values(this._mem))cache.clear();
+  },
   _memo(map, key, cap, make) {
     const hit = map.get(key);
     if (hit !== undefined) return hit;
@@ -48308,8 +48357,8 @@ const Exp = {
       const s = S.snaps[+d.dataset.i]; if (!s || !s.data || !s.data.length) { Toast.warn('В снапшоте нет строк', 'Этот снапшот содержит только метрики. Для больших каталогов нужна отдельная выгрузка.'); return; }
       if (!(await askConfirm('Восстановление из снапшота', 'Восстановить каталог из снапшота «' + s.name + '» (' + fmt(s.data.length) + ' строк)? Текущий каталог будет заменён.', 'Восстановить'))) return;
       await withProgress('Восстановление из снапшота', s.name, async () => {
-        const before = S.rows; S.rows = s.data.map(p => Object.assign({}, p));
-        if (!await persistNow()) { S.rows = before; Toast.warn('Восстановление не завершено', 'Снапшот сохранён. Проверьте хранилище и данные.'); return; }
+        const before = S.rows; replaceCatalogRows(s.data.map(p => Object.assign({}, p)));
+        if (!await persistNow()) { replaceCatalogRows(before); Toast.warn('Восстановление не завершено', 'Снапшот сохранён. Проверьте хранилище и данные.'); return; }
         S.catalogVersion = (S.catalogVersion || 0) + 1;
         await runPipeline(true); UI.fillFilters(); Dash.render(); UE.render(); Table.paint();
         if (S._cacheWriteError) Toast.warn('Проверьте восстановление', 'Последующая запись не завершилась. Сделайте экспорт.');
@@ -54513,7 +54562,6 @@ function bindAll() {
     const el = $(pair[0]); if (!el) return;
     el.onchange = debounce(async e => {
       S.settings[pair[1]] = pair[1] === 'supplierCutoff' ? e.target.value : num(e.target.value);
-      if (pair[1] === 'slaHours') S.settings.fbsSla = S.settings.slaHours; // ТРАНЗИТ: единый SLA с юнит-экономикой
       await UI2.saveSettings(); TransitOps.render();
     }, 400);
   });

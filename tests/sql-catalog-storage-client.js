@@ -6,6 +6,8 @@ const ctx={BrowserImportSources:{exclusive:fn=>fn()},S:{rows:[],settings:{},cata
  db:{meta:{get:async()=>null}},Toast:{warn:()=>{},err:()=>{},info:()=>{}},StorageCtl:{catalogToken:()=>'',withWriteLock:()=>{throw Error('SQL must not acquire IndexedDB lock')}},
  askConfirm:async()=>true};
 vm.createContext(ctx);
+const replaceRows=h.slice(h.indexOf('function replaceCatalogRows(nextRows) {'),h.indexOf('/* Crash breadcrumbs',h.indexOf('function replaceCatalogRows(nextRows) {')));
+vm.runInContext(replaceRows,ctx);
 const a=h.indexOf('  async saveSqlCatalog()'),b=h.indexOf('  async enrichBrowser(',a),x=h.indexOf('  encodeRuleRows('),y=h.indexOf('  async enrichRules(',x);
 vm.runInContext('this.P={'+h.slice(a,b)+h.slice(x,y)+'};this.S.rows=[{article:"A",brand:"B",custom:{x:42},flag:Infinity,date:new Date(0),_categoryNameExplicit:true}];',ctx);
 const P=ctx.P;

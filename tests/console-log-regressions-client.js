@@ -61,8 +61,16 @@ const fs=require('fs'),vm=require('vm'),assert=require('assert'),h=fs.readFileSy
  // Memory pressure must not truncate the retry input during active Apply.
  const mem=h.indexOf('const MemGuard = {'),memEnd=h.indexOf('\n};',mem)+3;
  ctx.Toast={warn(){}};ctx.FWorker={release(){}};ctx.clearTariffLookupCache=()=>{};ctx.BrowserImportSources={active:new Set(['source'])};ctx.S.pending={body:[['retry']]};
+ let catalogRefReleases=0,csvCacheClears=0,ozonCacheClears=0;
+ ctx.HVC={_agg:new Map(),_graph:new Map(),releaseCatalogRefs(){catalogRefReleases++;ctx.S._dedupedRowsRef=null}};
+ ctx.StdDimsApply={lastPlan:{rows:[{}]}};
+ ctx.CsvNameMatcher={clearCache(){csvCacheClears++}};ctx.OzonAuto={clearCache(){ozonCacheClears++}};
+ ctx.CategoryTnved={_normCache:new Map([['retained','value']])};ctx.OzonReference={_skCache:new Map([['retained','value']])};
  vm.runInContext(h.slice(mem,memEnd)+';this.M=MemGuard;',ctx);ctx.M.share=()=>0.4;
  ctx.M.relief(2,'test');assert.equal(ctx.S.pending.body.length,1);
+ assert.equal(catalogRefReleases,1);assert.equal(ctx.StdDimsApply.lastPlan,null);
+ assert.equal(csvCacheClears,1);assert.equal(ozonCacheClears,1);
+ assert.equal(ctx.CategoryTnved._normCache.size,0);assert.equal(ctx.OzonReference._skCache.size,0);
  ctx.BrowserImportSources.active.clear();ctx.S._pipeActive=true;ctx.M._lastActionAt=0;ctx.M.relief(2,'test');assert.equal(ctx.S.pending.body.length,1);
  ctx.S._pipeActive=false;ctx.M._lastActionAt=0;ctx.M.relief(2,'test');assert.equal(ctx.S.pending.body.length,0);
  // Export must reuse calculated economics at normal heap and release it only

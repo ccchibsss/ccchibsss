@@ -6,6 +6,8 @@ const c={S:{rows:[],settings:{secret:'keep',manualToken:'keep'},custom:[{key:'cu
  loadAll:async()=>{throw Error('must not read browser catalog without approval')}};
 c.BrowserProductStore.count=()=>c.db.products.count();
 vm.createContext(c);
+const replaceRows=h.slice(h.indexOf('function replaceCatalogRows(nextRows) {'),h.indexOf('/* Crash breadcrumbs',h.indexOf('function replaceCatalogRows(nextRows) {')));
+vm.runInContext(replaceRows,c);
 const a=h.indexOf('  async loadSqlCatalog() {'),b=h.indexOf('  processingMode()',a);
 vm.runInContext('this.P={'+h.slice(a,b)+'};',c);
 const P=c.P;P.readSqlCatalog=async()=>({exists:false,revision:'',rows:[],metadata:{}});

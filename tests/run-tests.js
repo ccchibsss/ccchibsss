@@ -11,7 +11,7 @@ const app = scripts[scripts.length - 1];
 // v12.9.171: единственная строгая проверка версии. Раньше каждая проверка
 // перечисляла «или старая, или новая» строку — такая проверка проходит и на
 // необновлённой сборке, то есть ничего не гарантирует.
-const VERSION_OK = /const APP_VERSION = '12\.9\.189-single-ozon-export';/.test(app);
+const VERSION_OK = /const APP_VERSION = '12\.9\.190-duplicate-options-memory';/.test(app);
 new vm.Script(app); // синтаксис клиентского скрипта
 const gas = html.match(/<script type="text\/plain" id="gas-backend">([\s\S]*?)<\/script>/)[1];
 new vm.Script(gas); // синтаксис GAS-бэкенда
@@ -519,6 +519,7 @@ assert(!/\n        HVC\.rebuildIndex\(S\.rows\);\n        rowsChanged/.test(app)
     'function sourceSkuKey(v) { return String(v || ""); }\nfunction sourceBrandKey(v) { return String(v || ""); }\n' +
     'function ozonSourceMap() { return {}; }\nfunction isRemovedDbsName() { return false; }\n' +
     'const CategoryTnved = { typeInfo() { return { value: "", conflict: false }; }, findCode() { return ""; } };\n' +
+    grab(/function replaceCatalogRows\(nextRows\) \{[\s\S]*?\n\}\n/) +
     grab(/function dedupeCatalog\(onlyFull\) \{[\s\S]*?\n  return merged;\n\}\n/) +
     'this.S = S; this.dedupeCatalog = dedupeCatalog;', c4);
   const mk = () => ([
