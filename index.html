@@ -7427,7 +7427,7 @@ html { -webkit-text-size-adjust: 100%; }
           <div><label class="f">Доплата за доп. литр, ₽/л</label><input id="wbExtraLiter" type="number" value="14" readonly title="Официальная ставка с 19.10.2026"></div>
           <div><label class="f">Коэффициент склада WB</label><input id="wbWarehouseCoeff" type="number" step="0.05" value="1.7" title="Множитель из вашего тарифа WB; для старой поставки при необходимости включите подтверждённый индекс. По умолчанию 1,7 — только ориентир."></div>
           <div><label class="f">Доп. фикс. возврат FBW продавцу, ₽</label><input id="wbReturnExtraFixed" type="number" value="0" title="Только FBO/FBW: 0 для возврата покупатель→склад; для FBS действует отдельный тариф 25 ₽ + 4 ₽/л"></div>
-          <div><label class="f">WB удержание с цены продавца, %</label><input id="wbCommissionPct" type="number" min="0" max="100" step="0.1" value="15" title="Эффективное удержание от цены продавца после его скидок: рассчитывайте по детализации WB до логистики и платёжной услуги. СПП повторно не вычитается; уточните состав удержания."></div>
+          <div><label class="f">WB удержание с цены продавца, %</label><input id="wbCommissionPct" type="number" min="0" max="100" step="0.1" value="15" title="Эффективное удержание от цены продавца после его скидок. Оферта WB с 07.07.2026: ставка задаётся по ПРЕДМЕТУ, разброс 0,5–48%. FBS выше FBW у 95% предметов — ровно на 4,5 п.п. Автозапчасти: 26–40%. Расчёт сверяет ставку с ориентиром по категории и помечает занижение."><div class="hint" style="font-size:10px;margin-top:3px">Оферта 07.07.2026: ставка по предмету, FBS = FBW + 4,5 п.п.</div></div>
         </div>
         <div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:9px;margin-top:9px">
           <div><label class="f">Эквайринг WB, %</label><input id="wbAcquiringPct" type="number" step="0.1" value="1.5" title="Издержки эквайринга при переводе"></div>
@@ -7447,7 +7447,7 @@ html { -webkit-text-size-adjust: 100%; }
         <div class="hint" style="margin:0 0 10px;padding:9px;border:1px solid #9c7040;border-radius:8px;line-height:1.55"><b>Изменение Ozon с 01.12.2026.</b> Загрузите и сверьте актуальные тарифы, внесите свои ставки и расходы в настройки. Новая формула вознаграждения и снижения стоимости услуг в этой версии не реализована: даже после обновления ставок расчёт остаётся ориентировочным и может отличаться от кабинета. <a href="https://ferta.su/ozon/polnyy-spisok-komissiy-tarifov/2026-10-16-schitaet-komissiyu-prodazhu-novoy-formule-620" target="_blank" rel="noopener">История изменения и первоисточник</a>.</div>
         <div class="hint" style="margin-bottom:10px;line-height:1.6"><b>Ozon: проверьте тарифы в кабинете.</b> Вознаграждение и маршрут зависят от категории, типа, схемы, цены, объёма и направления. Значения в полях — настройки модели, а не подтверждённый факт; меняются со временем. Логистику, хранение, эквайринг, сдачу, возвраты и рекламу уточняйте по своим данным. Ориентир цены после изменения проверяйте заново.</div>
         <div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:9px">
-          <div><label class="f">Вознаграждение Ozon, %</label><input id="ozonCommissionPct" type="number" step="0.5" value="14" title="Точная ставка — в кабинете: «Цены и акции» → «Расходы по схемам продаж» → строка «Вознаграждение Ozon». Значение зависит от категории, типа товара и схемы."></div>
+          <div><label class="f">Вознаграждение Ozon, %</label><input id="ozonCommissionPct" type="number" step="0.5" value="14" title="Точная ставка — в кабинете: «Цены и акции» → «Расходы по схемам продаж» → строка «Вознаграждение Ozon». С 28.08.2026 действует сетка: до 100 ₽ — 17%, 101–300 ₽ — 23%, дороже 300 ₽ — ставка категории (до 52%, автотовары — 47%). Расчёт сверяет вашу ставку с этой сеткой и помечает занижение."><div class="hint" style="font-size:10px;margin-top:3px">С 28.08.2026: до 100 ₽ — <b>17%</b>, 101–300 ₽ — <b>23%</b>, дороже 300 ₽ — по категории</div></div>
           <div><label class="f">Ставка подтверждена в кабинете</label><select id="ozonRateConfirmed" title="Подтвердите ставку вознаграждения по кабинету: «Цены и акции» → «Расходы по схемам продаж» → «Вознаграждение Ozon». Пока не подтверждено, расчёт помечает ставку как непроверенную."><option value="0">нет — проверить</option><option value="1">да, сверено</option></select></div>
           <div><label class="f">Эквайринг Ozon, %</label><input id="ozonAcquiringPct" type="number" step="0.1" value="1.5" title="Тариф банка, обработавшего платёж покупателя. Ozon только перевыставляет услугу; фиксированной ставки не публикует (в примерах 1,5 %). Факт — в «Отчёте о перевыставлении услуг»."></div>
           <div><label class="f">Логистика по маршруту, ₽/ед</label><input id="ozonLogisticsManual" type="number" min="0" value="0" title="Фактический тариф из кабинета (матрица по цене, объёму и направлению с 06.04.2026). 0 помечается как неполный ввод, а не заменяется формулой."></div>
@@ -7505,7 +7505,7 @@ html { -webkit-text-size-adjust: 100%; }
           <div><label class="f">График выплаты ЯМ</label><select id="ymPayoutFrequency"><option value="DAILY">Ежедневно · 3,3%</option><option value="WEEKLY:1">Еженедельно · 1 неделя · 2,8%</option><option value="WEEKLY:2">Еженедельно · 2 недели · 2,3%</option><option value="WEEKLY:4">Еженедельно · 4 недели · 1,6%</option></select></div>
           <div><label class="f">Приём платежа, ₽/SKU</label><input id="agencyFeePerSku" type="number" min="0" step="0.01" value="0.12"></div>
           <div><label class="f">Спецтариф FBS до 300 ₽ / 5 л</label><select id="cheapFbsEnabled"><option value="1">включён · 42%</option><option value="0">выключен</option></select></div>
-          <div><label class="f">Родитель «Запчасти», % · справочно</label><input id="autoPartsFallbackPct" type="number" min="0" max="100" step="0.1" value="47" readonly title="Оценка из активной матрицы ЯМ; это не ручной ввод."></div>
+          <div><label class="f">Родитель «Запчасти», % · справочно</label><input id="autoPartsFallbackPct" type="number" min="0" max="100" step="0.1" value="47" readonly title="Оценка из активной матрицы ЯМ; это не ручной ввод. Официальная таблица ставок FBS с 01.10.2026: «Авто» — 52%, «Автомобильные инструменты» — 48,5%, «Все товары» — 42%. Для товаров ≤ 300 ₽ и ≤ 5 л с 01.04.2026 действует единый тариф 42% «всё включено»."></div>
         </div>
         <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin-top:9px">
           <div><label class="f">Доставка до СЦ ЯМ, ₽/кг</label><input id="fbsScKg" type="number" value="12"></div>
@@ -9418,6 +9418,11 @@ try {
       <button type="button" class="btn sm gh" id="expProfSave"><i class="fa-regular fa-floppy-disk"></i> Сохранить профиль</button>
     </div>
     <div class="hint" style="margin-top:8px">Нормализованные списки OE и группы артикулов разбираются по настройке «Разделитель OE-номеров и групп» в разделе «Данные»; в файле они всегда объединены через « / ». Одинаковые нормализованные коды выводятся один раз.</div>
+    <div id="expPresets" style="display:flex;gap:7px;flex-wrap:wrap;align-items:center;padding:10px 0 2px;border-top:1px solid var(--line);margin-top:8px">
+      <b style="font-size:11.5px"><i class="fa-solid fa-layer-group" style="color:var(--teal)"></i> Готовые наборы</b>
+      <span class="hint" id="expPresetHint" style="font-size:10.5px">заменяют выбор колонок целиком</span>
+      <div class="sp" style="flex:1"></div>
+    </div>
     <div id="expColsList" style="max-height:400px;overflow:auto;padding:6px 0 10px"></div>
   </div>
   <div class="pad" id="expLongTextNotice" hidden></div>
@@ -13623,7 +13628,7 @@ const ROWH = 34, PAGE = 60;
 /* ================== ЕДИНЫЙ РЕЕСТР ЛИМИТОВ (без магических чисел) ==================
    Все пороги производительности/квот собраны здесь; меняются в одном месте. */
 /* v10.4: единая версия приложения (зеркало APP_VERSION в GAS-бэкенде) */
-const APP_VERSION = '12.9.196-xlsx-preflight';
+const APP_VERSION = '12.9.197-export-presets-rates';
 const CONST = {
   WORKER_THRESHOLD: 20000,    // с этого размера filter/sort уходят в Web Worker
   GAS_SYNC_MAX: 20000,        // клиентский предел синхронизации в GAS (лимит 6 мин)
@@ -20947,6 +20952,10 @@ function calcMarketplacesEconomics(p, ov, meta) {
   // Enter an effective deduction from the seller's price, derived from the
   // statement. Platform discount / buyer's price must not be subtracted twice.
   const wbEffectiveCommPct = wbCommPct;
+  /* v12.9.197: сверка с официальным КВВ WB (оферта 07.07.2026). */
+  const wbCategoryText = [p.category, p.category_type, p.ozon_category, p.name].filter(Boolean).join(' ');
+  const wbFloorRate = wbRateFloor(activeFulfillment === 'FBS', wbCategoryText);
+  const wbRateUnderstated = !!(wbFloorRate && wbFloorRate.pct > wbCommPct + 0.01);
   const wbTransferPct = Math.max(0, num(cfg.wbAcquiringPct == null ? 1.5 : cfg.wbAcquiringPct));
   const wbAdsPct = scenarioPct('WB', 'boostPct', Math.max(0, num(cfg.wbBoostPct)));
   const wbCofinPct = scenarioPct('WB', 'cofinPct', 0);
@@ -20978,6 +20987,13 @@ function calcMarketplacesEconomics(p, ov, meta) {
     const liters = v > 0 ? Math.max(0.01, v) : 0;
     const isKgt = num(p.weight) > 25 || Math.max(num(p.length), num(p.width), num(p.height)) > 120 || (num(p.length) + num(p.width) + num(p.height) > 200);
     const commBasePct = Math.max(0, keepZero(p.ozon_commission ?? cfg.ozonCommissionPct, 14));
+    /* v12.9.197: сверка с официальной сеткой Ozon. Если цена попадает в порог
+       (до 100 ₽ — 17%, 101–300 ₽ — 23%) или категория даёт большую ставку,
+       чем заданная, расчёт помечает SKU. Молчаливое занижение комиссии —
+       главная причина «красивой» маржи, которой на Ozon не существует. */
+    const ozonCategoryText = [p.ozon_category, p.ozon_type, p.category, p.category_type].filter(Boolean).join(' ');
+    const ozonFloorRate = ozonRateFloor(p.price, ozonCategoryText);
+    const ozonRateUnderstated = !!(ozonFloorRate && ozonFloorRate.pct > commBasePct + 0.01);
     /* v12.9.18 (FBS): за отгрузку в первые 12 часов Ozon даёт скидку к тарифу за продажу
        — до 3 п.п. (12–24 ч — 2 п.п.), с 06.10.2026 скидка считается как «базовая ×
        коэффициент индекса ошибок». Итог зависит от статистики продавца, поэтому берём
@@ -21097,6 +21113,9 @@ function calcMarketplacesEconomics(p, ov, meta) {
       nonStdRub, nonStdPct, nonStdApplied: nonStdRub > 0, nonStdTrigger,
       nonStdByWeight, nonStdByCategory, nonStdFlag,
       commissionRateConfirmed: !commissionUnconfirmed, commissionSource: commissionFromSku ? 'sku' : (rateConfirmed ? 'cabinet' : 'unconfirmed'),
+      /* v12.9.197: ставка ниже официальной сетки Ozon для этой цены/категории. */
+      commissionUnderstated: ozonRateUnderstated, commissionFloorPct: ozonFloorRate ? ozonFloorRate.pct : null,
+      commissionFloorLabel: ozonFloorRate ? ozonFloorRate.label : '',
       details: () => ozonFulfillment === 'REALFBS'
         ? `Ozon realFBS: доставка продавца ${money(realFbsDelivery)} · возврат ${money(realFbsReturn)}${tariffIncomplete ? ' · НЕ ЗАДАНА ДОСТАВКА' : ''}`
         : `Ozon ${ozonFulfillment}: маршрут ${money(middleMileRub)} (ручной тариф) · выдача ${money(lastMileRub)} · сдача ${money(scDeliveryRub)} (${handoverLabel})${nonStdRub > 0 ? ' · нестандарт ' + money(nonStdRub) + ' (' + nonStdPct + ' % ≤ ' + money(nonStdCap) + ')' : ''}${shipDiscountPp > 0 ? ' · скидка за отгрузку до слота ' + shipDiscountPp + ' п.п.' : ''}${lateShipRub > 0 ? ' · штраф за позднюю отгрузку ' + money(lateShipRub) : ''}${returnStorageRub > 0 ? ' · хранение возврата ' + money(returnStorageRub) : ''} · обработка ${money(processingRub)}${commissionUnconfirmed ? ' · ставка вознаграждения не подтверждена в кабинете' : ''}${tariffIncomplete ? ' · НЕ ЗАДАНА ЛОГИСТИКА ПО МАРШРУТУ' : ''}`
@@ -21142,6 +21161,12 @@ function calcMarketplacesEconomics(p, ov, meta) {
   const ymQuoteComm = quote && quote.useCommissionQuote && quote.placementKnown && quote.placementPct >= 0 ? quote.placementPct : null;
   const ymPlacementBasePct = ymQuoteComm !== null ? ymQuoteComm : Math.max(0, keepZero(t.commission_pct ?? t.commission ?? cfg.autoPartsFallbackPct, 47));
   const ymPlacementPct = scenarioPct('YM', 'ymCommissionPct', ymPlacementBasePct);
+  /* v12.9.197: сверка с таблицей процентных ставок ЯМ (FBS с 01.10.2026).
+     Ставка ЯМ почти всегда 42–52%, поэтому заданные в настройках проценты
+     ниже 40 — почти наверняка занижение. */
+  const ymCategoryText = [p.category, p.category_type, p.ozon_category, p.name].filter(Boolean).join(' ');
+  const ymFloorRate = ymRateFloor(p.price, p.volume, ymModel === 'FBS', ymCategoryText);
+  const ymRateUnderstated = !!(ymFloorRate && ymFloorRate.pct > ymPlacementPct + 0.01);
   const ymTransferPct = quote && quote.usePayoutQuote && quote.transferPct > 0 ? quote.transferPct : (num(t.payment_transfer_pct) > 0 ? num(t.payment_transfer_pct) : payout.pct);
   const ymAgencyFee = num(t.agency_fee_per_sku) > 0 ? num(t.agency_fee_per_sku) : Math.max(0, num(cfg.agencyFeePerSku == null ? 0.12 : cfg.agencyFeePerSku));
   const ymBoostPct = scenarioPct('YM', 'boostPct', Math.max(0, num(t.boost_pct || 0)));
@@ -21274,9 +21299,14 @@ function calcMarketplacesEconomics(p, ov, meta) {
   const scopeMp = meta && meta.scopeMp ? String(meta.scopeMp).toUpperCase() : 'ALL';
   const needMp = code => scopeMp === 'ALL' || scopeMp === code;
   const wbEco = needMp('WB') ? solveMarketplacePrices(evaluateWb, evaluateWb(currentEffPrice), tgtMargin) : null;
+  /* v12.9.197: результат решателя создаётся из evaluateWb, поэтому флаги сверки
+     ставок переносим после него, а не внутри. */
+  if (wbEco) { wbEco.commissionUnderstated = wbRateUnderstated; wbEco.commissionFloorPct = wbFloorRate ? wbFloorRate.pct : null; wbEco.commissionFloorLabel = wbFloorRate ? wbFloorRate.label : ''; }
   const ozonEco = needMp('OZON') ? solveMarketplacePrices(evaluateOzon, evaluateOzon(currentEffPrice), tgtMargin) : null;
   const ymCheapBoundary = needMp('YM') && cheapFbsTariff(p, 300, rawVolume, explicitVolume).applied ? 300 : 0;
   const ymEco = needMp('YM') ? solveMarketplacePrices(evaluateYm, evaluateYm(currentEffPrice), tgtMargin, ymCheapBoundary) : null;
+  if (ymEco) { ymEco.commissionUnderstated = ymRateUnderstated; ymEco.commissionFloorPct = ymFloorRate ? ymFloorRate.pct : null;
+    ymEco.commissionFloorLabel = ymFloorRate ? ymFloorRate.label : ''; ymEco.smallGoodsTariff = !!(ymFloorRate && ymFloorRate.smallGoods); }
   const mmEco = needMp('MM') ? solveMarketplacePrices(evaluateMm, evaluateMm(currentEffPrice), tgtMargin) : null;
   const avitoEco = needMp('AVITO') ? solveMarketplacePrices(evaluateAvito, evaluateAvito(currentEffPrice), tgtMargin) : null;
   if (ozonEco) ozonEco.inputUnavailable = ozonEco.fulfillment === 'REALFBS' && !!ozonEco.tariffIncomplete;
@@ -21400,7 +21430,7 @@ const _ecoLayouts = new Map();
    Остальные (~40 на маркетплейс) не хранятся в памяти по каждому SKU. */
 const MP_ECO_KEEP = ['revenue','netProfit','cogs','commissionRub','acquiringRub','logisticsRub','lastMileRub',
   'returnsRub','middleMileRub','fboAssemblyRub','dropoffRub','commissionPct','netProfitUnit','margin',
-  'breakEvenPrice','tgtPrice','fulfillment','isKgt','liters','nonStdRub','handoverRub','lateShipRub','returnStorageRub','shipDiscountPp','nonStdByWeight','nonStdByCategory','nonStdFlag','commissionRateConfirmed','returnRateInvalid','inputUnavailable','tariffIncomplete','comparisonEligible','comparisonReasons','realFbsServiceRub','failedCaseCost','failedCostSource','storageDays'];
+  'breakEvenPrice','tgtPrice','fulfillment','isKgt','liters','nonStdRub','handoverRub','lateShipRub','returnStorageRub','shipDiscountPp','nonStdByWeight','nonStdByCategory','nonStdFlag','commissionRateConfirmed','commissionUnderstated','commissionFloorPct','returnRateInvalid','inputUnavailable','tariffIncomplete','comparisonEligible','comparisonReasons','realFbsServiceRub','failedCaseCost','failedCostSource','storageDays'];
 function buildEcoLayout(keys) {
   const proto = Object.create(null);
   keys.forEach((k,i) => Object.defineProperty(proto,k,{enumerable:true,get(){return this._v[i];}}));
@@ -46478,6 +46508,26 @@ function exportCatalog() {
     { g: 'calc', k: 'handOverOzon', n: 'Сдача отправления Ozon, ₽', w: 19, f: '#,##0.00', src: p => p.mp?.OZON?.handoverRub ?? p.mp?.OZON?.scDeliveryRub ?? 0 },
     { g: 'calc', k: 'nonStdOzon', n: 'Обработка нестандартного Ozon, ₽', w: 22, f: '#,##0.00', src: p => p.mp?.OZON?.nonStdRub ?? 0 },
     { g: 'calc', k: 'ozonRateConf', n: 'Ставка Ozon подтверждена', w: 18, src: p => ozonRateReviewed(p) ? 'да — индивидуально' : 'нет — проверьте SKU' },
+    /* v12.9.197: официальная сетка Ozon против заданной ставки. Показывает ровно
+       те SKU, где прибыль посчитана по заниженной комиссии. */
+    { g: 'calc', k: 'ozonRateCheck', n: 'Ставка Ozon по сетке, %', w: 22, f: '0.0', src: p => {
+        const e = p.mp && p.mp.OZON; if (!e || e.commissionFloorPct == null) return '';
+        return e.commissionFloorPct; } },
+    /* v12.9.197: одна сводная колонка по всем площадкам — что именно занижено. */
+    { g: 'calc', k: 'rateAudit', n: 'Сверка ставок с официальными', w: 52, txt: 1, src: p => {
+        const out = [];
+        for (const [mp, name] of [['OZON', 'Ozon'], ['WB', 'WB'], ['YM', 'Я.Маркет']]) {
+          const e = p.mp && p.mp[mp];
+          if (!e || e.commissionFloorPct == null) continue;
+          if (e.commissionUnderstated) out.push(name + ': ' + fmt(num(e.commissionPct)) + '% < ' + fmt(num(e.commissionFloorPct)) + '%');
+          else out.push(name + ': ок');
+        }
+        return out.join(' · ');} },
+    { g: 'calc', k: 'ozonRateNote', n: 'Проверка ставки Ozon', w: 46, txt: 1, src: p => {
+        const e = p.mp && p.mp.OZON; if (!e) return '';
+        if (!e.commissionUnderstated) return 'ставка не ниже сетки';
+        return 'ставка ' + fmt(num(e.commissionPct)) + '% ниже сетки ' + fmt(num(e.commissionFloorPct)) + '% (' + e.commissionFloorLabel + ') — проверьте в кабинете';
+      } },
     /* v12.9.18 (FBS): статьи, которые Ozon берёт именно на FBS. */
     { g: 'calc', k: 'lateShipOzon', n: 'Штраф за позднюю отгрузку Ozon, ₽', w: 22, f: '#,##0.00', src: p => p.mp?.OZON?.lateShipRub ?? 0 },
     { g: 'calc', k: 'shipDiscOzon', n: 'Скидка за отгрузку до слота Ozon, п.п.', w: 24, f: '0.0', src: p => p.mp?.OZON?.shipDiscountPp ?? 0 },
@@ -46851,6 +46901,61 @@ const DataOnlyExport = {
   }
 };
 
+
+/* v12.9.197: готовые наборы колонок. 205 колонок в каталоге выгрузки — это
+   справочник, а не рабочий набор: для загрузки карточек нужно ~20 полей, для
+   разбора экономики — около 25. Наборы заменяют ручной выбор галочек.
+   OE-поля намеренно исключены из набора загрузки: именно длинные OE-списки
+   упираются в лимит ячейки Excel 32 767 символов (реальный PPK10207 — 41 066). */
+const EXPORT_PRESETS = [
+  {
+    id: 'ozon_upload',
+    name: 'Загрузка в OZON',
+    icon: 'fa-cloud-arrow-up',
+    note: '20 колонок для карточки Ozon. Без OE-списков — Excel не упрётся в лимит ячейки.',
+    keys: ['article', 'brand', 'name', 'barcode', 'ozon_category', 'ozon_type', 'tnved',
+      'applicability', 'analog_list', 'multiplicity', 'weight', 'length', 'width', 'height',
+      'price', 'cost', 'stock', 'image_url', 'currency', 'description']
+  },
+  {
+    id: 'econ_review',
+    name: 'Экономика · для разбора',
+    icon: 'fa-calculator',
+    note: '25 колонок: маржа, безубыток, рекомендуемая цена и структура расходов по выбранной площадке.',
+    keys: ['article', 'brand', 'name', 'category',
+      'profitOzon', 'marginOzon', 'beOzon', 'tgtOzon',
+      'profitWB', 'marginWB', 'beWB', 'tgtWB',
+      'effPrice', 'netProfit', 'margin', 'roi',
+      'commission', 'logistics', 'lastMile', 'acquiring', 'returns', 'tax',
+      'costPerUnit', 'breakEvenPrice', 'priceToSet']
+  },
+  {
+    id: 'oe_enrich',
+    name: 'Обогащение · OE и аналоги',
+    icon: 'fa-diagram-project',
+    note: 'Каталог V без расчётов: OE, аналоги, применимость, габариты, описание. CSV — длинные списки сохранятся целиком.',
+    keys: ['article', 'originalArticle', 'brand', 'name', 'oe_numbers', 'oe_norm', 'oe_list',
+      'analog_list', 'applicability', 'group_articles', 'category', 'tnved',
+      'barcode', 'multiplicity', 'weight', 'length', 'width', 'height', 'dimensions_str',
+      'image_url', 'description']
+  },
+  {
+    id: 'price_stock',
+    name: 'Цены и остатки',
+    icon: 'fa-tags',
+    note: 'Минимальный файл для еженедельного обновления: только то, что меняется.',
+    keys: ['article', 'article_norm', 'brand', 'name', 'price', 'cost', 'stock', 'multiplicity', 'currency', 'barcode']
+  },
+  {
+    id: 'mp_compare',
+    name: 'Сравнение площадок',
+    icon: 'fa-scale-balanced',
+    note: 'Чистая прибыль и маржа по пяти маркетплейсам одной строкой.',
+    keys: ['article', 'brand', 'name', 'bestMp', 'profitDiff',
+      'profitOzon', 'marginOzon', 'profitWB', 'marginWB', 'profitYM', 'marginYM',
+      'profitMM', 'marginMM', 'profitAvito', 'marginAvito']
+  }
+];
 const Exp = {
   pick: null,
   mps: null,
@@ -46904,6 +47009,48 @@ const Exp = {
       }
     });
     this.updateCount();
+  },
+  /* v12.9.197: панель готовых наборов. Показывает, какой набор сейчас активен,
+     и не даёт применить набор, в котором есть колонки отключённого маркетплейса. */
+  renderPresets() {
+    const box = $('#expPresets');
+    if (!box) return;
+    const cat = exportCatalog();
+    const known = new Set(cat.map(c => c.k));
+    const active = EXPORT_PRESETS.filter(pr => {
+      const keys = pr.keys.filter(k => known.has(k));
+      const selected = cat.filter(c => this.pick && this.pick[c.k]).map(c => c.k);
+      return keys.length && keys.length === selected.length && keys.every(k => this.pick && this.pick[k]);
+    }).map(pr => pr.id);
+    const head = box.innerHTML.split('<div class="sp"')[0];
+    box.innerHTML = head + EXPORT_PRESETS.map(pr => {
+      const missing = pr.keys.filter(k => !known.has(k)).length;
+      const on = active.includes(pr.id);
+      return `<button type="button" class="btn sm ${on ? 'ok' : 'gh'}" data-exp-preset="${pr.id}" title="${esc(pr.note)}${missing ? ' · ' + missing + ' колонок нет в каталоге' : ''}"><i class="fa-solid ${pr.icon}"></i> ${esc(pr.name)}</button>`;
+    }).join('') + `<div class="sp" style="flex:1"></div>${active.length ? '<span class="hint" style="font-size:10.5px;color:var(--teal)">набор применён</span>' : ''}`;
+    $$('#expPresets [data-exp-preset]').forEach(btn => btn.onclick = () => this.applyPreset(btn.dataset.expPreset));
+  },
+  applyPreset(id) {
+    const pr = EXPORT_PRESETS.find(x => x.id === id);
+    if (!pr) return;
+    const cat = exportCatalog();
+    const known = new Set(cat.map(c => c.k));
+    const activeMps = this.activeMps();
+    /* Набор не может включить колонку выключенного маркетплейса — это сломало бы
+       профиль и вернуло блок отключённой площадки. */
+    const sel = Object.fromEntries(cat.map(c => [c.k, false]));
+    let skipped = 0;
+    pr.keys.forEach(k => {
+      if (!known.has(k)) { skipped++; return; }
+      const col = cat.find(c => c.k === k);
+      if (col && exportColumnExcluded(col, activeMps)) { skipped++; return; }
+      sel[k] = true;
+    });
+    this.pick = sel;
+    this.open();
+    const n = Object.values(sel).filter(Boolean).length;
+    if (skipped) Toast.warn('Набор применён частично', `${pr.name}: ${n} колонок. ${skipped} недоступно — выключен маркетплейс или колонки нет в каталоге.`);
+    else Toast.ok('Набор применён', `${pr.name} · ${n} колонок`);
   },
   /* v12.9.8: панель готовности данных. Показывает, из чего посчитается цена,
      и прямо говорит, почему прибыль/маржа будут нулевыми. */
@@ -47076,6 +47223,7 @@ const Exp = {
       if (label) label.classList.toggle('on', input.checked);
       Exp.setMp(input.dataset.expMp, input.checked);
     });
+    this.renderPresets();
     $$('#expColsList .chip[data-k]').forEach(ch => ch.onclick = () => { const k = ch.dataset.k; sel[k] = !sel[k]; Exp.open(); });
     this.updateCount();
     $('#expNote').innerHTML = `XLSX: живые формулы ${$('#expFormulas').classList.contains('on') ? '<b style="color:#2fd6a3">включены</b>' : '<b style="color:#ff9f43">выключены (значения)</b>'} · защита формул ${$('#expProtect').classList.contains('on') ? 'вкл' : 'выкл'} · расширенное условное форматирование на всех листах · источник тарифов: <b>${S.tariffs.mode === 'api' ? 'API ЯМ' : 'LOCAL EXCEL (СИМУЛЯЦИЯ)'}</b>`;
@@ -52668,6 +52816,103 @@ function refreshFulfillmentControls() {
   const o = document.getElementById('ozonFulfillmentMode'); if (o) o.value = c.ozonRealFbsMode === 'REALFBS' ? 'REALFBS' : 'COMMON';
   const warn = document.getElementById('fulfillmentReviewBanner'); if (warn) warn.style.display = common === 'SELECT_MODE' ? 'block' : 'none';
   const info = document.getElementById('fulfillmentSchemeInfo'); if (info) info.style.display = common !== 'SELECT_MODE' && oz === 'REALFBS' ? 'flex' : 'none';
+}
+/* v12.9.197 · официальная сетка вознаграждения Ozon (с 28.08.2026).
+   До 100 ₽ — 17%, от 101 до 300 ₽ — 23%, дороже 300 ₽ — ставка категории.
+   Источник: справка Ozon «Вознаграждение Ozon за продажу товаров», таблица
+   с 28 августа 2026; ценовые пороги действуют для FBO, FBO Fresh и FBS.
+   Значения — МАКСИМУМ по категории, без региональных коэффициентов и скидок
+   за отсрочку выплат, поэтому порог даёт не точную ставку, а предупреждение:
+   подставлять категорийный процент вслепую нельзя, у типов внутри категории
+   разброс до 20 п.п. */
+const OZON_RATE_TIERS = [
+  { max: 100, pct: 17, label: 'до 100 ₽' },
+  { max: 300, pct: 23, label: '101–300 ₽' }
+];
+const OZON_CATEGORY_RATES = [
+  { match: /одежд|обув|аксессуар|ювелир|бель[её]/i, max: 52, name: 'Одежда, обувь, аксессуары' },
+  { match: /красот|гигиен|косметик|парфюм/i, max: 52, name: 'Красота и гигиена' },
+  { match: /дом|сад|мебел|текстил|посуд/i, max: 52, name: 'Дом и сад' },
+  { match: /спорт|отдых|туризм/i, max: 52, name: 'Спорт и отдых' },
+  { match: /бытов.*техник|техника для дома/i, max: 51, name: 'Бытовая техника' },
+  { match: /ремонт|строительств|инструмент/i, max: 51, name: 'Строительство и ремонт' },
+  { match: /аптек|лекарств|медицин/i, max: 51, name: 'Аптека' },
+  { match: /хобби|творчеств|рукодел/i, max: 50, name: 'Хобби и творчество' },
+  { match: /животн|зоотовар|корм/i, max: 48, name: 'Товары для животных' },
+  { match: /авто|запчаст|шин|диск/i, max: 47, name: 'Автотовары' },
+  { match: /электроник|гаджет|компьютер|телефон|ноутбук/i, max: 47, name: 'Электроника' },
+  { match: /продукт|питани|еда|напит/i, max: 40, name: 'Продукты питания' }
+];
+const OZON_RATE_MAX_CAP = 55;
+const OZON_RATE_DEFAULT_PCT = 10; // товар без категории и типа — по справке Ozon
+/* Нижняя граница применимой ставки для цены: порог до 100/300 ₽ или сама
+   категорийная ставка, если она ниже порога (так бывает у дешёвых категорий). */
+function ozonRateFloor(price, categoryText) {
+  const p = num(price);
+  if (!(p > 0)) return null;
+  for (const tier of OZON_RATE_TIERS) if (p <= tier.max) return tier;
+  const text = String(categoryText || '');
+  let best = null;
+  for (const row of OZON_CATEGORY_RATES) {
+    if (!row.match.test(text)) continue;
+    if (!best || row.max > best.pct) best = { pct: Math.min(row.max, OZON_RATE_MAX_CAP), label: row.name, category: true };
+  }
+  return best;
+}
+function ozonRatePct(p, cfg) {
+  const rate = ozonRateNumber(p, cfg || S.settings);
+  return Number.isFinite(rate) && rate > 0 ? rate : 0;
+}
+/* v12.9.197 · официальные ставки вознаграждения WB и Яндекс Маркета.
+   WB: оферта с 07.07.2026, справочник КВВ (~7 400 предметов). FBS выше FBW
+   у 95% предметов — ровно на 4,5 п.п. Ставки — по предмету, не по категории:
+   разброс внутри «Автозапчастей» 26–40%, поэтому таблица ниже — ориентир для
+   предупреждения, а не точный тариф.
+   ЯМ: таблица процентных ставок FBS с 01.10.2026. «Авто» — 52%, «Все товары»
+   — 42%; от 01.04.2026 для товаров ≤ 300 ₽ и ≤ 5 л действует единый тариф 42%
+   (в него уже входят размещение, доставка и средняя миля). */
+const WB_FBS_OVER_FBW_PP = 4.5;
+/* Порядок важен: сверху специфичные предметы, снизу широкие категории. */
+const WB_CATEGORY_RATES = [
+  { match: /бытов.*техник|электроник|смартфон|наушник/i, fbs: 40, name: 'Электроника' },
+  { match: /посуд|инвентар|текстил.*дом|постельн/i, fbs: 43, name: 'Посуда и текстиль' },
+  { match: /аксессуар|рюкзак|сумк/i, fbs: 45, name: 'Аксессуары' },
+  { match: /обувь|кроссовк|ботинк|туфл/i, fbs: 46, name: 'Обувь' },
+  { match: /красот|косметик|парфюм|шампун/i, fbs: 47, name: 'Красота' },
+  { match: /игрушк|детск/i, fbs: 42, name: 'Игрушки' },
+  { match: /авто|запчаст|шин|диск|мото/i, fbs: 40, name: 'Автозапчасти' },
+  { match: /продукт|питани|конфет/i, fbs: 35, name: 'Продукты' },
+  { match: /одежд|бель[её]|купальник/i, fbs: 48, name: 'Одежда' }
+];
+/* WB FBS не бывает ниже FBW; базовая ставка FBO берётся из настроек. */
+function wbRateFloor(isFbs, categoryText) {
+  const text = String(categoryText || '');
+  const row = WB_CATEGORY_RATES.find(r => r.match.test(text));
+  const fbo = row ? row.fbs - WB_FBS_OVER_FBW_PP : null;
+  if (fbo == null) return null;
+  return { pct: isFbs ? row.fbs : fbo, label: row.name + (isFbs ? ' · FBS' : ' · FBO'), category: true };
+}
+const YM_SMALL_GOODS_PCT = 42;
+const YM_SMALL_GOODS_MAX_PRICE = 300;
+const YM_SMALL_GOODS_MAX_LITERS = 5;
+/* Порядок важен: правила проверяются сверху вниз, поэтому подкатегории стоят
+   ВЫШЕ родительской «Авто». Иначе «Автомобильные инструменты» (48,5%) получили
+   бы 52% родителя — тест это ловил. */
+const YM_CATEGORY_RATES = [
+  { match: /автомобильн.*инструмент|автоинструмент/i, fbs: 48.5, name: 'Автомобильные инструменты' },
+  { match: /автохими|ароматизатор/i, fbs: 50.5, name: 'Автохимия' },
+  { match: /авто|запчаст|шин|диск|мото/i, fbs: 52, name: 'Авто' }
+];
+function ymRateFloor(price, liters, isFbs, categoryText) {
+  const p = num(price), v = num(liters);
+  /* Спецтариф — «всё включено»: подставлять его поверх отдельных услуг нельзя,
+     поэтому показываем отдельной пометкой, а не как процент размещения. */
+  const smallGoods = p > 0 && p <= YM_SMALL_GOODS_MAX_PRICE && v > 0 && v <= YM_SMALL_GOODS_MAX_LITERS;
+  const text = String(categoryText || '');
+  const row = YM_CATEGORY_RATES.find(r => r.match.test(text));
+  const base = row ? { pct: row.fbs, label: row.name + ' · FBS', category: true }
+    : { pct: YM_SMALL_GOODS_PCT, label: 'Все товары · FBS', category: false };
+  return Object.assign({ smallGoods }, base);
 }
 function ozonOwnRate(p) { return !!p && p.ozon_commission !== undefined && p.ozon_commission !== null && p.ozon_commission !== ''; }
 function ozonRateNumber(p, cfg) { return ozonOwnRate(p) ? num(p.ozon_commission) : num((cfg || S.settings || {}).ozonCommissionPct); }
