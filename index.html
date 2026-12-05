@@ -9395,7 +9395,7 @@ try {
 <div id="thermalPrintOutput"></div>
 
 <div class="modal" id="mExport" role="dialog" aria-modal="true" aria-label="Экспорт"><div class="mbox" style="width:900px">
-  <div class="mhead"><i class="fa-solid fa-file-export" style="color:var(--teal)"></i><h3>Экспорт · выбор колонок</h3><div class="sp" style="flex:1"></div><span class="hint" id="expCount"></span><button type="button" class="btn sm gh" data-close><i class="fa-solid fa-xmark"></i></button></div>
+  <div class="mhead"><i class="fa-solid fa-file-export" style="color:var(--teal)"></i><h3>Экспорт · выбор колонок</h3><div class="sp" style="flex:1"></div><span class="hint" id="expCount"></span><div class="hint" id="expCountWhy" style="font-size:10.5px;max-width:420px"></div><button type="button" class="btn sm gh" data-close><i class="fa-solid fa-xmark"></i></button></div>
   <div class="mbody" style="padding:0 16px 0">
     <!-- Баннер быстрого переключения на OZON -->
     <div style="background:rgba(47,214,163,0.1);border:1px solid rgba(47,214,163,0.3);border-radius:8px;padding:9px 13px;margin:10px 0 12px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
@@ -13634,7 +13634,7 @@ const ROWH = 34, PAGE = 60;
 /* ================== ЕДИНЫЙ РЕЕСТР ЛИМИТОВ (без магических чисел) ==================
    Все пороги производительности/квот собраны здесь; меняются в одном месте. */
 /* v10.4: единая версия приложения (зеркало APP_VERSION в GAS-бэкенде) */
-const APP_VERSION = '12.9.199-ozon-commission-formula';
+const APP_VERSION = '12.9.200-default-export-set';
 const CONST = {
   WORKER_THRESHOLD: 20000,    // с этого размера filter/sort уходят в Web Worker
   GAS_SYNC_MAX: 20000,        // клиентский предел синхронизации в GAS (лимит 6 мин)
@@ -46532,6 +46532,91 @@ const YM_EXPORT_ONLY_FIELDS = new Set(['returnLogK','returnPerKg','returnFixed',
    эти поля не экспортируются, поэтому формула не строилась и в ячейке оставалась
    константа 0. Правильнее не показывать такую колонку вовсе. */
 const YM_ONLY_EXPORT_FIELDS = new Set(['specialFee','penalties']);
+/* v12.9.200: колонки, которые дублируют другую колонку и по умолчанию выключены.
+   Скрываем их из стартового набора, но оставляем в каталоге: профили экспорта
+   могли их использовать, а тождественность частью зависит от данных.
+   article_norm      — нормализованная форма артикула;
+   ozonScheme        — та же схема, что в «Расчётная схема активной площадки»;
+   ozonLiters        — тот же объём, что в «Объём, л»;
+   commissionFlat    — совпадает с «Размещением» только при ПЦТ = 0;
+   profitOzon        — равно «ЧП на 1 ед.» при выбранной площадке Ozon;
+   lastMileP         — копия «Доставки покупателю».
+   Формулы на эти колонки не ссылаются (проверено), поэтому скрытие не ломает
+   живые формулы. */
+function exportColumnOptIn(c) { return !!(c && c.optIn); }
+/* v12.9.200: «пустая у всех строк» — данные, которых в каталоге просто нет
+   (OE-списки до обогащения, коды ЧЗ до маркировки, колонки отключённых
+   площадок). Такие колонки не выбрасываем: они включатся вместе с данными,
+   как только появятся, но стартовый набор ими не забиваем. Постоянные
+   величины строки (себестоимость, кратность, страховые сборы) остаются —
+   они не «пустые», они одинаковые у всех товаров. */
+/* Поля, которые не прячем даже при пустом значении: идентификация строки
+   (иначе файл нельзя ни сверить, ни загрузить обратно) плюс габариты, цена,
+   себестоимость и остаток — без них карточка и расчёт не собираются.
+   Группа ozn (категория/тип Ozon) — обязательные поля загрузки в Ozon. */
+const EXPORT_BLANK_CHECK = new Set(['article','brand','name','barcode','price','cost','stock',
+  'weight','length','width','height','multiplicity','category','ozon_category','ozon_type']);
+function exportColumnBlankEverywhere(c, rows) {
+  if (!c || !rows || !rows.length) return false;
+  if (EXPORT_BLANK_CHECK.has(c.k) || c.g === 'ozn') return false;   // ключевые поля не прячем никогда
+  /* Пусто = '', null, undefined или «—». Явный ноль пустым НЕ считается:
+     у части товаров себестоимость 0 и это значимая величина, а не отсутствие
+     данных, — иначе колонка выпадала бы из набора при неполном каталоге. */
+  const isEmpty = x => x === undefined || x === null || String(x).trim() === '' || String(x).trim() === '—';
+  let anyValue = false;
+  for (const r of rows) {
+    let x;
+    try { x = c.src ? c.src(r) : c.custom ? (r.custom || {})[c.custom] : r[c.k]; }
+    catch (e) { return false; }            // ошибка чтения — не повод прятать
+    if (!isEmpty(x)) { anyValue = true; break; }
+  }
+  return !anyValue;
+}
+/* v12.9.200: зависимости живых формул. Колонку, на которую ссылается хоть одна
+   формула, нельзя прятать в стартовом наборе: Excel-лист потеряет расчёт
+   (strictRef выбрасывает формулу и пишет предупреждение). Набор строится из
+   exportCatalog(), поэтому зависимости вычисляются один раз. */
+let _exportFormulaDeps = null;
+function exportFormulaDeps() {
+  if (_exportFormulaDeps) return _exportFormulaDeps;
+  const cat = exportCatalog(), all = new Set(cat.map(c => c.k)), deps = new Set();
+  for (const c of cat) {
+    if (typeof c.xl !== 'function') continue;
+    const seen = new Set();
+    /* Значение зависимости должно годиться и как строка, и как функция:
+       в netProfit встречается r.__ymAbsent(k), а в остальных шаблонах — конкатенация.
+       Иначе проверка падала на первом же вызове и зависимости не собирались. */
+    const stub = () => false;
+    stub.toString = () => 'X';
+    stub.valueOf = () => 'X';
+    stub[Symbol.toPrimitive] = () => 'X';
+    /* Служебный ключ __ymAbsent — это функция, а не колонка: в зависимостях ей
+       делать нечего, но знать о ней полезно тесту, поэтому собираем отдельно. */
+    const probe = new Proxy({}, {
+      get(t, k) {
+        if (typeof k === 'symbol') return undefined;
+        if (String(k) === '__ymAbsent') return stub;
+        seen.add(String(k)); return stub;
+      },
+      has(t, k) { if (String(k) !== '__ymAbsent') seen.add(String(k)); return true; }
+    });
+    try { c.xl(2, probe); } catch (e) { }
+    for (const k of seen) if (all.has(k)) deps.add(k);
+  }
+  _exportFormulaDeps = deps;
+  return deps;
+}
+/* Стартовый набор выгрузки: колонки выбранной площадки, без дублей. Колонки,
+   пустые у всех SKU, пропускаем — НО оставляем те, на которые ссылаются живые
+   формулы: иначе Excel-лист потеряет расчёт при видимом результате.
+   Вынесено в функцию, чтобы правило можно было проверить тестом. */
+function exportDefaultKeys(rows, activeMps) {
+  const list = rows || [];
+  return new Set(exportCatalog().filter(c => {
+    if (exportColumnExcluded(c, activeMps) || exportColumnOptIn(c)) return false;
+    return !exportColumnBlankEverywhere(c, list) || exportFormulaDeps().has(c.k);
+  }).map(c => c.k));
+}
 function exportColumnExcluded(c, activeMps) {
   const mp = exportMarketplaceOf(c) || (c && YM_ONLY_EXPORT_FIELDS.has(c.k) ? 'YM' : '');
   if (mp) return !activeMps.has(mp);
@@ -46576,7 +46661,7 @@ function exportCatalog() {
     { g: 'in', k: 'article', n: 'Артикул', w: 18, txt: 1 }, { g: 'in', k: 'originalArticle', n: 'Ориг.артикул', w: 18, txt: 1, src: p => p.originalArticle || p.article || '' },
     { g: 'in', k: 'brand', n: 'Бренд', w: 13 }, { g: 'in', k: 'name', n: 'Название', w: 40 },
     { g: 'in', k: 'recommendedPrice', n: 'Цена рекомендованная (из прайса), ₽', w: 27, f:'0.00', exportOnly:true, src:p => RecommendedPrice.value(p) == null ? '' : RecommendedPrice.value(p) },
-    { g: 'in', k: 'article_norm', n: 'Артикул (норм.)', w: 20, txt: 1, src: p => p.article_norm || normArticle(p.article) },
+    { g: 'in', optIn: 1, k: 'article_norm', n: 'Артикул (норм.)', w: 20, txt: 1, src: p => p.article_norm || normArticle(p.article) },
     { g: 'in', k: 'oe_numbers', n: 'OE-номера (через /)', w: 26, txt: 1 }, { g: 'in', k: 'oe_norm', n: 'OE (норм.)', w: 24, txt: 1, src: p => p.oe_norm || '' },
     { g: 'in', k: 'oe_norm_slash', n: 'OE-номера нормализованные (через /)', w: 36, txt: 1, exportOnly: true, rejectLongText: true, src: p => normalizedOeForExport(p) },
     { g: 'in', k: 'group_articles', n: 'Группа артикулов (через /)', w: 28, txt: 1 },
@@ -46598,7 +46683,7 @@ function exportCatalog() {
     { g: 'calc', k: 'marginWB', n: 'Маржа WB, %', w: 12, f: '0.0', src: p => p.marginWB },
     { g: 'calc', k: 'beWB', n: 'Безубыток WB, ₽', w: 14, f: '#,##0', src: p => p.noBuyInconsistent || num(p.beWB) >= 10000000 ? '' : p.beWB },
     { g: 'calc', k: 'tgtWB', n: 'Реком. цена WB, ₽', w: 16, f: '#,##0', src: p => p.noBuyInconsistent || num(p.tgtWB) >= 10000000 ? '' : p.tgtWB },
-    { g: 'calc', k: 'profitOzon', n: 'ЧП Ozon, ₽', w: 16, f: '#,##0', src: p => p.profitOzon },
+    { g: 'calc', optIn: 1, k: 'profitOzon', n: 'ЧП Ozon, ₽', w: 16, f: '#,##0', src: p => p.profitOzon },
     { g: 'calc', k: 'marginOzon', n: 'Маржа Ozon, %', w: 12, f: '0.0', src: p => p.marginOzon },
     { g: 'calc', k: 'beOzon', n: 'Безубыток Ozon, ₽', w: 14, f: '#,##0', src: p => p.noBuyInconsistent || num(p.beOzon) >= 10000000 ? '' : p.beOzon },
     { g: 'calc', k: 'tgtOzon', n: 'Реком. цена Ozon, ₽', w: 16, f: '#,##0', src: p => p.noBuyInconsistent || num(p.tgtOzon) >= 10000000 ? '' : p.tgtOzon },
@@ -46616,9 +46701,9 @@ function exportCatalog() {
     { g: 'calc', k: 'commWB', n: 'Комиссия WB, %', w: 13, f: '0.0', src: p => p.mp?.WB?.commissionPct ?? S.settings.wbCommissionPct ?? 15 },
     { g: 'calc', k: 'logWB', n: 'Логистика WB, ₽', w: 14, f: '#,##0.00', src: p => p.mp?.WB?.logisticsRub ?? 0 },
     { g: 'calc', k: 'retWB', n: 'Возврат WB, ₽', w: 13, f: '#,##0.00', src: p => p.mp?.WB?.returnsRub ?? 0 },
-    { g: 'calc', k: 'ozonScheme', n: 'Схема Ozon', w: 12, src: p => p.mp?.OZON?.fulfillment || (ozonActiveScheme() === 'SELECT_MODE' ? '' : ozonActiveScheme()) },
+    { g: 'calc', optIn: 1, k: 'ozonScheme', n: 'Схема Ozon', w: 12, src: p => p.mp?.OZON?.fulfillment || (ozonActiveScheme() === 'SELECT_MODE' ? '' : ozonActiveScheme()) },
     { g: 'calc', k: 'ozonIsKgt', n: 'Габариты КГТ Ozon', w: 12, src: p => p.mp?.OZON?.isKgt ? 'Да (КГТ)' : 'Стандарт' },
-    { g: 'calc', k: 'ozonLiters', n: 'Объём Ozon, л', w: 12, f: '0.00', src: p => p.mp?.OZON?.liters || 0 },
+    { g: 'calc', optIn: 1, k: 'ozonLiters', n: 'Объём Ozon, л', w: 12, f: '0.00', src: p => p.mp?.OZON?.liters || 0 },
     { g: 'calc', k: 'commOzon', n: 'Вознаграждение Ozon, %', w: 14, f: '0.0', src: p => p.mp?.OZON?.commissionPct ?? S.settings.ozonCommissionPct ?? 14 },
     { g: 'calc', k: 'dropoffOzon', n: 'Сборка/Drop-off Ozon, ₽', w: 15, f: '#,##0.00', src: p => (p.mp?.OZON?.dropoffRub || p.mp?.OZON?.fboAssemblyRub || 0) },
     { g: 'calc', k: 'midMileOzon', n: 'Магистраль Ozon, ₽', w: 14, f: '#,##0.00', src: p => p.mp?.OZON?.middleMileRub || 0 },
@@ -46711,7 +46796,7 @@ function exportCatalog() {
     { g: 'calc', k: 'scSortDelivery', n: 'Доставка отправления до СЦ, ₽/ед', w: 26, f: '#,##0.00', src: p => p.scSortDelivery },
     /* v12.9.199: видно, сколько дала бы плоская ставка и на сколько формула
        с 01.12.2026 отличается от неё. Знак «−» — площадка взяла меньше. */
-    { g: 'calc', k: 'commissionFlat', n: 'Размещение по плоской ставке, ₽/ед', w: 27, f: '#,##0.00', src: p => p.commissionFlat },
+    { g: 'calc', optIn: 1, k: 'commissionFlat', n: 'Размещение по плоской ставке, ₽/ед', w: 27, f: '#,##0.00', src: p => p.commissionFlat },
     { g: 'calc', k: 'commissionDelta', n: 'Разница с плоской ставкой, ₽/ед', w: 25, f: '#,##0.00;[Red]-#,##0.00', src: p => p.commissionDelta },
     { g: 'in', k: 'uPack', n: 'Упаковка товара, ₽/ед', w: 20, f: '#,##0.00', src: p => p.uPackRaw ?? p.uPack },
     { g: 'in', k: 'uTransitPack', n: 'Транзитная тара, ₽/ед', w: 18, f: '#,##0.00', src: p => p.uTransitPackRaw ?? p.uTransitPack },
@@ -46729,7 +46814,7 @@ function exportCatalog() {
     { g: 'in', k: 'lateShipUnit', n: 'Поздняя отгрузка, ₽/ед', w: 22, f: '#,##0.00', src: p => p.uLateShip },
     { g: 'in', k: 'taxUnit', n: 'Налог, ₽/ед', w: 14, f: '#,##0.00', src: p => p.uTax },
     { g: 'in', k: 'listingUnit', n: 'Размещение объявления, ₽/ед', w: 18, f: '#,##0.00', src: p => p.listingUnit },
-    { g: 'in', k: 'lastMileP', n: 'Последняя миля, ₽', w: 14, f: '#,##0.00', src: p => p.lastMileP },
+    { g: 'in', optIn: 1, k: 'lastMileP', n: 'Последняя миля, ₽', w: 14, f: '#,##0.00', src: p => p.lastMileP },
     { g: 'in', k: 'returnPct', n: 'Невыкуп/возвраты, %', w: 15, f: '0.0', src: p => p.returnPct },
     { g: 'in', k: 'noBuyPct', n: 'Прогноз невыкупа, %', w: 15, f: '0.0', src: p => p.noBuyPct },
     /* v10.4: без этой колонки формулу возвратов нельзя свести с JS (uRet включает обратную логистику). */
@@ -47124,6 +47209,24 @@ const Exp = {
     const cat = exportCatalog();
     const n = cat.filter(c => this.pick && this.pick[c.k]).length;
     el.textContent = `выбрано ${n} из ${cat.length} колонок`;
+    /* v12.9.200: сразу видно, почему в наборе меньше колонок, чем в каталоге. */
+    const tip = el.parentElement && el.parentElement.querySelector('#expCountWhy');
+    if (tip) {
+      const act = this.activeMps();
+      const rowsForBlank = this.rows ? this.rows() : (S.rows || []);
+      const full = cat.length, others = cat.filter(c => {
+        const mp = exportMarketplaceOf(c);
+        return mp && !act.has(mp);
+      }).length;
+      const dups = cat.filter(c => exportColumnOptIn(c) && !(this.pick && this.pick[c.k])).length;
+      const empty = cat.filter(c => !exportColumnExcluded(c, act) && !exportColumnOptIn(c)
+        && exportColumnBlankEverywhere(c, rowsForBlank) && !exportFormulaDeps().has(c.k)).length;
+      const parts = [];
+      if (others) parts.push(`${others} — другие площадки`);
+      if (dups) parts.push(`${dups} — дубли`);
+      if (empty) parts.push(`${empty} — нет данных ни у одного SKU`);
+      tip.textContent = parts.length ? `Не вошли: ${parts.join(', ')}. Включить можно галочкой или кнопкой «Все» (${full}).` : '';
+    }
   },
   setMp(mp, enabled) {
     if (!EXPORT_MARKETPLACES.some(m => m.id === mp)) return;
@@ -47334,7 +47437,13 @@ const Exp = {
   },
   open() {
     const activeMps = this.activeMps();
-    const cat = exportCatalog(), sel = Exp.pick || Object.fromEntries(cat.filter(c => !exportColumnExcluded(c, activeMps)).map(c => [c.k, true]));
+    /* v12.9.200: стартовый набор — «нужное для выбранной площадки»: без чужих
+       маркетплейсов, без дублей и без колонок, пустых у всех SKU. Полный каталог
+       остаётся доступен кнопкой «Все» и галочками. */
+    const rowsForBlank = this.rows ? this.rows() : (S.rows || []);
+    const cat = exportCatalog();
+    const defaults = exportDefaultKeys(rowsForBlank, activeMps);
+    const sel = Exp.pick || Object.fromEntries(cat.map(c => [c.k, defaults.has(c.k)]));
     Exp.pick = sel;
     /* Новые Liquid-колонки включены по умолчанию и остаются доступны в диалоге. */
     cat.forEach(c => { if ((c.tpl || c.k === 'chzListMatch') && sel[c.k] === undefined) sel[c.k] = true; });
@@ -47343,6 +47452,11 @@ const Exp = {
     const groups = [['in', 'Входные данные', 'fa-table'], ['custom', 'Пользовательские (из маппинга)', 'fa-plus-square'], ['tpl', 'Liquid · свои колонки', 'fa-code'], ['calc', 'Расчётные (формулы)', 'fa-calculator'], ['ana', 'Аналитика (ABC/XYZ · справочно)', 'fa-chart-line'], ['hvc', 'Каталог V · OE / аналоги / описания', 'fa-diagram-project'], ['ozn', 'OZON · категория и тип', 'fa-cube']];
     const groupsHtml = groups.map(([g, title, ic]) => {
       const list = cat.filter(c => c.g === g);
+      const dupCount = list.filter(c => exportColumnOptIn(c) && !sel[c.k]).length;
+      const blankCount = list.filter(c => !exportColumnOptIn(c) && !exportColumnExcluded(c, activeMps)
+        && exportColumnBlankEverywhere(c, rowsForBlank) && !sel[c.k]).length;
+      if (dupCount || blankCount) title += ` · выбрано ${list.length - dupCount - blankCount}` +
+        (dupCount ? ` · ${dupCount} дубл.` : '') + (blankCount ? ` · ${blankCount} без данных` : '');
       if (!list.length && g === 'custom') return `<div style="padding:9px 0"><div class="hint" style="letter-spacing:.1em;text-transform:uppercase;margin-bottom:5px"><i class="fa-solid ${ic}"></i> ${title}</div><div class="hint">Пользовательских колонок нет — создайте их в мастере импорта (раздел 2).</div></div>`;
       return `<div style="padding:9px 0"><div class="hint" style="letter-spacing:.1em;text-transform:uppercase;margin-bottom:6px"><i class="fa-solid ${ic}"></i> ${title} · ${list.length}</div>
       <div class="grid4" style="gap:4px">${list.map(c => `<label class="chip${sel[c.k] ? ' on' : ''}" data-k="${esc(c.k)}" style="justify-content:flex-start;cursor:pointer"><span class="chk${sel[c.k] ? ' on' : ''}">${sel[c.k] ? '✓' : ''}</span>${esc(c.n)}</label>`).join('')}</div></div>`;
@@ -48695,13 +48809,15 @@ const Exp = {
       .map(s => `<div class="kv"><span><i class="fa-solid fa-table" style="color:var(--blue);margin-right:6px"></i>${s[0]}</span><b style="font-weight:400;color:var(--mut);font-size:10.5px">${s[1]}</b></div>`).join('') +
       `<div class="sep"></div><div class="hint">Всего колонок: входные <b>${g.in}</b> · пользовательские <b>${g.custom}</b> · расчётные <b>${g.calc}</b> · аналитика <b>${g.ana}</b> = <b style="color:var(--amber)">${cat.length}</b></div>`;
     $('#expCols').innerHTML = cat.map(c => `<div class="kv" style="padding:3px 0"><span>${esc(c.n)}</span><b style="color:${c.g === 'calc' ? 'var(--teal)' : c.g === 'custom' ? 'var(--amber)' : 'var(--mut2)'};font-weight:400;font-size:10px">${c.g}</b></div>`).join('');
-    $('#expProfiles').innerHTML = (S.eprof.length ? S.eprof.map(p => `<span class="chip" data-p="${esc(p.name)}">${esc(p.name)} · ${p.n}</span>`).join('') : '<span class="hint">профилей пока нет</span>') + '<span class="chip" id="expDef">по умолчанию (все)</span>';
+    $('#expProfiles').innerHTML = (S.eprof.length ? S.eprof.map(p => `<span class="chip" data-p="${esc(p.name)}">${esc(p.name)} · ${p.n}</span>`).join('') : '<span class="hint">профилей пока нет</span>') + '<span class="chip" id="expDef" title="Нужное для выбранной площадки: без чужих маркетплейсов, дублей и колонок, пустых у всех SKU. Все 214 колонок — кнопка «Все».">по умолчанию (по площадке)</span>';
     $$('#expProfiles [data-p]').forEach(ch => ch.onclick = () => {
       const p = S.eprof.find(x => x.name === ch.dataset.p); if (!p) return;
       Exp.pick = { ...Object.fromEntries(exportCatalog().map(c => [c.k, false])), ...p.sel };
       Exp.open(); Toast.info('Профиль применён', p.name);
     });
-    const ed = $('#expDef'); if (ed) ed.onclick = () => { Exp.pick = null; Exp.open(); };
+    /* v12.9.200: «по умолчанию» возвращает стартовый набор — нужное для выбранной
+       площадки без дублей и пустых колонок, а не «все 214». */
+    const ed = $('#expDef'); if (ed) ed.onclick = () => { Exp.pick = null; Exp._defaultsHint = false; Exp.open(); };
     $('#swAutosave').classList.toggle('on', !!S.settings.autosave);
     $('#autosaveMin').value = S.settings.autosaveMin;
     Exp.renderSnaps();

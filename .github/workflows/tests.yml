@@ -40,6 +40,7 @@ jobs:
           node tests/ozon-missing-logistics-client.js
           node tests/ozon-route-logistics-client.js
           node tests/ozon-commission-formula-client.js
+          node tests/export-default-set-client.js
           node tests/embedded-fonts-client.js
           node tests/volatile-storage-client.js
           node tests/sql-memory-client.js
