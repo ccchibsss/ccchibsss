@@ -54,6 +54,25 @@ const toBytes = b64 => Array.from(Buffer.from(b64, 'base64'));
     }, b64);
 
     assert.equal(rows.length, 2, 'обе строки импортированы');
+
+    /* Строка A-DATE по замыслу теста «невозможная»: вес 41014 кг при объёме
+       8,5×1,25×23,5 см даёт плотность 16 447 кг/л. Карантин аномалий габаритов
+       (v12.9.193) исключает такой SKU из выгрузки — и это правильно, иначе
+       проверять чтение датных ячеек в файле не на чем. Подтверждаем значения
+       штатным контрактом приложения: подпись аномалии + dimensionAnomalyAck,
+       ровно как это делает раздел «Аномалии» (PyEngine.confirmDimensions). */
+    const quarantine = await page.evaluate(() => S.rows.map(p => {
+      const issues = (p.dimensionAnomalyIssues || []).map(i => i.type);
+      if (issues.length) {
+        p.dimensionAnomalyAck = { signature: AnomalyDetector.signature(p) };
+        AnomalyDetector.quarantineRow(p);
+      }
+      return { article: p.article, issues, blocked: !!p.dimensionAnomalyBlocked };
+    }));
+    const dateRow = quarantine.find(r => r.article === 'A-DATE');
+    assert.ok(dateRow.issues.includes('density_high'), 'карантин не увидел аномалию плотности у A-DATE: ' + JSON.stringify(dateRow));
+    assert.deepStrictEqual(quarantine.filter(r => r.blocked), [], 'после подтверждения блокированных строк быть не должно');
+
     for (const p of rows) {
       const e = expect[p.article];
       assert(e, 'неожиданный артикул ' + p.article);
@@ -76,6 +95,16 @@ const toBytes = b64 => Array.from(Buffer.from(b64, 'base64'));
     await page.evaluate(() => { window.showSaveFilePicker = undefined; });
     const download = page.waitForEvent('download', { timeout: 180000 });
     await page.evaluate(() => Exp.open());
+    await page.waitForTimeout(400);
+    /* v12.9.200: стартовый набор выгрузки — «нужное для выбранной площадки»,
+       и в нём нет пользовательских колонок («Высота профиля», «Диаметр, мм»),
+       которых нет ни у одного SKU. Этот тест про чтение датных ячеек, поэтому
+       колонки запрашиваем явно, иначе проверять нечего. Каталог с
+       характеристиками должен быть полным — как раньше при «выбрать все». */
+    await page.evaluate(() => {
+      Exp.pick = Object.fromEntries(exportCatalog().map(c => [c.k, true]));
+      Exp.open();
+    });
     await page.waitForTimeout(400);
     await page.locator('#expRun').click();
     const file = await download.catch(async e => {
