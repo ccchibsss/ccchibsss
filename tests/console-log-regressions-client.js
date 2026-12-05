@@ -16,11 +16,13 @@ const fs=require('fs'),vm=require('vm'),assert=require('assert'),h=fs.readFileSy
  // Exercise the real export orchestration: overflow => confirmation => UTF8
  // CSV, never ZIP construction; declining does not publish any file.
  const run=h.indexOf('  async _runImpl(forceRows, directTarget)'),runEnd=h.indexOf('  /* Потоковая сборка ОДНОЙ книги XLSX',run);
- vm.runInContext('Object.assign(Exp,{'+h.slice(run,runEnd)+'});',ctx);
+ const note=h.indexOf('  renderLongTextNotice(upcoming) {'),noteEnd=h.indexOf('  toggleFmt() {',note);
+ assert(note>0&&noteEnd>note,'renderLongTextNotice source missing');
+ vm.runInContext('Object.assign(Exp,{'+h.slice(note,noteEnd)+h.slice(run,runEnd)+'});',ctx);
  let accepted=true,published=[],zipCalls=0;
  ctx.exportCatalog=()=>cat;ctx.exportColumnExcluded=()=>false;ctx.filterExportCategories=x=>x;ctx.exportCategoryNames=()=>new Set();ctx.ChzTnved={isFiltered:()=>false};
  ctx.$=id=>({value:id==='#expFmt'?'xlsx':id==='#expDelim'?';':'cp1251'});
- ctx.Toast={warn(){},ok(){},info(){}};ctx.withProgress=async(a,b,fn)=>fn(()=>{});ctx.mpTag=()=> 'ALL';ctx.askConfirm=async()=>accepted;
+ ctx.Toast={warn(){},ok(){},info(){}};ctx.esc=v=>String(v==null?'':v);ctx.fmt=String;ctx.withProgress=async(a,b,fn)=>fn(()=>{});ctx.mpTag=()=> 'ALL';ctx.askConfirm=async()=>accepted;
  let lastZipTarget=null;
  Object.assign(ctx.Exp,{pick:{oe:true},activeMps:()=>new Set(),snap:async()=>{},_releaseAfterExport:async()=>{},download:(b,name)=>published.push({b,name}),streamXlsx:async(cat,rows,prog,target)=>{zipCalls++;lastZipTarget=target;return new Blob(['xlsx'])}});
  await ctx.Exp._runImpl(rows);assert.equal(zipCalls,0);assert(published[0].name.endsWith('.csv'));assert((await published[0].b.text()).includes(long));
@@ -43,8 +45,13 @@ const fs=require('fs'),vm=require('vm'),assert=require('assert'),h=fs.readFileSy
  ctx.$=id=>({value:id==='#expFmt'?'xlsx':id==='#expDelim'?';':'cp1251'});
  let overflowAborts=0;const beforeZip=zipCalls;
  const overflowDisk={disk:true,userFile:true,abort:async()=>{overflowAborts++}};
+ // The rejection must also explain itself in the still-open export dialog.
+ const notice={hidden:true,innerHTML:'',querySelector:()=>null};ctx.$=id=>id==='#expLongTextNotice'?notice:{value:id==='#expFmt'?'xlsx':id==='#expDelim'?';':'cp1251'};
+ ctx.modal=()=>{};ctx.esc=v=>String(v==null?'':v);
  const overflowResult=await ctx.Exp._runImpl([{oe:long}],overflowDisk);
  assert.equal(overflowResult,false);assert.equal(overflowAborts,1);assert.equal(zipCalls,beforeZip);assert.equal(unexpectedOpfs,0);
+ assert.equal(notice.hidden,false);assert(notice.innerHTML.includes('32 767'));assert(notice.innerHTML.includes('CSV'));
+ ctx.$=id=>({value:id==='#expFmt'?'xlsx':id==='#expDelim'?';':'cp1251'});
  // Exporting the WHOLE catalogue must not fall back to ensureEconomics(),
  // whose normal interactive pipeline persists to IndexedDB.
  const econ=h.indexOf('async function ensureEconomicsFor(rows)'),econEnd=h.indexOf('/* v12.9.87: пайплайн при упаковке',econ);
