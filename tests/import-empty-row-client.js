@@ -24,7 +24,10 @@ const skipNew=(()=>{
 // И убеждаемся, что других решений «строку пропустить» в consume нет.
 const consumeStart=h.indexOf('const consume=row=>{');
 assert(consumeStart>0,'не найден consume импорта');
-const consumeEnd=h.indexOf('buffer.push(row);total++;',consumeStart);
+/* v12.9.198: маркер конца сменился на `if(total>written)buffer.push(row);` —
+   порядок «сначала total++, потом запись в буфер» стал условным. Тест искал
+   старую строку и падал не из-за поведения, а из-за текста. */
+const consumeEnd=h.indexOf('if(total>written)buffer.push(row);',consumeStart);
 assert(consumeEnd>consumeStart,'не найден конец consume');
 const consumeBody=h.slice(consumeStart,consumeEnd);
 /* В consume ровно два выхода «строку не берём»: проверка пустой строки и

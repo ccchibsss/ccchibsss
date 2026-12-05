@@ -36,6 +36,9 @@ jobs:
           node tests/export-presets-client.js
           node tests/export-presets-apply-client.js
           node tests/marketplace-rates-client.js
+          node tests/tax-and-unit-economics-client.js
+          node tests/ozon-missing-logistics-client.js
+          node tests/ozon-route-logistics-client.js
           node tests/embedded-fonts-client.js
           node tests/volatile-storage-client.js
           node tests/sql-memory-client.js
