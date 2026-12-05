@@ -31,6 +31,7 @@ jobs:
           node tests/console-log-regressions-client.js
           node tests/export-run-destination-client.js
           node tests/export-xlsx-overflow-client.js
+          node tests/export-xlsx-limit-guidance-client.js
           node tests/volatile-storage-client.js
           node tests/sql-memory-client.js
           node tests/sql-memory-guards-client.js

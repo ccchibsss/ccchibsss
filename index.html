@@ -9557,6 +9557,7 @@ try {
     <div class="hint" style="margin-top:8px">Нормализованные списки OE и группы артикулов разбираются по настройке «Разделитель OE-номеров и групп» в разделе «Данные»; в файле они всегда объединены через « / ». Одинаковые нормализованные коды выводятся один раз.</div>
     <div id="expColsList" style="max-height:400px;overflow:auto;padding:6px 0 10px"></div>
   </div>
+  <div class="pad" id="expLongTextNotice" hidden></div>
   <div class="mfoot"><span class="hint" id="expNote"></span><div class="sp" style="flex:1"></div><button type="button" class="btn gh" data-close>Отмена</button><button type="button" class="btn pri" id="expRun"><i class="fa-solid fa-download"></i> Скачать Excel (.xlsx)</button><button type="button" class="btn pri" id="expRunCsv">Скачать CSV (.csv)</button></div>
 </div></div>
 
@@ -13759,7 +13760,7 @@ const ROWH = 34, PAGE = 60;
 /* ================== ЕДИНЫЙ РЕЕСТР ЛИМИТОВ (без магических чисел) ==================
    Все пороги производительности/квот собраны здесь; меняются в одном месте. */
 /* v10.4: единая версия приложения (зеркало APP_VERSION в GAS-бэкенде) */
-const APP_VERSION = '12.9.193-deferred-export-quarantine';
+const APP_VERSION = '12.9.195-embedded-assets-dedup';
 const CONST = {
   WORKER_THRESHOLD: 20000,    // с этого размера filter/sort уходят в Web Worker
   GAS_SYNC_MAX: 20000,        // клиентский предел синхронизации в GAS (лимит 6 мин)
@@ -47221,7 +47222,36 @@ const Exp = {
     if (categoryOptions) categoryOptions.innerHTML = [...new Set(S.rows.map(p => String(p.category || '').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ru')).map(c => '<option value="' + esc(c) + '"></option>').join('');
     if (categoryInput) categoryInput.oninput = refreshExportCategoryHint;
     refreshExportCategoryHint();
+    /* v12.9.194: выбор колонок мог измениться — совет по лимиту Excel больше
+       не относится к текущему набору; сам XLSX заново его покажет. */
+    this._longTextBlocked='';
+    this.renderLongTextNotice();
     modal('#mExport');
+  },
+  /* v12.9.194: причина, по которой XLSX не создаётся из-за лимита ячейки Excel,
+     должна быть видна в самом окне выгрузки, а не только в исчезающем тосте.
+     Показываем попавшую колонку/строку и кнопку перехода на CSV. */
+  renderLongTextNotice() {
+    const box = $('#expLongTextNotice');
+    if (!box) return;
+    const reason = this._longTextBlocked || '';
+    box.hidden = !reason;
+    if (!reason) { box.innerHTML = ''; return; }
+    box.innerHTML = `<div style="border:1px solid rgba(247,179,43,.45);background:rgba(247,179,43,.08);border-radius:10px;padding:10px 12px;margin:2px 16px 12px;font-size:11.5px;line-height:1.65">
+      <b style="color:var(--amber)"><i class="fa-solid fa-triangle-exclamation"></i> Excel не принял файл: ячейка длиннее 32 767 символов</b>
+      <div style="margin-top:5px">${esc(reason)}</div>
+      <div style="margin-top:5px">Данные не потеряны и каталог не изменён. Причина — длинный список OE: Excel ограничивает ячейку, а CSV такое значение сохраняет полностью.</div>
+      <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <button type="button" class="btn sm ok" id="expLongTextToCsv"><i class="fa-solid fa-file-csv"></i> Скачать CSV со всеми данными</button>
+        <span class="hint">Нужен именно Excel — уберите колонки OE из выгрузки и повторите XLSX.</span>
+      </div>
+    </div>`;
+    const btn = $('#expLongTextToCsv');
+    if (btn) btn.onclick = () => {
+      const fmt = $('#expFmt'); if (fmt) fmt.value = 'csv';
+      this.toggleFmt();
+      const run = $('#expRunCsv'); if (run && !run.disabled) run.click();
+    };
   },
   toggleFmt() {
     const on = $('#expFmt').value === 'csv';
@@ -47456,6 +47486,7 @@ const Exp = {
         const arts = rowsE.map(p => ({ article: p.article, brand: p.brand || '' }));
         await PyEngine.exportCatalogFormat(fmtChoice === 'csv' ? 'csv' : 'xlsx', arts);
         try { modal('#mExport', false); } catch (e) { }
+        Exp._longTextBlocked='';Exp.renderLongTextNotice();
         return true;
       }
       } catch (e) { if (PyEngine.processingMode() === 'sql') throw e; console.warn('[UC] Exp via engine:', e); }
@@ -47530,10 +47561,19 @@ const Exp = {
              без публикации; новый клик по «Скачать CSV» даст и activation, и
              правильное расширение. Старый путь без picker не меняется. */
           await directTarget.abort();directTarget=null;
+          /* v12.9.194: при прямом сохранении тост могли не заметить, а окно
+             выгрузки оставалось открытым — со стороны это «экспорт не работает».
+             Показываем ту же причину прямо в окне и ведём к CSV. */
+          Exp._longTextBlocked=overflow;
+          try{modal('#mExport');}catch(e){}
+          Exp.renderLongTextNotice();
           Toast.warn('Для длинного текста нужен CSV',overflow+' Нажмите «Скачать CSV» и выберите файл .csv — все данные будут сохранены без обрезки.');
           return false;
         }
-        if(!await askConfirm('Лимит ячейки Excel',overflow+' CSV сохранит список целиком, без обрезки. Сформировать CSV вместо XLSX?','Сохранить CSV'))return false;
+        Exp._longTextBlocked='';
+        Exp.renderLongTextNotice();
+        const ok=await askConfirm('Лимит ячейки Excel',overflow+' CSV сохранит список целиком, без обрезки. Сформировать CSV вместо XLSX?','Сохранить CSV');
+        if(!ok){Exp._longTextBlocked=overflow;Exp.renderLongTextNotice();return false;}
         isCsv=true;overflowCsv=true;
       }
     }
