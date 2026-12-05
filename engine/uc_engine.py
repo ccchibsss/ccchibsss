@@ -1412,7 +1412,14 @@ import re
 ROUND_FIELDS = dict(zip(
     'revenue cogs acquiring lastMile logistics scDelivery packaging storage returnStorage penalties nonStd lateShip listing returns tax perUnitNet'.split(),
     'effPrice costMult agencyFeePerSku buyerDeliveryUnit uLog uSc uPack storageUnit returnStorageUnit slaPenaltyPerUnit nonStdUnit lateShipUnit listingUnit uRet taxUnit netProfit'.split()))
-PERCENT_FIELDS={'commission':'commPct','paymentTransfer':'acqPct','boost':'boostPct','cofin':'cofinPct'}
+PERCENT_FIELDS={'paymentTransfer':'acqPct','boost':'boostPct','cofin':'cofinPct'}
+# v12.9.199: с 01.12.2026 вознаграждение Ozon считается по формуле от предельной
+# цены (ПЦТ), а не процентом от цены продажи: при скидке площадки плата падает
+# пропорционально, но не ниже 1% от ставки. При ПЦТ = 0 формула вырождается в
+# прежнюю «ставка × цена», поэтому старые профили не меняют чисел.
+COMMISSION_TEMPLATE=('IF({limitPrice}>0,ROUND(MAX({limitPrice}*({commPct}-{feeModPct})/100,'
+  '{limitPrice}*({commPct}-{feeModPct}-({limitPrice}-{effPrice})/{limitPrice}*100)/100),2),'
+  'ROUND(ROUND({effPrice}*{commPct}/100,2),2))')
 NET_FIELDS='revenue cogs commission specialFee acquiring paymentTransfer lastMile boost logistics scDelivery packaging storage processing returns returnStorage penalties listing tax cofin nonStd lateShip'.split()
 TEMPLATES={
  'deficit':'{stock}-{minStock}',
@@ -1429,7 +1436,7 @@ TEMPLATES={
  'markupMargin':'IFERROR(ROUND(({price}-{costMult})/{costMult}*100,1),0)',
  'markupProfit':'IFERROR(ROUND({netProfit}/{cogs}*100,1),0)',
 }
-FORMULA_KEYS=frozenset(TEMPLATES)|ROUND_FIELDS.keys()|PERCENT_FIELDS.keys()|{'volume','netProfit'}
+FORMULA_KEYS=frozenset(TEMPLATES)|ROUND_FIELDS.keys()|PERCENT_FIELDS.keys()|{'volume','netProfit','commission'}
 
 
 def formula(key,row,refs,dim_unit='cm'):
@@ -1439,6 +1446,7 @@ def formula(key,row,refs,dim_unit='cm'):
     r=Refs()
     try:
         if key in ROUND_FIELDS:raw='ROUND('+r[ROUND_FIELDS[key]]+',2)'
+        elif key=='commission':raw=COMMISSION_TEMPLATE.format_map(r)
         elif key in PERCENT_FIELDS:raw='ROUND(ROUND('+r['effPrice']+'*'+r[PERCENT_FIELDS[key]]+'/100,2),2)'
         elif key=='netProfit':raw='ROUND('+'-'.join(r[k] for k in NET_FIELDS if k not in ('specialFee','penalties') or k in refs)+',2)'
         elif key=='volume':raw=('IF({volumeExplicit}="да",{volumeInput},ROUND({length}*{width}*{height}/'+('1000000' if dim_unit=='mm' else '1000')+',4))').format_map(r)
@@ -2982,7 +2990,20 @@ def _ozon_browser_unit(price, cost, st):
     liters = max(0.01, vol) if vol > 0 else 0.0
     comm_base = num(st.get('commission_pct', 14))
     ship_disc = num(oz.get('ship_discount_pp')) if scheme == 'FBS' else 0.0
-    comm = rnd(price * max(0.0, comm_base - ship_disc) / 100)
+    comm_rate = max(0.0, comm_base - ship_disc)
+    # v12.9.199: с 01.12.2026 плата за продажу считается от ПРЕДЕЛЬНОЙ цены с
+    # учётом скидки площадки и нижней границы 1% от ставки. ПЦТ = 0 — прежняя
+    # «ставка × цена продажи», чтобы старые наборы настроек не меняли чисел.
+    limit_price = num(oz.get('limit_price'))
+    fee_mod = max(0.0, num(oz.get('fee_modifier_pct')))
+    if limit_price > 0:
+        # Кп — доля скидки площадки в процентах, как в оферте: (ПЦТ − цена)/ПЦТ × 100.
+        # Складывать её со ставкой (тоже в процентах) можно только в одной размерности.
+        discount_share_pct = (limit_price - price) / limit_price * 100
+        fee_floor = limit_price * (comm_rate - fee_mod) / 100 * 0.01  # 1% от ставки
+        comm = rnd(max(fee_floor, limit_price * (comm_rate - fee_mod - discount_share_pct) / 100))
+    else:
+        comm = rnd(price * comm_rate / 100)
     transfer = rnd(price * num(st.get('transfer_pct', 1.5)) / 100)
     ads = rnd(price * num(oz.get('boost_pct')) / 100)
     cofin = rnd(price * num(oz.get('cofin_pct')) / 100)
@@ -3016,13 +3037,21 @@ def _ozon_browser_unit(price, cost, st):
     pack = num(st.get('pack', 18))
     transit = num(st.get('transit', 30)) if scheme == 'FBS' else 0.0
     fixed = num(st.get('fixed_per_unit', 0))
-    parts = [cost, comm, transfer, logistics, last_mile, handover, pack, transit,
+    # v12.9.199: «доставка отправления до СЦ» с 01.12.2026 — до 7 ₽ за отправление
+    # до 3 кг, +1 ₽ за каждый кг свыше, но не более 39 ₽. По умолчанию выключена:
+    # сбор зависит от того, везёт продавец отправления в СЦ сам или через партнёра.
+    sc_sort = 0.0
+    if oz.get('sc_delivery_on') and scheme != 'REALFBS':
+        billable_kg = max(0.0, num(st.get('_billable_weight', st.get('_weight', 0))))
+        sc_sort = rnd(min(num(oz.get('sc_max', 39)),
+                          num(oz.get('sc_base', 7)) + max(0.0, billable_kg - 3) * num(oz.get('sc_per_kg', 1))))
+    parts = [cost, comm, transfer, logistics, last_mile, handover, sc_sort, pack, transit,
              returns, return_storage, storage, ads, cofin, nonstd, late, fixed, realfbs_service]
     tax = calc_tax(price, sum(parts), st.get('tax_regime', 'usn_income_6'),
                    num(st.get('tax_pct', 6)), num(st.get('tax_osno_share', 0)))
     total = rnd(sum(parts) + tax)
     return {'total': total, 'commission': comm, 'transfer': transfer, 'tax': tax,
-            'returns': rnd(returns + return_storage), 'storage': storage, '_expense_names': ['commission', 'paymentTransfer', 'lastMile', 'boost', 'cofin', 'logistics', 'scDelivery', 'packaging', 'processing', 'storage', 'returns', 'returnStorage', 'tax', 'nonStd', 'lateShip'], '_monthly_parts': [comm, transfer, last_mile, ads, cofin, logistics, handover, pack, transit + realfbs_service, storage, returns, return_storage, tax, nonstd, late], '_percent': comm + transfer + ads + cofin}
+            'returns': rnd(returns + return_storage), 'storage': storage, '_expense_names': ['commission', 'paymentTransfer', 'lastMile', 'boost', 'cofin', 'logistics', 'scDelivery', 'scSortDelivery', 'packaging', 'processing', 'storage', 'returns', 'returnStorage', 'tax', 'nonStd', 'lateShip'], '_monthly_parts': [comm, transfer, last_mile, ads, cofin, logistics, handover, sc_sort, pack, transit + realfbs_service, storage, returns, return_storage, tax, nonstd, late], '_percent': comm + transfer + ads + cofin}
 
 def wb_unit(price, cost, st):
     """v12.9.149: WB — формулой evaluateWb браузера: база логистики по объёму,

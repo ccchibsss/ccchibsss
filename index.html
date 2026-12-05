@@ -29418,7 +29418,14 @@ const PyEngine = {
           realfbs_return: g('ozonRealFbsReturnFeeManual', 0), failed_manual: g('ozonFailedCostManual', 0),
           realfbs_service: g('ozonRealFbsServiceFeeRub', 20), realfbs_units: g('ozonRealFbsUnitsPerShipment', 1),
           nonstd_enabled: String(cfg.ozonNonStdEnabled == null ? '1' : cfg.ozonNonStdEnabled) !== '0',
-          nonstd_pct: g('ozonNonStdPct', 3), nonstd_cap: g('ozonNonStdCapRub', 280) }; })()
+          nonstd_pct: g('ozonNonStdPct', 3), nonstd_cap: g('ozonNonStdCapRub', 280),
+          /* v12.9.199: формула вознаграждения с 01.12.2026 и сбор «доставка
+             отправления до СЦ». Без этих полей движок считал по плоской ставке
+             и расходился с приложением на всю сумму скидки площадки. */
+          limit_price: g('ozonLimitPrice', 0), fee_modifier_pct: g('ozonFeeModifierPct', 0),
+          sc_delivery_on: String(cfg.ozonScDeliveryEnabled == null ? '0' : cfg.ozonScDeliveryEnabled) === '1',
+          sc_base: g('ozonScDeliveryBaseRub', 7), sc_per_kg: g('ozonScDeliveryPerKgRub', 1),
+          sc_max: g('ozonScDeliveryMaxRub', 39) }; })()
     };
     if (overrides) snapshot.scenario = { ...overrides };
     return snapshot;
