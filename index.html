@@ -13623,7 +13623,7 @@ const ROWH = 34, PAGE = 60;
 /* ================== ЕДИНЫЙ РЕЕСТР ЛИМИТОВ (без магических чисел) ==================
    Все пороги производительности/квот собраны здесь; меняются в одном месте. */
 /* v10.4: единая версия приложения (зеркало APP_VERSION в GAS-бэкенде) */
-const APP_VERSION = '12.9.195-embedded-assets-dedup';
+const APP_VERSION = '12.9.196-xlsx-preflight';
 const CONST = {
   WORKER_THRESHOLD: 20000,    // с этого размера filter/sort уходят в Web Worker
   GAS_SYNC_MAX: 20000,        // клиентский предел синхронизации в GAS (лимит 6 мин)
@@ -47090,20 +47090,32 @@ const Exp = {
     this._longTextBlocked='';
     this.renderLongTextNotice();
     modal('#mExport');
+    /* v12.9.196: проверяем ДО выбора файла. Скан 123 646 строк — около 100 мс,
+       поэтому окно открывается сразу, а предупреждение появляется следом. */
+    const pre=this.preflightXlsx();
+    if(pre&&typeof pre.catch==='function')pre.catch(()=>{});
   },
   /* v12.9.194: причина, по которой XLSX не создаётся из-за лимита ячейки Excel,
      должна быть видна в самом окне выгрузки, а не только в исчезающем тосте.
      Показываем попавшую колонку/строку и кнопку перехода на CSV. */
-  renderLongTextNotice() {
+  renderLongTextNotice(upcoming) {
     const box = $('#expLongTextNotice');
     if (!box) return;
     const reason = this._longTextBlocked || '';
     box.hidden = !reason;
     if (!reason) { box.innerHTML = ''; return; }
+    /* upcoming: проверка при открытии окна — до выбора файла. Иначе это уже
+       состоявшийся отказ, и формулировка меняется. */
+    const title = upcoming
+      ? 'Excel не сможет сохранить эту выгрузку'
+      : 'Excel не принял файл: ячейка длиннее 32 767 символов';
+    const tail = upcoming
+      ? 'Файл ещё не выбирался. Сохраните CSV — он заберёт все строки целиком. Или снимите OE-колонки и выгрузите XLSX.'
+      : 'Данные не потеряны и каталог не изменён. Причина — длинный список OE: Excel ограничивает ячейку, а CSV такое значение сохраняет полностью.';
     box.innerHTML = `<div style="border:1px solid rgba(247,179,43,.45);background:rgba(247,179,43,.08);border-radius:10px;padding:10px 12px;margin:2px 16px 12px;font-size:11.5px;line-height:1.65">
-      <b style="color:var(--amber)"><i class="fa-solid fa-triangle-exclamation"></i> Excel не принял файл: ячейка длиннее 32 767 символов</b>
+      <b style="color:var(--amber)"><i class="fa-solid fa-triangle-exclamation"></i> ${title}</b>
       <div style="margin-top:5px">${esc(reason)}</div>
-      <div style="margin-top:5px">Данные не потеряны и каталог не изменён. Причина — длинный список OE: Excel ограничивает ячейку, а CSV такое значение сохраняет полностью.</div>
+      <div style="margin-top:5px">${tail}</div>
       <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
         <button type="button" class="btn sm ok" id="expLongTextToCsv"><i class="fa-solid fa-file-csv"></i> Скачать CSV со всеми данными</button>
         <span class="hint">Нужен именно Excel — уберите колонки OE из выгрузки и повторите XLSX.</span>
@@ -47513,15 +47525,59 @@ const Exp = {
        то же значение, которое пойдёт в ячейку; числовые c.f можно пропустить,
        потому что cellFor перед записью приводит их через num(). */
     const checked=cat.filter(c=>c.txt||!c.f);
+    this._xlsxOverflowCells=0;this._xlsxOverflowArticles=[];
     if(!checked.length)return '';
     for(let i=0;i<rows.length;i++){
       for(const c of checked){
         const v=exportCatalogCellValue(c,rows[i]);
-        if(typeof v==='string'&&v.length>XLSX_CELL_MAX)return 'Колонка «'+c.n+'», строка '+(i+2)+': '+v.length+' символов при лимите XLSX '+XLSX_CELL_MAX+'.';
+        if(typeof v==='string'&&v.length>XLSX_CELL_MAX){
+          /* v12.9.196: считаем ВСЕ такие ячейки, а не только первую. Один
+             разовый скан в 100 мс превращает «файл не создался» в понятный
+             отчёт: сколько ячеек и какие артикулы. */
+          if(!this._xlsxOverflowCells){
+            this._xlsxOverflowFirst='Колонка «'+c.n+'», строка '+(i+2)+': '+v.length+' символов при лимите XLSX '+XLSX_CELL_MAX+'.';
+          }
+          this._xlsxOverflowCells++;
+          const art=String((rows[i]&&rows[i].article)||'').trim();
+          if(art&&this._xlsxOverflowArticles.length<5&&!this._xlsxOverflowArticles.includes(art))this._xlsxOverflowArticles.push(art);
+        }
       }
       if(i%1000===999){if(typeof UCCancel!=='undefined')UCCancel.check();await Exp._yield();}
     }
-    return '';
+    return this._xlsxOverflowCells?this._xlsxOverflowFirst:'';
+  },
+  /* v12.9.196: предупреждение ДО сохранения файла. Пользователь открыл окно,
+     нажал Excel и получил «ничего» — теперь причина видна сразу при открытии
+     окна, с количеством проблемных ячеек и артикулов. Скан 123 646 строк
+     занимает около 100 мс, поэтому выполняется один раз за открытие окна. */
+  async preflightXlsx() {
+    try {
+      const rows=this.rows();
+      if(!rows.length){this._preflight='';this.renderLongTextNotice();return;}
+      const cols=exportCatalog().filter(c=>Exp.pick&&Exp.pick[c.k]);
+      /* Скан 123 646 строк × 12 колонок — около секунды, поэтому результат
+         кэшируется по составу данных и набору колонок: повторное открытие
+         окна и переключение форматов не запускают его снова. */
+      const stamp=[S.catalogVersion,rows.length,cols.map(c=>c.k).join(',')].join('|');
+      if(this._preflightStamp!==stamp){
+        await this.xlsxTextOverflow(cols,rows);
+        this._preflightStamp=stamp;
+        this._preflightCells=this._xlsxOverflowCells;
+        this._preflightArts=this._xlsxOverflowArticles.slice();
+        this._preflightFirst=this._xlsxOverflowCells?this._xlsxOverflowFirst:'';
+      }
+      const n=this._preflightCells||0;
+      if(!n){this._preflight='';this._longTextBlocked='';this.renderLongTextNotice();return;}
+      const arts=this._preflightArts||[];
+      /* Русское склонение: 1 ячейка, 2-4 ячейки, 5-20 ячеек, 21 ячейка… */
+      const mod100=n%100,mod10=n%10;
+      const cellsWord=(mod100>=11&&mod100<=14)?'ячеек':(mod10===1?'ячейка':(mod10>=2&&mod10<=4?'ячейки':'ячеек'));
+      const artWord=arts.length===1?'артикул':(arts.length>=2&&arts.length<=4?'артикула':'артикулов');
+      this._preflight='В выборке '+fmt(n)+' '+cellsWord+' длиннее лимита Excel '+
+        fmt(XLSX_CELL_MAX)+' символов'+(arts.length?' — '+artWord+' '+arts.join(', '):'')+'.';
+      this._longTextBlocked=this._preflight+' '+this._preflightFirst;
+      this.renderLongTextNotice(true);
+    } catch(e) { console.warn('[UC] preflight XLSX:',e); }
   },
   async streamXlsx(cat, rows, prog, target) {
     if(rows.length>1048575||cat.length>16384)throw new Error('Превышен лимит XLSX; разделите выгрузку или используйте CSV');

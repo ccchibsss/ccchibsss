@@ -16,7 +16,7 @@ const fs=require('fs'),vm=require('vm'),assert=require('assert'),h=fs.readFileSy
  // Exercise the real export orchestration: overflow => confirmation => UTF8
  // CSV, never ZIP construction; declining does not publish any file.
  const run=h.indexOf('  async _runImpl(forceRows, directTarget)'),runEnd=h.indexOf('  /* Потоковая сборка ОДНОЙ книги XLSX',run);
- const note=h.indexOf('  renderLongTextNotice() {'),noteEnd=h.indexOf('  toggleFmt() {',note);
+ const note=h.indexOf('  renderLongTextNotice(upcoming) {'),noteEnd=h.indexOf('  toggleFmt() {',note);
  assert(note>0&&noteEnd>note,'renderLongTextNotice source missing');
  vm.runInContext('Object.assign(Exp,{'+h.slice(note,noteEnd)+h.slice(run,runEnd)+'});',ctx);
  let accepted=true,published=[],zipCalls=0;
