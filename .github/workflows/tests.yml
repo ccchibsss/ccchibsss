@@ -34,6 +34,7 @@ jobs:
           node tests/export-xlsx-limit-guidance-client.js
           node tests/export-xlsx-preflight-client.js
           node tests/export-presets-client.js
+          node tests/export-presets-apply-client.js
           node tests/marketplace-rates-client.js
           node tests/embedded-fonts-client.js
           node tests/volatile-storage-client.js
