@@ -30,7 +30,9 @@ const {chromium:pw}=require('playwright-core'),ch=require('@sparticuz/chromium')
   assert.equal(readback.count,n+1);assert(readback.allArticles);assert.equal(readback.first,'00000000');assert.equal(readback.last,String(n-1).padStart(8,'0'));
   await page.waitForFunction(()=>!document.querySelector('#expRun').disabled);
   // Long normalized OE: actual confirmation dialog and CSV download.
-  const expected=await page.evaluate(()=>{const long=Array.from({length:9000},(_,i)=>'LONG'+String(i).padStart(5,'0')).join(' / ');S.rows[0].oe_numbers=long;return normalizedOeForExport(S.rows[0])});assert(expected.length>32767);
+  const expected=await page.evaluate(()=>{const long=Array.from({length:9000},(_,i)=>'LONG'+String(i).padStart(5,'0')).join(' / ');
+   S.rows[0].oe_numbers=long;bumpVersion(); /* путь реальной правки: версия каталога растёт, кэш предупреждения пересчитывается */
+   return normalizedOeForExport(S.rows[0])});assert(expected.length>32767);
   await open('xlsx');const longCsv=await download(()=>page.click('#expRunCsv'));assert(longCsv.name.endsWith('.csv'));assert(longCsv.bytes.toString('utf8').includes(expected));
   await page.waitForFunction(()=>!document.querySelector('#expRun').disabled);
   /* v12.9.205: длинная ячейка больше не отменяет XLSX и не спрашивает
@@ -81,7 +83,7 @@ const {chromium:pw}=require('playwright-core'),ch=require('@sparticuz/chromium')
   // v12.9.181: a real UI click chooses the destination BEFORE preparation.
   // OPFS is poisoned: success proves both formats never touch browser quota.
   await page.evaluate(()=>{
-   S.rows[0].oe_numbers='OE0';
+   S.rows[0].oe_numbers='OE0';bumpVersion();
    window.__direct={current:null,opfs:0,pickers:0,order:[]};
    BrowserExportSpool.create=async()=>{window.__direct.opfs++;throw new DOMException('injected quota','QuotaExceededError')};
    const guard=exportGuard;exportGuard=async(...args)=>{window.__direct.order.push('guard');return guard(...args)};
