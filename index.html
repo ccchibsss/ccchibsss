@@ -13660,7 +13660,7 @@ const ROWH = 34, PAGE = 60;
 /* ================== ЕДИНЫЙ РЕЕСТР ЛИМИТОВ (без магических чисел) ==================
    Все пороги производительности/квот собраны здесь; меняются в одном месте. */
 /* v10.4: единая версия приложения (зеркало APP_VERSION в GAS-бэкенде) */
-const APP_VERSION = '12.9.202-error-log';
+const APP_VERSION = '12.9.203-xlsx-long-text';
 const CONST = {
   WORKER_THRESHOLD: 20000,    // с этого размера filter/sort уходят в Web Worker
   GAS_SYNC_MAX: 20000,        // клиентский предел синхронизации в GAS (лимит 6 мин)
@@ -22965,6 +22965,33 @@ function encodeCp1251Strict(text) {
     throw new Error('Windows-1251 не содержит часть символов. Выберите CSV UTF-8 или XLSX: подмена символов запрещена.');
   return bytes;
 }
+/* v12.9.203: молчаливая обрезка и отказ выгрузки заменены на видимую.
+   Excel физически не принимает ячейку длиннее 32 767 символов, поэтому длинный
+   OE-список надо сократить — но так, чтобы это было видно в самом файле. Маркер
+   входит в тот же лимит, поэтому итоговая строка никогда не превышает его. */
+function xlsxTruncationMarker(origLen, lim) {
+  return ' …[сокращено до ' + lim + ' из ' + origLen + ' символов · полный текст — в CSV]';
+}
+/* Управляющие символы чистятся до подсчёта длины — ровно так же, как их чистит
+   clampCellText (замена на пробел). Иначе длина считалась бы по грязной строке и
+   в ячейку могло попасть запрещённое для XML. Регулярку с флагом g держим
+   отдельным объектом: у общего XML_ILLEGAL_RE флага нет. */
+var XCTRL_RE = null;
+function xCtrlClean(s) {
+  if (!XML_ILLEGAL_RE.test(s)) return s;
+  if (!XCTRL_RE) XCTRL_RE = new RegExp(XML_ILLEGAL_RE.source, 'g');
+  return s.replace(XCTRL_RE, ' ');
+}
+function truncateCellText(v, lim) {
+  var s = xCtrlClean(String(v == null ? '' : v));
+  var max = lim || XLSX_CELL_MAX;
+  if (s.length <= max) return s;
+  var mark = xlsxTruncationMarker(s.length, max);
+  var cut = s.slice(0, Math.max(0, max - mark.length));
+  /* не разрываем суррогатную пару (эмодзи/редкие символы) */
+  if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1);
+  return cut + mark;
+}
 function clampCellText(v, max) {
   var s = stripXmlIllegal(v == null ? '' : v);
   var lim = max || XLSX_CELL_MAX;
@@ -29963,6 +29990,15 @@ const PyEngine = {
       const warningHeader=r.headers?.get('X-UC-Export-Warnings');
       if(warningHeader){
         let warnings;try{warnings=JSON.parse(warningHeader);}catch(e){}
+        /* v12.9.203: движок тоже сокращает ячейки до лимита Excel и сообщает,
+           какие именно, — иначе обрезка снова была бы невидимой. */
+        const cutCells=warnings?.truncated_cells;
+        if(Array.isArray(cutCells) && cutCells.length){
+          const total=cutCells.reduce((a,c)=>a+(Number(c.cells)||0),0);
+          Toast.warn('Excel: сокращено '+fmt(total)+' ячеек',
+            cutCells.slice(0,3).map(c=>'«'+(c.column||'колонка')+'»'+(Number(c.cells)>1?' — '+fmt(c.cells)+' шт.':'')+', до '+fmt(c.max_len||0)+' знаков').join('; ')+
+            '. Excel не принимает ячейку длиннее '+fmt(XLSX_CELL_MAX)+' символов, в файле стоит пометка «сокращено до '+fmt(XLSX_CELL_MAX)+'». Полный текст сохранит CSV той же выгрузкой. Каталог не изменён.');
+        }
         const skipped=warnings?.skipped_formulas;
         if(Array.isArray(skipped) && skipped.length){
           const names=skipped.map(k=>{const i=(body?.column_meta||[]).findIndex(c=>c.key===k);return body?.columns?.[i]?.[1] || k;});
@@ -47734,21 +47770,15 @@ const Exp = {
     const reason = this._longTextBlocked || '';
     box.hidden = !reason;
     if (!reason) { box.innerHTML = ''; return; }
-    /* upcoming: проверка при открытии окна — до выбора файла. Иначе это уже
-       состоявшийся отказ, и формулировка меняется. */
-    const title = upcoming
-      ? 'Excel не сможет сохранить эту выгрузку'
-      : 'Excel не принял файл: ячейка длиннее 32 767 символов';
-    const tail = upcoming
-      ? 'Файл ещё не выбирался. Сохраните CSV — он заберёт все строки целиком. Или снимите OE-колонки и выгрузите XLSX.'
-      : 'Данные не потеряны и каталог не изменён. Причина — длинный список OE: Excel ограничивает ячейку, а CSV такое значение сохраняет полностью.';
+    /* v12.9.203: выгрузка больше не отменяется. Предупреждение говорит, что
+       файл будет собран, какие ячейки сократятся и как получить полный текст. */
     box.innerHTML = `<div style="border:1px solid rgba(247,179,43,.45);background:rgba(247,179,43,.08);border-radius:10px;padding:10px 12px;margin:2px 16px 12px;font-size:11.5px;line-height:1.65">
-      <b style="color:var(--amber)"><i class="fa-solid fa-triangle-exclamation"></i> ${title}</b>
+      <b style="color:var(--amber)"><i class="fa-solid fa-triangle-exclamation"></i> Excel сократит длинный текст — выгрузка состоится</b>
       <div style="margin-top:5px">${esc(reason)}</div>
-      <div style="margin-top:5px">${tail}</div>
+      <div style="margin-top:5px">XLSX будет собран: в этих ячейках останется пометка «сокращено до ${fmt(XLSX_CELL_MAX)} из N символов». CSV забирает список целиком, без сокращения. Каталог не изменяется.</div>
       <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
         <button type="button" class="btn sm ok" id="expLongTextToCsv"><i class="fa-solid fa-file-csv"></i> Скачать CSV со всеми данными</button>
-        <span class="hint">Нужен именно Excel — уберите колонки OE из выгрузки и повторите XLSX.</span>
+        <span class="hint">Или выгрузите XLSX как есть — с пометкой в сокращённых ячейках.</span>
       </div>
     </div>`;
     const btn = $('#expLongTextToCsv');
@@ -47850,7 +47880,9 @@ const Exp = {
             (c0 < 0x80 || !XTXT_LEAD_UNICODE.test(v))) return v;
       }
     }
-    const sv = clampCellText(v == null ? '' : v, XLSX_CELL_MAX);
+    /* v12.9.203: длинный текст больше не обрезается молча — в ячейке остаётся
+       видимый маркер с исходной длиной, а полный список забирает CSV. */
+    const sv = truncateCellText(v == null ? '' : v, XLSX_CELL_MAX);
     if (!sv) return sv;
     /* Excel trims leading spaces/control whitespace before deciding whether a
        cell is a formula. Проверяем первый непробельный символ, а не только
@@ -48061,31 +48093,14 @@ const Exp = {
       if (!rows.length) return Toast.warn('Нет данных', 'Все выбранные SKU после расчёта оказались в карантине аномальных габаритов. Исправьте или подтвердите их в разделе «Аномалии».');
     }
         const fmtChoice = $('#expFmt').value;
+    /* v12.9.203: длинная ячейка больше НЕ повод отказаться от выгрузки.
+       Excel не принимает строку длиннее 32 767 символов, поэтому такие
+       значения сокращаются с видимым маркером в самой ячейке, а после сборки
+       появляется отчёт «сокращено N ячеек» с путём к CSV за полным текстом.
+       Раньше на реальном каталоге (артикул PPK10207, OE-список 41 066 знаков)
+       это выглядело так: «Excel не сможет сохранить выгрузку» и файла нет. */
     let isCsv = fmtChoice === 'csv',overflowCsv=false;
-    if(!isCsv){
-      const overflow=await Exp.xlsxTextOverflow(cat,rows);
-      if(overflow){
-        if(directTarget){
-          /* Нельзя записать CSV в уже выбранное имя .xlsx. Writable закрываем
-             без публикации; новый клик по «Скачать CSV» даст и activation, и
-             правильное расширение. Старый путь без picker не меняется. */
-          await directTarget.abort();directTarget=null;
-          /* v12.9.194: при прямом сохранении тост могли не заметить, а окно
-             выгрузки оставалось открытым — со стороны это «экспорт не работает».
-             Показываем ту же причину прямо в окне и ведём к CSV. */
-          Exp._longTextBlocked=overflow;
-          try{modal('#mExport');}catch(e){}
-          Exp.renderLongTextNotice();
-          Toast.warn('Для длинного текста нужен CSV',overflow+' Нажмите «Скачать CSV» и выберите файл .csv — все данные будут сохранены без обрезки.');
-          return false;
-        }
-        Exp._longTextBlocked='';
-        Exp.renderLongTextNotice();
-        const ok=await askConfirm('Лимит ячейки Excel',overflow+' CSV сохранит список целиком, без обрезки. Сформировать CSV вместо XLSX?','Сохранить CSV');
-        if(!ok){Exp._longTextBlocked=overflow;Exp.renderLongTextNotice();return false;}
-        isCsv=true;overflowCsv=true;
-      }
-    }
+    Exp._truncatedReport = null;
     const label = `${isCsv ? 'CSV' : 'XLSX'} · ${fmt(rows.length)} строк × ${cat.length} колонок · одна книга`;
     let memoryFallback=false;
     const writeWithProgress=()=>withProgress('Формирование файла',label+(memoryFallback?' · повтор без OPFS':''),async prog=>{
@@ -48119,6 +48134,16 @@ const Exp = {
       }
       await Exp.snap('Экспорт ' + (isCsv ? 'CSV' : 'XLSX'), rows.length, cat.length);
       Toast.ok('Файл готов (одна книга)', `${fmt(rows.length)} строк · ${cat.length} колонок`);
+      /* v12.9.203: сокращение ячеек видно сразу и не тонет в других тостах —
+         что именно потеряло хвост, насколько и где взять полный текст. */
+      const cut = Exp._truncatedReport;
+      if (!isCsv && cut && cut.cells) {
+        const cellsWord = (cut.cells % 10 === 1 && cut.cells % 100 !== 11) ? 'ячейка' : ((cut.cells % 10 >= 2 && cut.cells % 10 <= 4 && (cut.cells % 100 < 10 || cut.cells % 100 >= 20)) ? 'ячейки' : 'ячеек');
+        const cols = cut.columns.slice(0, 3).map(c => '«' + c.n + '»' + (c.cells > 1 ? ' — ' + fmt(c.cells) + ' шт.' : '') + ', до ' + fmt(c.maxLen) + ' знаков');
+        Toast.warn('Excel: сокращено ' + fmt(cut.cells) + ' ' + cellsWord,
+          cols.join('; ') + (cut.columns.length > 3 ? ' и ещё ' + fmt(cut.columns.length - 3) : '') +
+          '. Excel не принимает ячейку длиннее ' + fmt(XLSX_CELL_MAX) + ' символов, поэтому в файле стоит пометка «сокращено до ' + fmt(XLSX_CELL_MAX) + '». Полный текст сохранит CSV — кнопка «Скачать CSV» в окне выгрузки. Каталог не изменён.');
+      }
       await Exp._releaseAfterExport();
       /* v12.9.8: не оставляем нули без объяснения. */
       try {
@@ -48394,6 +48419,9 @@ const Exp = {
     s1.w('<row r="1" ht="24">' + mainCat.map((c, i) => cx(COL_LET(i), 1, 1, c.n)).join('') + '</row>');
     /* Лист вводов: габариты — свёрнутая группа (outlineLevel), как в калькуляторе Ozon. */
     const CH = 100, nC = mainCat.length;
+    /* v12.9.203: ячейки, которые пришлось сократить до лимита Excel. Ключ —
+       колонка; считаем ячейки и максимальную исходную длину для отчёта. */
+    const truncated = Object.create(null);
     /* Одна ячейка любого из двух листов: значение/формула считаются один раз,
        буква колонки зависит от листа (у вводов — межлистовая ссылка в ref). */
     const cellFor = (p, R, c, letter) => {
@@ -48403,10 +48431,15 @@ const Exp = {
       if (v instanceof Date) v = c.custom && c.txt ? (Number.isFinite(v.getTime()) ? v.toISOString() : '') : 0;
       if (c.txt) v = (v == null ? '' : String(v));
       else if (c.f && v !== '' && v !== null && v !== undefined && typeof v !== 'number') v = num(v);
-      /* Последний барьер против скрытой обрезки в _txt: preflight предлагает
-         CSV, а прямой вызов streamXlsx обязан остановиться на любой колонке. */
-      if (typeof v === 'string' && v.length > XLSX_CELL_MAX)
-        throw new Error('Колонка «' + c.n + '», строка ' + R + ': больше ' + XLSX_CELL_MAX + ' символов. Используйте CSV или сократите список.');
+      /* v12.9.203: Excel не примет больше 32 767 символов, но отказывать всей
+         выгрузке из-за четырёх ячеек нельзя. Значение сокращается с маркером
+         прямо в ячейке и попадает в отчёт «сокращено N ячеек» после сборки;
+         полный текст остаётся в CSV. */
+      if (typeof v === 'string' && v.length > XLSX_CELL_MAX) {
+        if (!(c.k in truncated)) truncated[c.k] = { col: c, cells: 0, maxLen: 0 };
+        truncated[c.k].cells++;
+        truncated[c.k].maxLen = Math.max(truncated[c.k].maxLen, v.length);
+      }
       let fml = null;
       if (useF && c.xl && !unavailable) {
         const fs = formulaFor(c, R);
@@ -48461,6 +48494,9 @@ const Exp = {
     s2.w('</sheetData>');
     if (inCat.length) s2.w(`<autoFilter ref="A1:${COL_LET(inCat.length - 1)}${last}"/>`);
     s2.w('</worksheet>'); await s2.end();
+    /* Отчёт о сокращении возвращается в Exp._runImpl: тост после «Файл готов»
+       объясняет, что именно потеряло хвост и где взять полный текст. */
+    const truncatedList = Object.keys(truncated).map(k => truncated[k]);
     if (prog) prog('Сводные листы: Категории, Тарифы, Сводка…'); Prog.step(72);
     await Exp._yield();
     /* ---- мелкие сводные листы (значения + формулы, одна книга) ---- */
@@ -48729,6 +48765,23 @@ const Exp = {
           list.slice(0, 6).map(([k]) => { const cc = cat.find(z => z.k === k); return (cc ? cc.n : k); }).join(', ') +
           (list.length > 6 ? '…' : '') + '. В этих колонках записаны значения из расчёта — включите колонки в профиль выгрузки, чтобы получить эти частичные формулы; тарифы и налог после изменения цены пересчитываются только в приложении.');
       } catch (e) { }
+    }
+    /* v12.9.203: сколько ячеек пришлось сократить — тем же путём, что и
+       пропущенные формулы, но не тостом: окно ещё открыто, отчёт ждёт готовый
+       файл и озвучивается один раз после «Файл готов». */
+    if (truncatedList.length) {
+      const total = truncatedList.reduce((a2, t2) => a2 + t2.cells, 0);
+      try {
+        console.warn('[UC] экспорт: сокращены ячейки — ' +
+          truncatedList.map(t2 => t2.col.n + ' (' + t2.cells + ' шт., до ' + t2.maxLen + ' симв.)').join('; '));
+      } catch (e) { }
+      Exp._truncatedReport = {
+        cells: total,
+        columns: truncatedList.map(t2 => ({ n: t2.col.n, k: t2.col.k, cells: t2.cells, maxLen: t2.maxLen })),
+        list: truncatedList
+      };
+    } else {
+      Exp._truncatedReport = null;
     }
     return await archive.finish();
     }catch(e){await archive.abort();throw e;}

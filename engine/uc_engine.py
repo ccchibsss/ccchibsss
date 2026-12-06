@@ -5554,12 +5554,42 @@ def export_catalog_records(conn,keys=None):
     if saved:result.sort(key=lambda r:r['__export_order'])
     return result
 
-def _xml_esc(v):
+XLSX_CELL_MAX = 32767  # жёсткий лимит Excel на текст одной ячейки
+
+def _xlsx_truncation_marker(orig_len, lim=XLSX_CELL_MAX):
+    """Пометка для ячейки, которую пришлось сократить, — как в клиенте."""
+    return f' …[сокращено до {lim} из {orig_len} символов · полный текст — в CSV]'
+
+def _xlsx_cell_text(v, notes=None, column=None, lim=XLSX_CELL_MAX):
+    """Текст ячейки в пределах лимита Excel.
+
+    До v12.9.203 длинный текст молча обрезался в нескольких местах
+    (rich_content[:32767]), а _xml_esc вообще не проверял длину: запрос на
+    выгрузку каталога с OE-списком в 41 066 символов давал файл, который Excel
+    открывал с ошибкой. Теперь значение сокращается с видимой пометкой, а
+    отчёт о сокращении уходит в X-UC-Export-Warnings — тот же канал, что и
+    «часть формул заменена значениями».
+    """
+    text = str(v if v is not None else '')
+    if len(text) <= lim:
+        return text
+    if notes is not None:
+        entry = notes.setdefault(column or '', {'column': column or '', 'cells': 0, 'max_len': 0})
+        entry['cells'] += 1
+        entry['max_len'] = max(entry['max_len'], len(text))
+    mark = _xlsx_truncation_marker(len(text), lim)
+    cut = text[:max(0, lim - len(mark))]
+    if cut and '\ud800' <= cut[-1] <= '\udbff':
+        cut = cut[:-1]
+    return cut + mark
+
+def _xml_esc(v, cell_notes=None, column=None):
     text=re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]',' ',str(v))
+    text=_xlsx_cell_text(text, cell_notes, column)
     return (text.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
             .replace('"', '&quot;'))
 
-def _xlsx_from_rows_file(headers, data_rows, sheet_name='Лист', header_rows=None, yellow=None, formulas=None):
+def _xlsx_from_rows_file(headers, data_rows, sheet_name='Лист', header_rows=None, yellow=None, formulas=None, cell_notes=None):
     """Общий XLSX-писатель без openpyxl: zip из XML (stdlib).
        header_rows — служебные строки перед шапкой (официальный шаблон Ozon);
        yellow — множество (строка_данных_0based, колонка_0based) для жёлтой заливки."""
@@ -5569,6 +5599,9 @@ def _xlsx_from_rows_file(headers, data_rows, sheet_name='Лист', header_rows=
         i += 1
         while i: i, rem = divmod(i - 1, 26); out = chr(65 + rem) + out
         return out
+    # Сокращённые ячейки собираются здесь: писатель не знает, попал ли файл в
+    # ответ HTTP, поэтому отчёт забирает вызывающий код.
+    cell_notes = {} if cell_notes is None else cell_notes
     def sheet_rows():
         rn = 0
         for hrow in (header_rows or []):
@@ -5598,7 +5631,7 @@ def _xlsx_from_rows_file(headers, data_rows, sheet_name='Лист', header_rows=
                 elif isinstance(v, (int, float)) and not isinstance(v, bool):
                     cells.append(f'<c r="{ref}"{st}><v>{v}</v></c>')
                 else:
-                    cells.append(f'<c r="{ref}"{st} t="inlineStr"><is><t>{_xml_esc(v)}</t></is></c>')
+                    cells.append(f'<c r="{ref}"{st} t="inlineStr"><is><t>{_xml_esc(v, cell_notes, headers[i] if i < len(headers) else None)}</t></is></c>')
             yield (f'<row r="{rn}">{"".join(cells)}</row>')
     sheet_title = _xml_esc(str(sheet_name)[:31] or 'Лист')
     parts = {
@@ -5649,9 +5682,9 @@ def _xlsx_from_rows_file(headers, data_rows, sheet_name='Лист', header_rows=
         out.close();raise
 
 
-def _xlsx_from_rows(headers,data_rows,sheet_name='Лист',header_rows=None,yellow=None,formulas=None):
+def _xlsx_from_rows(headers,data_rows,sheet_name='Лист',header_rows=None,yellow=None,formulas=None,cell_notes=None):
     # Compatibility API for legacy callers; HTTP Ozon uses the file API.
-    with _xlsx_from_rows_file(headers,data_rows,sheet_name,header_rows,yellow,formulas) as output:
+    with _xlsx_from_rows_file(headers,data_rows,sheet_name,header_rows,yellow,formulas,cell_notes) as output:
         return output.read()
 
 def _export_styles(meta):
@@ -5738,7 +5771,7 @@ def _format_export_sheet(xml,sheet,meta,protect):
     return ET.tostring(root,encoding='utf-8',xml_declaration=True)
 
 
-def _xlsx_workbook(sheets, column_meta=None, protect=False):
+def _xlsx_workbook(sheets, column_meta=None, protect=False, cell_notes=None):
     """Package worksheets produced by the common serializer into one workbook."""
     import xml.etree.ElementTree as ET
     main='http://schemas.openxmlformats.org/spreadsheetml/2006/main'
@@ -5747,7 +5780,7 @@ def _xlsx_workbook(sheets, column_meta=None, protect=False):
     content='http://schemas.openxmlformats.org/package/2006/content-types'
     parts={}; sheet_xml=[]
     for i,sheet in enumerate(sheets,1):
-        blob=_xlsx_from_rows(sheet['headers'],sheet['rows'],sheet['name'],formulas=sheet.get('formulas'))
+        blob=_xlsx_from_rows(sheet['headers'],sheet['rows'],sheet['name'],formulas=sheet.get('formulas'),cell_notes=cell_notes)
         with zipfile.ZipFile(io.BytesIO(blob)) as archive:
             if not parts: parts={n:archive.read(n) for n in archive.namelist()}
             xml=archive.read('xl/worksheets/sheet1.xml')
@@ -5862,7 +5895,7 @@ def export_data_only(conn,columns,fmt):
     # Compatibility helper for direct callers/tests. HTTP uses the file path.
     with export_data_only_file(conn,columns,fmt) as output:return output.read()
 
-def export_catalog_xlsx_bytes(conn, keys=None, columns=None, sheets=None, column_meta=None, protect=False):
+def export_catalog_xlsx_bytes(conn, keys=None, columns=None, sheets=None, column_meta=None, protect=False, cell_notes=None):
     cols=columns if columns is not None else EXPORT_COLS
     rows=export_catalog_records(conn,keys)
     formulas={(ri,ci):r['__export_formulas'][k] for ri,r in enumerate(rows) for ci,(k,_) in enumerate(cols)
@@ -5881,8 +5914,8 @@ def export_catalog_xlsx_bytes(conn, keys=None, columns=None, sheets=None, column
                 'formulas':{(ri,ci):formulas[(ri,i)] for ri in range(len(rows)) for ci,i in enumerate(indices) if (ri,i) in formulas}})
         if column_meta is not None and (not isinstance(column_meta,list) or len(column_meta)!=len(cols) or any(not isinstance(c,dict) for c in column_meta)):
             raise ValueError('Неверные форматы колонок')
-        return _xlsx_workbook(book,column_meta,protect)
-    return _xlsx_from_rows([h for _,h in cols],[[r.get(k) for k,_ in cols] for r in rows],'Каталог',formulas=formulas)
+        return _xlsx_workbook(book,column_meta,protect,cell_notes=cell_notes)
+    return _xlsx_from_rows([h for _,h in cols],[[r.get(k) for k,_ in cols] for r in rows],'Каталог',formulas=formulas,cell_notes=cell_notes)
 
 # ---------------- выгрузка Ozon, 46 колонок (этап 1, v12.9.115) ----------------
 OZON_HEADERS = ['№','Артикул*','Название товара','Предельная цена без акций, руб.*','Зачёркнутая цена, руб.',
@@ -6157,7 +6190,7 @@ def ozon_row_meta(p, idx, vat='Не облагается', discount_pct=0, vehic
             max(1, int(round(num(p.get('multiplicity')) or 1))),
             (round(num(p.get('net_weight')) * 1000, 6) if num(p.get('net_weight')) > 0 else ''),
             str(p.get('hazard_class', '')), '', '', hashtags, annotation,
-            str(p.get('rich_content', ''))[:32767], str(p.get('group_articles', '')), oem, cross, '1',
+            _xlsx_cell_text(p.get('rich_content', '')), str(p.get('group_articles', '')), oem, cross, '1',
             str(p.get('diameter', '')), str(p.get('material', '')), vehicle_type, str(p.get('color', '')),
             str(p.get('warranty', '')), str(p.get('country', '')),
             str(p.get('package_contents', '')).strip() or f'{name} - 1 шт., упаковка', '1',
@@ -6667,7 +6700,15 @@ class Handler(BaseHTTPRequestHandler):
                 if body.get('articles') is not None:
                     keys = [(str(a.get('article', '')), str(a.get('brand', ''))) for a in body['articles']]
                 if '.xlsx' in self.path:
-                    return self._send_bytes(200, export_catalog_xlsx_bytes(conn, keys=keys, columns=body.get('columns'), sheets=body.get('sheets'), column_meta=body.get('column_meta'), protect=body.get('protect') is True),
+                    # v12.9.203: сокращённые до лимита Excel ячейки сообщаются
+                    # тем же ответом, что и пропущенные формулы, — клиент сам
+                    # покажет предупреждение и предложит CSV.
+                    cut_notes={}
+                    payload=export_catalog_xlsx_bytes(conn, keys=keys, columns=body.get('columns'), sheets=body.get('sheets'), column_meta=body.get('column_meta'), protect=body.get('protect') is True, cell_notes=cut_notes)
+                    if cut_notes:
+                        export_warnings=dict(export_warnings or {})
+                        export_warnings['truncated_cells']=[cut_notes[k] for k in sorted(cut_notes)]
+                    return self._send_bytes(200, payload,
                         'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'UC_catalog_engine.xlsx',export_warnings)
                 return self._send_bytes(200, export_catalog_csv_bytes(conn, body.get('enc') or 'utf-8', keys=keys, columns=body.get('columns'), delimiter=body.get('delimiter',';')),
                     'text/csv; charset=utf-8', 'UC_catalog_engine.csv')

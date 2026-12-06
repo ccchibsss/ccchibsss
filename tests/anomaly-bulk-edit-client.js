@@ -214,6 +214,6 @@ const mk=(article,values,extra)=>Object.assign({
   assert(h.includes("el('#btnAnomalyFixAll','onclick', ()=> AnomalyBulkEdit.runAllHeuristics())"),'не подключена эвристика для всех');
   assert(h.includes("el('#btnAnomalyBulkEdit','onclick', ()=> AnomalyBulkEdit.open())"),'не подключено массовое окно');
   assert(h.includes('id="anomalyBulkPreview"'),'нет предпросмотра массовой операции');
-  assert(h.includes('12.9.202-error-log'),'версия не обновлена');
+  assert(h.includes('12.9.203-xlsx-long-text'),'версия не обновлена');
   console.log('OK: массовое изменение всех аномалий — preview, валидация, источники, карантин, общий pipeline');
 })().catch(e=>{console.error(e);process.exitCode=1;});

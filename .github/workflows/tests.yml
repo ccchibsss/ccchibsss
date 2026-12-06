@@ -42,6 +42,7 @@ jobs:
           node tests/ozon-commission-formula-client.js
           node tests/ozon-audit-fixes-client.js
           node tests/error-log-client.js
+          node tests/export-xlsx-long-text-client.js
           node tests/export-default-set-client.js
           node tests/embedded-fonts-client.js
           node tests/volatile-storage-client.js

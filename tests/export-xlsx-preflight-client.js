@@ -1,7 +1,8 @@
 // Regression: the export dialog must warn about Excel's cell limit BEFORE the
 // user picks a destination file. On the real OZON.csv two OE cells hold 41,066
-// characters; the old behaviour let the user choose a file and then published
-// nothing, which looked like a broken export.
+// characters. Since v12.9.203 the warning no longer cancels the export: the
+// workbook is built and the oversized cells are shortened with a visible mark,
+// so it must say so rather than "the file will not be saved".
 // Runs the production Exp.xlsxTextOverflow / Exp.preflightXlsx source.
 'use strict';
 const fs = require('fs');
@@ -71,7 +72,10 @@ ctx.Exp.pick = { article: true, oe_numbers: true, applicability: true };
   assert.match(ctx.Exp._preflight, /1 ячейка/);
   assert.match(ctx.Exp._preflight, /артикул PPK10207/);
   assert.strictEqual(notice.hidden, false, 'предупреждение видно до выбора файла');
-  assert(notice.innerHTML.includes('Файл ещё не выбирался'), 'формулировка до выбора файла');
+  /* v12.9.203: предупреждение больше не отменяет выгрузку — оно говорит, что
+     файл будет собран, а длинные ячейки сократятся с пометкой. */
+  assert(notice.innerHTML.includes('выгрузка состоится'), 'предупреждение не отменяет экспорт');
+  assert(notice.innerHTML.includes('сокращено до'), 'объясняет пометку в ячейке');
   assert(notice.innerHTML.includes('CSV'), 'есть переход на CSV');
 
   // 2. Both OE columns are reported together, with correct Russian plural.
@@ -113,5 +117,5 @@ ctx.Exp.pick = { article: true, oe_numbers: true, applicability: true };
     clearsWithoutOe: true,
     limit: LIMIT
   }));
-  console.log('OK: лимит Excel проверяется до выбора файла, кэшируется и исчезает без OE-колонок');
+  console.log('OK: лимит Excel проверяется до выбора файла, кэшируется, объясняет сокращение и исчезает без OE-колонок');
 })().catch(e => { console.error(e); process.exitCode = 1; });

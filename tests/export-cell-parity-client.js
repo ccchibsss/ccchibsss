@@ -19,7 +19,7 @@ vm.runInContext([
   grab('const XTXT_FAST_BAD','const utf8enc'),         // XTXT_FAST_BAD, XTXT_LEAD_UNICODE
   'const XCX_FAST_BAD = XTXT_FAST_BAD;',
   grab('function safeCsvText','function encodeCp1251Strict'),
-  grab('function clampCellText','/* v12.1: диагностика выборки'),
+  grab('function xlsxTruncationMarker','/* v12.1: диагностика выборки'),  // маркер + truncateCellText + clampCellText
   'const E={'+grab('  _xE(s) {','  _STY:')+grab('  _txt(v) {','  _cx(L, R, st, v, fml) {')+grab('  _cx(L, R, st, v, fml) {','  _sheetOpen(freezeXY) {')+'};',
   // новые _cx/_xE в сборке обращаются к объекту Exp — заводим его в окружении
   'const Exp=E;this.E=E;this.safeCsvText=safeCsvText;',
@@ -60,8 +60,18 @@ let bad=0; const diffs=[];
 const note=(what,v,a,b)=>{bad++;if(diffs.length<10)diffs.push({what,v,now:a,was:b});};
 
 for(const v of VALS){ const now=E._xE(v),was=OldExp._xE(v); if(now!==was)note('_xE',v,now,was); }
-for(const v of VALS){ const now=E._txt(v),was=OldExp._txt(v); if(now!==was)note('_txt',v,now,was); }
-for(const v of VALS) for(const fml of [null,'A2*2','=1+1']) for(const st of [0,8]){
+/* v12.9.203 сознательно изменил поведение ВЫШЕ лимита Excel: там теперь
+   видимый маркер вместо тихой обрезки. Паритет держим для всего, что в лимит
+   помещается, — иначе этот тест защищал бы старое молчаливое усечение. */
+const fits = v => String(v == null ? '' : v).length <= 32767;
+for(const v of VALS.filter(fits)){ const now=E._txt(v),was=OldExp._txt(v); if(now!==was)note('_txt',v,now,was); }
+/* А выше лимита — ровно лимит и явная пометка о сокращении. */
+for(const v of VALS.filter(x=>!fits(x))){
+  const now=E._txt(v);
+  if(now.length>32767)note('_txt длина>лимита',v,now.length,32767);
+  if(!now.includes('сокращено до 32767 из '+String(v).length))note('_txt маркер',v,now.slice(-70),'маркер');
+}
+for(const v of VALS.filter(fits)) for(const fml of [null,'A2*2','=1+1']) for(const st of [0,8]){
   const now=E._cx('C',5,st,v,fml),was=OldExp._cx('C',5,st,v,fml);
   if(now!==was)note('_cx fml='+fml+' st='+st,v,now,was);
 }
@@ -75,14 +85,20 @@ for(const a of CTRL)for(const b of CTRL){dirty.push('x'+a+'y'+b+'z','живой 
 for(const v of VALS.concat(dirty)){
   const now=stripNew(v),was=String(v).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g,' ');
   if(now!==was)note('stripXmlIllegal',v,now,was);
+  /* v12.9.203: clampCellText обрезает молча и остаётся только для служебных
+     путей (OZON-шаблон); в ячейки каталога идёт truncateCellText с маркером. */
   const c1=clampNew(v,32767),c2=String(v==null?'':v).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g,' ');
   const c3=c2.length>32767?(/[\uD800-\uDBFF]$/.test(c2.slice(0,32767))?c2.slice(0,32766):c2.slice(0,32767)):c2;
   if(c1!==c3)note('clampCellText',v,c1,c3);
+  const t1=ctx.truncateCellText(v,32767);
+  if(t1.length>32767)note('truncateCellText длина>лимита',v,t1.length,32767);
+  if(c2.length<=32767&&t1!==c1)note('truncateCellText в пределах лимита',v,t1,c1);
+  if(c2.length>32767&&!t1.includes('сокращено до 32767 из '+c2.length))note('truncateCellText маркер',v,t1.slice(-70),'маркер');
 }
 
 if(bad){
   for(const d of diffs)console.error(d.what,'|',String(JSON.stringify(d.v)).slice(0,60),'\n  сейчас:',String(JSON.stringify(d.now)).slice(0,90),'\n  было:  ',String(JSON.stringify(d.was)).slice(0,90));
   throw new Error('расхождений с прежними реализациями: '+bad);
 }
-console.log('OK: паритет с прежними реализациями — '+VALS.length+' значений × (_xE, _txt, _cx с формулами и стилями, safeCsvText, stripXmlIllegal, clampCellText) + '+dirty.length+' строк с несколькими управляющими символами, 0 расхождений');
+console.log('OK: паритет с прежними реализациями — '+VALS.length+' значений × (_xE, _txt, _cx с формулами и стилями, safeCsvText, stripXmlIllegal, clampCellText, truncateCellText) + '+dirty.length+' строк с несколькими управляющими символами, 0 расхождений');
 console.log('    включая юникод-пробелы (\\uFEFF, \\u2028, \\u3000…) впереди «=», «+», «-», «@» — регресс v12.9.171 закрыт тестом');
