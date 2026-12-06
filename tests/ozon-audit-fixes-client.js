@@ -125,8 +125,13 @@ const g = (p, expr) => { ctx.__p = p; return vm.runInContext(expr, ctx); };
   const eco = g(p, "(function(){ const e = calcMarketplacesEconomics(S.rows[0], {}, {}).ozonEco;"
     + " return { below: !!e.limitBelowSale, seller: e.sellerProceedsRub }; })()");
   assert.strictEqual(eco.below, true, 'признак доходит до eco');
-  assert.strictEqual(eco.seller, 1000, 'продавец получает ПЦТ, а не цену: ' + eco.seller);
+  /* v12.9.207: покупатель платит 5 000, вознаграждение 4 520 — продавцу
+     остаётся 480 ₽, а не «ПЦТ»: излишек над предельной ценой забирает
+     площадка, но выручка продавца всё равно цена минус плата. */
+  assert.strictEqual(eco.seller, 480, 'на руки = цена − вознаграждение: ' + eco.seller);
+  assert.ok(eco.seller < 1000 && eco.seller > 0, 'продавец не получает ни ПЦТ, ни цену');
   assert.ok(/ВНИМАНИЕ: цена продажи выше ПЦТ/.test(main), 'текст предупреждения есть в детализации');
+  assert.ok(/продавцу остаётся/.test(main), 'предупреждение показывает остаток, а не ПЦТ');
   const norm = econ({ price: 900 }, { ozonLimitPrice: 4000 });
   assert.strictEqual(norm.limitBelowSale, false, 'цена ниже ПЦТ — предупреждения нет');
   console.log('  ПЦТ ниже цены: предупреждение — OK');

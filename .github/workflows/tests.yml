@@ -48,6 +48,7 @@ jobs:
           node tests/quarantine-episode-client.js
           node tests/error-log-links-client.js
           node tests/mem-guard-threshold-client.js
+          node tests/ozon-tariff-checked-client.js
           node tests/export-default-set-client.js
           node tests/embedded-fonts-client.js
           node tests/volatile-storage-client.js

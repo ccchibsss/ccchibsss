@@ -7185,12 +7185,6 @@ html { -webkit-text-size-adjust: 100%; }
 <main id="main">
 <div id="fulfillmentReviewBanner" role="alert" style="display:none;margin:0 0 13px;padding:12px 14px;border:1px solid #bd8347;border-radius:11px;background:#38250e;color:#ffe0ac;line-height:1.5"><b>Старая схема DBS отключена.</b> Расчёты и автоматическая отправка цен приостановлены: выберите FBS или FBO в верхнем селекторе. Для realFBS Ozon дополнительно включите отдельный режим в разделе «Юнит-экономика → Ozon». Старые значения DBS сохранены в локальных данных, но не применяются и не переносятся в realFBS; проверьте и введите новые расходы.</div>
 <div id="fulfillmentSchemeInfo" class="infobox" style="display:none;margin:0 0 13px"><i class="fa-solid fa-circle-info"></i><div>Ozon рассчитывается по <b>realFBS</b>; остальные площадки — по выбранной общей схеме FBS/FBO (Яндекс Маркет: FBS/FBY, Авито — Доставка). Сравнение использует разные схемы.</div></div>
-<div id="ozonTariffReminder" role="status" aria-live="polite" style="display:none;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 13px;padding:12px 14px;border:1px solid #bd8347;border-radius:11px;background:#38250e;color:#ffe0ac;line-height:1.5">
-  <div style="flex:1 1 340px;min-width:0"><b>Ozon: проверьте тарифы с 01.12.2026 (по времени устройства).</b> Загрузите и сверьте актуальные условия Ozon, затем внесите ставки и расходы в настройки Ozon. Импорт в реестр сам не обновляет эти настройки. Новая формула в этой версии не реализована; расчёты остаются доступными, но являются оценкой.</div>
-  <button class="btn sm" id="ozonTariffReminderRegistry" type="button">Реестр тарифов</button>
-  <button class="btn sm" id="ozonTariffReminderSettings" type="button">Настройки Ozon</button>
-  <button class="btn sm gh" id="ozonTariffReminderDismiss" type="button">Скрыть до перезагрузки</button>
-</div>
 <div id="quarantineBanner" role="alert" style="display:none;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 13px;padding:12px 14px;border:1px solid #a83246;border-radius:11px;background:#331116;color:#ffb4bd;line-height:1.45">
   <i class="fa-solid fa-triangle-exclamation" style="color:#ff5f6d;font-size:18px"></i>
   <div style="flex:1 1 420px;min-width:240px"><b id="quarantineText"></b><div class="mono" id="quarantineSkuList" style="margin-top:5px;color:#ffd4d9;font-size:11px;overflow-wrap:anywhere"></div><div class="hint" style="color:#ff9aa5;margin-top:4px">Полный список и подтверждение — в разделе «Аномалии».</div></div>
@@ -7458,7 +7452,9 @@ html { -webkit-text-size-adjust: 100%; }
       <div id="tab-ozon" class="mp-subpanel">
         <div style="max-width:430px;margin:0 0 10px"><label class="f" for="ozonFulfillmentMode">Схема расчёта Ozon</label><select id="ozonFulfillmentMode"><option value="COMMON">Общая схема FBS/FBO</option><option value="REALFBS">Отдельно: realFBS Ozon</option></select><div class="hint" style="margin-top:5px;line-height:1.45">Меняет только Ozon. Остальные площадки сохраняют общую схему. Расходы realFBS задаются отдельно и не копируются из старых полей DBS.</div></div>
         <div class="hint" style="margin:0 0 10px;padding:9px;border:1px solid #9c7040;border-radius:8px;line-height:1.55"><b>Ozon FBS с 19.11.2026.</b> Прежнюю скидку отменяют и вводят отдельный сбор по времени отгрузки. Новая плата в этой версии не рассчитана. Расчёт продолжает использовать введённые значения: проверьте скидку, при необходимости обнулите её и учтите новый сбор по данным кабинета. <a href="https://ferta.su/ozon/polnyy-spisok-komissiy-tarifov/2026-10-06-19-noyabrya-2026-menyaet-pravila-fbs-543" target="_blank" rel="noopener">Описание и архив редакций</a>.</div>
-        <div class="hint" style="margin:0 0 10px;padding:9px;border:1px solid #9c7040;border-radius:8px;line-height:1.55"><b>Изменение Ozon с 01.12.2026.</b> Загрузите и сверьте актуальные тарифы, внесите свои ставки и расходы в настройки. Новая формула вознаграждения и снижения стоимости услуг в этой версии не реализована: даже после обновления ставок расчёт остаётся ориентировочным и может отличаться от кабинета. <a href="https://ferta.su/ozon/polnyy-spisok-komissiy-tarifov/2026-10-16-schitaet-komissiyu-prodazhu-novoy-formule-620" target="_blank" rel="noopener">История изменения и первоисточник</a>.</div>
+        <div class="hint" style="margin:0 0 10px;padding:9px;border:1px solid #4b6b4a;border-radius:8px;line-height:1.55"><b>Ozon с 01.12.2026 — что считается, а что нет.</b>
+        Вознаграждение считается по действующей формуле: <span class="mono">ПЦТ × (ставка − Км − Кп)</span>, но не ниже <span class="mono">ПЦТ × (ставка − Км) × 1%</span>, где Кп — доля скидки покупателю. Задайте <b>ПЦТ</b> в настройках или в карточке SKU и отметьте <b>«ставка подтверждена»</b> — без них плата считается по прежней плоской ставке от цены продажи и помечается как непроверенная.
+        Не считается: месячный коэффициент снижения стоимости остальных услуг (Ozon объявляет его по итогам месяца), поэтому логистика, кросс-докинг и продвижение взяты по <b>предельным</b> ставкам — фактические будут не выше, то есть расходы модель не занижает.</div>
         <div class="hint" style="margin-bottom:10px;line-height:1.6"><b>Ozon: проверьте тарифы в кабинете.</b> Вознаграждение и маршрут зависят от категории, типа, схемы, цены, объёма и направления. Значения в полях — настройки модели, а не подтверждённый факт; меняются со временем. Логистику, хранение, эквайринг, сдачу, возвраты и рекламу уточняйте по своим данным. Ориентир цены после изменения проверяйте заново.</div>
         <div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:9px">
           <div><label class="f">Вознаграждение Ozon, %</label><input id="ozonCommissionPct" type="number" step="0.5" value="14" title="Точная ставка — в кабинете: «Цены и акции» → «Расходы по схемам продаж» → строка «Вознаграждение Ozon». С 28.08.2026 действует сетка: до 100 ₽ — 17%, 101–300 ₽ — 23%, дороже 300 ₽ — ставка категории (до 52%, автотовары — 47%). Расчёт сверяет вашу ставку с этой сеткой и помечает занижение."><div class="hint" style="font-size:10px;margin-top:3px">С 28.08.2026: до 100 ₽ — <b>17%</b>, 101–300 ₽ — <b>23%</b>, дороже 300 ₽ — по категории</div></div>
@@ -7468,7 +7464,7 @@ html { -webkit-text-size-adjust: 100%; }
           <div><label class="f">Маршрут: внутри кластера, ₽</label><input id="ozonRouteLocal" type="number" min="0" step="0.01" value="0" title="Тариф доставки внутри кластера склада. Таблица Ozon с 06.04.2026: например, для объёма 1–2 л локально 67–75 ₽, а самое дальнее направление 205–254 ₽."></div>
           <div><label class="f">Маршрут: дальнее направление, ₽</label><input id="ozonRouteFar" type="number" min="0" step="0.01" value="0" title="Самый дорогой тариф из кластера склада. Вместе с полем «внутри кластера» даёт средневзвешенную стоимость по доле локальных продаж."></div>
           <div><label class="f">Доля локальных продаж, %</label><input id="ozonLocalSharePct" type="number" min="0" max="100" step="1" value="100" title="Какая доля заказов доставляется из того же кластера, где лежит товар. Чем она выше, тем дешевле средняя логистика: разница между локальным и дальним тарифом доходит до 3–5 раз."></div>
-          <div><label class="f">Предельная цена (ПЦТ), ₽</label><input id="ozonLimitPrice" type="number" min="0" step="0.01" value="0" title="С 01.12.2026 вознаграждение Ozon считается от предельной цены товара в кабинете (ПЦТ), а не от цены продажи. При скидке площадки плата падает пропорционально, но не ниже 1% от ставки. 0 — считать по цене продажи (SKU без скидок)."><div class="hint" style="font-size:10px;margin-top:3px">С 01.12.2026: плата = ПЦТ × (ставка − скидка), не ниже 1%</div></div>
+          <div><label class="f">Предельная цена (ПЦТ), ₽</label><input id="ozonLimitPrice" type="number" min="0" step="0.01" value="0" title="С 01.12.2026 вознаграждение Ozon считается от предельной цены товара в кабинете (ПЦТ), а не от цены продажи. При скидке площадки плата падает пропорционально, но не ниже 1% от ставки. 0 — считать по цене продажи (SKU без скидок)."><div class="hint" style="font-size:10px;margin-top:3px">С 01.12.2026: плата = ПЦТ × (ставка − Км − Кп), не ниже ПЦТ × (ставка − Км) × 1%; Кп — доля скидки покупателю</div></div>
           <div><label class="f">Модификатор ставки, %</label><input id="ozonFeeModifierPct" type="number" min="0" max="100" step="0.5" value="0" title="Км в формуле Ozon: снижение предельной ставки, например за отсрочку выплат (0,45% при 14 днях, 1,8% при 56, 5,4% при 168). Не путать со скидкой площадки — она считается отдельно из ПЦТ и цены продажи."></div>
           <div><label class="f">Доставка отправления до СЦ</label><select id="ozonScDeliveryEnabled" title="С 01.12.2026 доставка отправления из ПВЗ/ППЗ до сортировочного центра — отдельная услуга: до 7 ₽ за отправление до 3 кг плюс 1 ₽ за каждый кг свыше, но не более 39 ₽. Для FBS с отгрузкой сразу в СЦ сбор не начисляется."><option value="0">не учитывать</option><option value="1">учитывать</option></select></div>
           <div><label class="f">Доставка до места выдачи, ₽</label><input id="ozonLastMileFixed" type="number" min="0" value="25" title="25 ₽ — пример потолка для определённых условий, не гарантированная сумма. Укажите свои расходы по отчёту; условия зависят от доставки и могут измениться."></div>
@@ -13660,7 +13656,7 @@ const ROWH = 34, PAGE = 60;
 /* ================== ЕДИНЫЙ РЕЕСТР ЛИМИТОВ (без магических чисел) ==================
    Все пороги производительности/квот собраны здесь; меняются в одном месте. */
 /* v10.4: единая версия приложения (зеркало APP_VERSION в GAS-бэкенде) */
-const APP_VERSION = '12.9.206-warning-links';
+const APP_VERSION = '12.9.207-tariffs-settled';
 const CONST = {
   WORKER_THRESHOLD: 20000,    // с этого размера filter/sort уходят в Web Worker
   GAS_SYNC_MAX: 20000,        // клиентский предел синхронизации в GAS (лимит 6 мин)
@@ -20054,14 +20050,19 @@ function ozonDimensionReference(p) {
   const raw=sides[0]*sides[1]*sides[2]/1000, liters=Math.max(0.01,raw);
   return {rawLiters:raw, liters, billableKg:Math.max(0.1,fact,liters/5)};
 }
-/* Это только напоминание: календарная дата не отключает расчёты и не меняет
-   введённые пользователем тарифы. Формула Ozon с 01.12.2026 реализована
-   (v12.9.199), но ПЦТ и ставку нужно сверить с кабинетом: без них расчёт
-   идёт по прежней плоской ставке. */
+/* v12.9.207: напоминание «проверьте тарифы с 01.12.2026» больше не выводится.
+   Человек его прочитал и ставки сверил — а плашка, тост и строки-примечания
+   продолжали появляться при каждом входе, потому что условие было
+   календарным, а не «сделано ли действие». Навязчивое напоминание о том, что
+   уже сделано, обесценивает остальные предупреждения.
+   Что осталось вместо него: конкретное состояние данных. Нет ПЦТ, не
+   подтверждена ставка, не задана логистика — об этом говорит строка и
+   карантин, а не календарь.
+   Функция оставлена как единственная точка решения (её спрашивают примечания
+   строки, подсказка цены и выгрузки) и всегда отвечает «нет»: вернуть
+   напоминание — это поменять одно место, а не искать его по файлу. */
 function ozonTariffReminderAt() { return new Date(2026, 11, 1, 0, 0, 0, 0).getTime(); }
-function ozonTariffReminderDue(now) {
-  return (now === undefined ? Date.now() : Number(now)) >= ozonTariffReminderAt();
-}
+function ozonTariffReminderDue() { return false; }
 function billableWeight(p, volumeL) {
   const div = num(S.settings.volDivisor) || 5000;            // делитель объёмного веса, см³/кг (настраивается)
   const fact = num(p.weight);
@@ -21212,8 +21213,24 @@ function calcMarketplacesEconomics(p, ov, meta) {
        коэффициент индекса ошибок». Итог зависит от статистики продавца, поэтому берём
        его значение из настроек, а не угадываем. 0 — скидки нет. */
     // Не переопределяем введённую скидку по календарю: её применимость пользователь сверяет в кабинете.
+    /* v12.9.199: предельная цена и модификатор ставки для формулы 01.12.2026.
+       ПЦТ берётся из настроек или из карточки SKU; 0 означает «скидок нет»,
+       и тогда формула сводится к прежнему «ставка × цена».
+       v12.9.207: объявлено ДО commPct — от ПЦТ зависит, вычитать ли скидку за
+       отгрузку из ставки. Раньше блок стоял ниже по функции, и обращение к
+       limitPrice выше объявления дало бы TDZ-ошибку. */
+    const limitRaw = num(p.ozon_limit_price != null && p.ozon_limit_price !== '' ? p.ozon_limit_price : cfg.ozonLimitPrice);
+    const limitPrice = limitRaw > 0 ? limitRaw : 0;
+    const feeModifierPct = Math.max(0, keepZero(cfg.ozonFeeModifierPct, 0));
     const shipDiscountPp = ozonFulfillment === 'FBS' ? Math.max(0, keepZero(cfg.ozonShipDiscountPp, 0)) : 0;
-    const commPct = Math.max(0, commBasePct - shipDiscountPp);
+    /* v12.9.207: скидка за отгрузку — это тот же Км (модификатор предельной
+       ставки), что и «Модификатор ставки, %». В формуле ПЦТ она уже вычитается
+       как Км, поэтому при заданной ПЦТ уменьшать ею ставку ВТОРОЙ раз нельзя:
+       при 52 % и скидке 5 п.п. плата падала до 4000 × (47 % − 50 %) < 0, то есть
+       до нижней границы 1 % — 40 ₽ вместо 80 ₽ по правилам Ozon.
+       Плоская формула (без ПЦТ) по-прежнему считает от ставки за вычетом
+       скидки: там другой базы нет. */
+    const commPct = Math.max(0, commBasePct - (limitPrice > 0 ? 0 : shipDiscountPp));
     const transferPct = Math.max(0, keepZero(cfg.ozonAcquiringPct, 1.5));
     const adsPct = scenarioPct('OZON', 'boostPct', Math.max(0, num(cfg.ozonBoostPct)));
     const ozonCofinPct = scenarioPct('OZON', 'cofinPct', 0);
@@ -21321,12 +21338,6 @@ function calcMarketplacesEconomics(p, ov, meta) {
        хотя ниже маршрут успешно считался из routeWeighted. */
     const logisticsMissing = ozonFulfillment !== 'REALFBS' && manualLogistics <= 0
       && !(routeWeighted > 0);
-    /* v12.9.199: предельная цена и модификатор ставки для формулы 01.12.2026.
-       ПЦТ берётся из настроек или из карточки SKU; 0 означает «скидок нет»,
-       и тогда формула сводится к прежнему «ставка × цена». */
-    const limitRaw = num(p.ozon_limit_price != null && p.ozon_limit_price !== '' ? p.ozon_limit_price : cfg.ozonLimitPrice);
-    const limitPrice = limitRaw > 0 ? limitRaw : 0;
-    const feeModifierPct = Math.max(0, keepZero(cfg.ozonFeeModifierPct, 0));
     /* Сбор «Доставка отправления до СЦ»: отдельная услуга с 01.12.2026.
        v12.9.201: тариф привязан к весу отправления («до 3 кг плюс 1 ₽ за кг
        свыше»), а не к объёмному весу: 1 кг при 60×40×40 см — это 7 ₽, а не
@@ -21335,7 +21346,12 @@ function calcMarketplacesEconomics(p, ov, meta) {
        Самоприёмка в СЦ и курьер — другие услуги: сбор до СЦ им не начисляется,
        даже если переключатель включён (правило из docs/ozon-commission).
        Флаг принимаем и строкой '1' (значение UI), и boolean true (старые
-       профили и облако) — молча выключать учтённый расход нельзя. */
+       профили и облако) — молча выключать учтённый расход нельзя.
+       v12.9.207: флаг отсутствует — сбор ВЫКЛЮЧЕН, как и написано в документации
+       («по умолчанию выключен»). Раньше отсутствие флага включало сбор: модель
+       начисляла расход, которого продавец не выбирал. Выдуманный расход хуже
+       пропущенного — он молча съедает маржу. Явное «учитывать» ('1', true)
+       работает как раньше. */
     const scFlagRaw = cfg.ozonScDeliveryEnabled != null ? cfg.ozonScDeliveryEnabled : cfg.ozonScDeliveryOn;
     const scSortDeliveryOn = scFlagRaw === true || scFlagRaw === 1
       || ['1', 'true', 'on', 'да', 'yes'].includes(String(scFlagRaw == null ? '' : scFlagRaw).trim().toLowerCase());
@@ -21375,7 +21391,13 @@ function calcMarketplacesEconomics(p, ov, meta) {
     const eco = {
       mp: 'OZON', name: 'Ozon', fulfillment: ozonFulfillment, isKgt, liters, effPrice, cost, sales, taxRegime,
       commissionPct: commPct, commissionRub, commissionFlatRub, commissionDeltaRub,
-      limitPrice, limitBelowSale, sellerProceedsRub: limitBelowSale ? limitPrice : effPrice,
+      /* v12.9.207: покупатель платит цену продажи, значит продавец получает
+         ровно её за вычетом вознаграждения — в обоих случаях. Было
+         `limitBelowSale ? limitPrice : effPrice`, то есть при цене выше ПЦТ
+         «на руки» показывалось как ПЦТ (4 000), хотя покупатель заплатил 5 000
+         и продавцу остаётся 1 920 ₽. Весь излишек уходит в вознаграждение —
+         это и есть «доход не изменится», а не «продавец получает ПЦТ». */
+      limitPrice, limitBelowSale, sellerProceedsRub: round(effPrice - commissionRub, 2),
       paymentTransferPct: transferPct, paymentTransferRub,
       acquiringPct: transferPct, acquiringRub: paymentTransferRub, agencyFee: 0,
       logisticsRub, middleMileRub, realFbsDeliveryRub: realFbsDelivery, dropoffRub: ozonFulfillment === 'FBS' ? processingRub : 0,
@@ -21399,7 +21421,7 @@ function calcMarketplacesEconomics(p, ov, meta) {
       routeSource, routeWeighted: round(routeWeighted, 2), routeLocalSharePct: round(localShare * 100, 1),
       details: () => ozonFulfillment === 'REALFBS'
         ? `Ozon realFBS: доставка продавца ${money(realFbsDelivery)} · возврат ${money(realFbsReturn)}${tariffIncomplete ? ' · НЕ ЗАДАНА ДОСТАВКА' : ''}`
-        : `Ozon ${ozonFulfillment}: маршрут ${money(middleMileRub)} (ручной тариф) · выдача ${money(lastMileRub)} · сдача ${money(scDeliveryRub)} (${handoverLabel})${nonStdRub > 0 ? ' · нестандарт ' + money(nonStdRub) + ' (' + nonStdPct + ' % ≤ ' + money(nonStdCap) + ')' : ''}${shipDiscountPp > 0 ? ' · скидка за отгрузку до слота ' + shipDiscountPp + ' п.п.' : ''}${lateShipRub > 0 ? ' · штраф за позднюю отгрузку ' + money(lateShipRub) : ''}${returnStorageRub > 0 ? ' · хранение возврата ' + money(returnStorageRub) : ''} · обработка ${money(processingRub)}${commissionUnconfirmed ? ' · ставка вознаграждения не подтверждена в кабинете' : ''}${limitPrice > 0 ? ` · плата от ПЦТ ${money(limitPrice)}${Math.abs(commissionDeltaRub) >= 0.5 ? ` (по формуле ${money(commissionRub)} вместо ${money(commissionFlatRub)} по ставке)` : ''}` : ' · ПЦТ не задана: плата от цены продажи'}${limitBelowSale ? ' · ВНИМАНИЕ: цена продажи выше ПЦТ — разницу забирает площадка, продавец получает ' + money(limitPrice) : ''}${scSortDeliveryRub > 0 ? ' · до СЦ ' + money(scSortDeliveryRub) : ''}${tariffIncomplete ? ' · НЕ ЗАДАНА ЛОГИСТИКА ПО МАРШРУТУ' : ''}`
+        : `Ozon ${ozonFulfillment}: маршрут ${money(middleMileRub)} (ручной тариф) · выдача ${money(lastMileRub)} · сдача ${money(scDeliveryRub)} (${handoverLabel})${nonStdRub > 0 ? ' · нестандарт ' + money(nonStdRub) + ' (' + nonStdPct + ' % ≤ ' + money(nonStdCap) + ')' : ''}${shipDiscountPp > 0 ? ' · скидка за отгрузку до слота ' + shipDiscountPp + ' п.п.' : ''}${lateShipRub > 0 ? ' · штраф за позднюю отгрузку ' + money(lateShipRub) : ''}${returnStorageRub > 0 ? ' · хранение возврата ' + money(returnStorageRub) : ''} · обработка ${money(processingRub)}${commissionUnconfirmed ? ' · ставка вознаграждения не подтверждена в кабинете' : ''}${limitPrice > 0 ? ` · плата от ПЦТ ${money(limitPrice)}${Math.abs(commissionDeltaRub) >= 0.5 ? ` (по формуле ${money(commissionRub)} вместо ${money(commissionFlatRub)} по ставке)` : ''}` : ' · ПЦТ не задана: плата от цены продажи'}${limitBelowSale ? ' · ВНИМАНИЕ: цена продажи выше ПЦТ — разницу забирает площадка, продавцу остаётся ' + money(round(effPrice - commissionRub, 2)) + ' при цене ' + money(effPrice) : ''}${scSortDeliveryRub > 0 ? ' · до СЦ ' + money(scSortDeliveryRub) : ''}${tariffIncomplete ? ' · НЕ ЗАДАНА ЛОГИСТИКА ПО МАРШРУТУ' : ''}`
     };
     // Обработка FBS/FBO входит в logisticsRub; отдельное поле — только сбор realFBS.
     return finalizeMarketplaceEco(eco, fixedTotal, solverOnly, invalidByMp.OZON);
@@ -22066,11 +22088,21 @@ function computeEconomicsInner(p, ov) {
   if (p.priceBreakEvenUnavailable) p.priceModelUnavailable = true;
   if (p.priceModelUnavailable || p.priceInputsIncomplete) { p.priceToSet = 0; p.markupRaisedToBe = 0; }
   p.status = skuStatus(p); p.priceForApi = (p.priceModelUnavailable || p.priceInputsIncomplete) ? 0 : calcApiPrice(p);
-  p.recommendation = p.priceModelUnavailable ? 'Цена не найдена в диапазоне модели: проверьте расходы и целевую маржу' : recommend(p);
+  /* Причина «не найдена» должна попадать в рекомендацию и тогда, когда модель
+     помечена недоступной: иначе самое частое объяснение (ПЦТ зафиксировала
+     доход) не показывается вообще. */
+  p.recommendation = recommend(p);
   return p;
 }
 
 function recommend(p) {
+  /* v12.9.207: при заданной ПЦТ поднимать цену бессмысленно — доход продавца
+     от неё не растёт: всё сверх ПЦТ уходит в вознаграждение. Решатель честно
+     возвращает «не найдена», но без причины это читается как ошибка данных.
+     Говорим, какой рычаг на самом деле есть. */
+  if (num(p.limitPrice) > 0 && (p.breakEvenPriceUnavailable || p.tgtPriceUnavailable || p.priceModelUnavailable))
+    return 'Цена не поможет: при заданной ПЦТ ' + fmt(num(p.limitPrice)) +
+      ' ₽ рост цены не увеличивает доход — всё сверх ПЦТ уходит в вознаграждение Ozon, а налог и эквайринг считаются от цены и растут, то есть прибыль только падает. Увеличьте ПЦТ в кабинете, снизьте расходы или примите маржу как есть';
   if (p.dimensionAnomalyBlocked) return 'Аномальные габариты: исправьте значения или подтвердите вручную в разделе «Аномалии»';
   if (p.modelReviewRequired) return 'Расчёт приостановлен: выберите FBS или FBO';
   if (p.missingTariffBlocked) return 'Расчёт цены приостановлен: ' + p.missingTariffBlocked;
@@ -23174,8 +23206,6 @@ function econQualityText(p) {
   const notes = [];
   if (p._stdDimsApplied && p._stdDimsApplied.estimated) notes.push('габариты — МЕДИАНА ПО КАТЕГОРИИ, не измерено: ' + (p._stdDimsApplied.source || 'категория'));
   else if (p._stdDimsCalc) notes.push('габариты для расчёта — СТАНДАРТНЫЕ (не измерены): ' + (p._stdDimsCalc.source || 'справочник'));
-  if (ozonTariffReminderDue() && ['OZON','ALL'].includes(S.settings.activeMarketplace || 'ALL'))
-    notes.push('Ozon: с 01.12.2026 сверьте новые тарифы; новая формула в этой версии не реализована');
   /* Закупка есть, цена продажи ещё не задана — это нормальный сценарий:
      приложение считает цену безубыточности и цену под целевую маржу. */
   if (num(p.cost) > 0 && num(p.price) <= 0 && num(p.tgtPrice) > 0) {
@@ -40653,9 +40683,9 @@ const OzonExport = {
           const target = Number(eco && eco.tgtPrice);
           if (eco && !eco.inputUnavailable && !eco.tariffIncomplete && eco.commissionRateConfirmed !== false && Number.isFinite(target) && target > 0 && target < 10000000 && !eco.returnRateInvalid) {
             price = target;
-            priceModelNote = 'Цена Ozon — ориентир модели; после изменения цены проверьте комиссию, маршрут, все расходы и налоги' +
-              (ozonTariffReminderDue() ? '; с 01.12.2026 сверьте ПЦТ и ставку Ozon: без ПЦТ расчёт идёт по прежней плоской ставке' : '');
-          } else priceModelError = (eco && (eco.inputUnavailable || eco.tariffIncomplete || eco.commissionRateConfirmed === false)) ? 'Не рассчитана цена Ozon: тариф или условия доставки не подтверждены' : 'Цена Ozon для целевой маржи не найдена в диапазоне модели';
+            priceModelNote = 'Цена Ozon — ориентир модели; после изменения цены проверьте комиссию, маршрут, все расходы и налоги';
+          } else if (eco && num(eco.limitPrice) > 0) priceModelError = 'Цена Ozon для целевой маржи не найдена: при заданной ПЦТ ' + fmt(num(eco.limitPrice)) + ' ₽ рост цены не увеличивает доход: всё сверх ПЦТ уходит в вознаграждение, а налог и эквайринг растут от цены — увеличьте ПЦТ в кабинете или снизьте расходы';
+          else priceModelError = (eco && (eco.inputUnavailable || eco.tariffIncomplete || eco.commissionRateConfirmed === false)) ? 'Не рассчитана цена Ozon: тариф или условия доставки не подтверждены' : 'Цена Ozon для целевой маржи не найдена в диапазоне модели';
         } catch (e) { priceModelError = 'Не удалось рассчитать цену Ozon: проверьте исходные данные'; }
       }
     }
@@ -56058,41 +56088,14 @@ const BrandMarkupUI = {
   }
 };
 
-/* Напоминание не перехватывает клики, не пересчитывает каталог и не
-   блокирует экспорт. В открытой вкладке проверяем дату также при фокусе. */
+/* v12.9.207: плашки и тоста-напоминания больше нет. Раньше здесь жил
+   OzonDeadlineGuard: календарный таймер, который показывал плашку при входе,
+   а затем тост «Проверьте тарифы Ozon». Тарифы сверены — значит, повторять
+   нечего. Оставлен пустой совместимый объект: вызовы start()/check() есть в
+   коде старта и в тестах, и молчаливый no-op честнее, чем удалённый метод. */
 const OzonDeadlineGuard = {
-  armed:false, dismissed:false, shown:false, timer:0,
-  start() {
-    if (this.armed) return;
-    this.armed=true;
-    const open=document.getElementById('ozonTariffReminderSettings');
-    const registry=document.getElementById('ozonTariffReminderRegistry');
-    const dismiss=document.getElementById('ozonTariffReminderDismiss');
-    if (open) open.onclick=()=>OzonAdvisor.openSettings('ozon');
-    if (registry) registry.onclick=()=>{ UI.go('unit'); setTimeout(()=>document.getElementById('tarFromFile')?.scrollIntoView({behavior:'smooth',block:'center'}),100); };
-    if (dismiss) dismiss.onclick=()=>{ this.dismissed=true; this.check(); };
-    document.addEventListener('visibilitychange',()=>{ if (!document.hidden) this.check(); });
-    window.addEventListener('focus',()=>this.check());
-    this.check();
-  },
-  schedule() {
-    clearTimeout(this.timer);
-    if (!this.armed || ozonTariffReminderDue()) return;
-    const ms=Math.max(0, ozonTariffReminderAt()-Date.now());
-    this.timer=setTimeout(()=>this.check(),Math.min(86400000,ms)+50);
-  },
-  check() {
-    if (!this.armed) return false;
-    const due=ozonTariffReminderDue(), box=document.getElementById('ozonTariffReminder');
-    if (box) box.style.display=due && !this.dismissed ? 'flex' : 'none';
-    if (!due) { this.shown=false; this.schedule(); return false; }
-    clearTimeout(this.timer);
-    if (!this.shown && !this.dismissed) {
-      this.shown=true;
-      Toast.warn('Проверьте тарифы Ozon', 'С 01.12.2026 загрузите и сверьте актуальные условия; новая формула не реализована, расчёт остаётся ориентировочным.');
-    }
-    return true;
-  }
+  armed:false, dismissed:true, shown:false, timer:0,
+  start(){ return false; }, schedule(){}, check(){ return false; }, stop(){}
 };
 
 /* ================================ 28. СТАРТ ============================== */
