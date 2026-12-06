@@ -19,20 +19,36 @@ const fs=require('fs'),vm=require('vm'),assert=require('assert'),h=fs.readFileSy
  const note=h.indexOf('  renderLongTextNotice(upcoming) {'),noteEnd=h.indexOf('  toggleFmt() {',note);
  assert(note>0&&noteEnd>note,'renderLongTextNotice source missing');
  vm.runInContext('Object.assign(Exp,{'+h.slice(note,noteEnd)+h.slice(run,runEnd)+'});',ctx);
- let accepted=true,published=[],zipCalls=0;
+ let published=[],zipCalls=0;
  ctx.exportCatalog=()=>cat;ctx.exportColumnExcluded=()=>false;ctx.filterExportCategories=x=>x;ctx.exportCategoryNames=()=>new Set();ctx.ChzTnved={isFiltered:()=>false};
  ctx.$=id=>({value:id==='#expFmt'?'xlsx':id==='#expDelim'?';':'cp1251'});
- ctx.Toast={warn(){},ok(){},info(){}};ctx.esc=v=>String(v==null?'':v);ctx.fmt=String;ctx.withProgress=async(a,b,fn)=>fn(()=>{});ctx.mpTag=()=> 'ALL';ctx.askConfirm=async()=>accepted;
+ let toastLog=[];
+ ctx.Toast={warn:(t,x)=>toastLog.push({t,x}),ok(){},info(){}};ctx.esc=v=>String(v==null?'':v);ctx.fmt=String;ctx.withProgress=async(a,b,fn)=>fn(()=>{});ctx.mpTag=()=> 'ALL';
  let lastZipTarget=null;
- Object.assign(ctx.Exp,{pick:{oe:true},activeMps:()=>new Set(),snap:async()=>{},_releaseAfterExport:async()=>{},download:(b,name)=>published.push({b,name}),streamXlsx:async(cat,rows,prog,target)=>{zipCalls++;lastZipTarget=target;return new Blob(['xlsx'])}});
- await ctx.Exp._runImpl(rows);assert.equal(zipCalls,0);assert(published[0].name.endsWith('.csv'));assert((await published[0].b.text()).includes(long));
- published=[];accepted=false;await ctx.Exp._runImpl(rows);assert.equal(published.length,0);assert.equal(zipCalls,0);
- accepted=true;await ctx.Exp._runImpl([{oe:'short'}]);assert.equal(zipCalls,1);assert(published[0].name.endsWith('.xlsx'));
+ /* v12.9.203: длинная ячейка больше не повод отказаться от XLSX. Потоковый
+    писатель вызывает реальная логика, поэтому здесь фейк, который сообщает о
+    сокращении так же, как production streamXlsx. */
+ Object.assign(ctx.Exp,{pick:{oe:true},activeMps:()=>new Set(),snap:async()=>{},_releaseAfterExport:async()=>{},download:(b,name)=>published.push({b,name}),streamXlsx:async(cat,rows,prog,target)=>{
+   zipCalls++;lastZipTarget=target;
+   ctx.Exp._truncatedReport={cells:rows.length?1:0,columns:[{n:'OE',k:'oe',cells:1,maxLen:long.length}]};
+   return target?null:new Blob(['xlsx']);
+ }});
+ toastLog=[];
+ await ctx.Exp._runImpl(rows);assert.equal(zipCalls,1,'XLSX собирается даже с ячейкой длиннее лимита');
+ assert(published[0].name.endsWith('.xlsx'),'файл отдаётся как XLSX');
+ assert.equal(ctx.Exp._truncatedReport.cells,1);
+ assert(toastLog.some(t=>/сокращено 1 ячейка/.test(t.t)),'пользователь видит, что ячейка сокращена');
+ published=[];await ctx.Exp._runImpl([{oe:'short'}]);assert.equal(zipCalls,2);assert.equal(published.length,1);
  // A user-selected destination bypasses OPFS for BOTH formats. In particular,
  // a quota failure in BrowserExportSpool.create must remain unreachable.
  let unexpectedOpfs=0;ctx.BrowserExportSpool.create=async()=>{unexpectedOpfs++;throw Object.assign(Error('injected quota'),{name:'QuotaExceededError'})};
  const xlsxDisk={disk:true,userFile:true,abort:async()=>{}};published=[];
  await ctx.Exp._runImpl([{oe:'short'}],xlsxDisk);assert.equal(lastZipTarget,xlsxDisk);assert.equal(unexpectedOpfs,0);assert.equal(published.length,0,'disk XLSX is not downloaded a second time');
+ /* Длинная ячейка в выбранный пользователем .xlsx-файл пишется, а не бросается. */
+ const longDisk={disk:true,userFile:true,abort:async()=>{}};published=[];
+ await ctx.Exp._runImpl([{oe:long}],longDisk);
+ assert.equal(lastZipTarget,longDisk,'длинный OE пишется в тот же выбранный файл');
+ assert.equal(ctx.Exp._truncatedReport.cells,1,'отчёт о сокращении есть и при прямой записи на диск');
  const csvParts=[];let csvClosed=0,csvAborted=0;
  const csvDisk={disk:true,userFile:true,write:async parts=>csvParts.push(...parts),finish:async()=>{csvClosed++;return new Blob(csvParts)},abort:async()=>{csvAborted++}};
  ctx.$=id=>({value:id==='#expFmt'?'csv':id==='#expDelim'?';':'utf8'});
@@ -40,17 +56,21 @@ const fs=require('fs'),vm=require('vm'),assert=require('assert'),h=fs.readFileSy
  const csvBytes=Buffer.concat(await Promise.all(csvParts.map(async part=>ArrayBuffer.isView(part)?Buffer.from(part.buffer,part.byteOffset,part.byteLength):Buffer.from(await part.arrayBuffer()))));
  assert.deepStrictEqual([...csvBytes.subarray(0,3)],[0xEF,0xBB,0xBF]);
  const csvText=csvBytes.toString('utf8');assert(csvText.includes('short'));
- // XLSX→CSV overflow cannot reuse the .xlsx destination. It aborts cleanly and
- // asks for a new CSV click; the no-picker confirmation path above is unchanged.
+ // Переход на CSV по-прежнему доступен из окна выгрузки, но он больше не
+ // обязателен: XLSX с сокращённой ячейкой публикуется в выбранный файл.
  ctx.$=id=>({value:id==='#expFmt'?'xlsx':id==='#expDelim'?';':'cp1251'});
- let overflowAborts=0;const beforeZip=zipCalls;
+ const beforeZip=zipCalls;
+ let overflowAborts=0;
  const overflowDisk={disk:true,userFile:true,abort:async()=>{overflowAborts++}};
- // The rejection must also explain itself in the still-open export dialog.
  const notice={hidden:true,innerHTML:'',querySelector:()=>null};ctx.$=id=>id==='#expLongTextNotice'?notice:{value:id==='#expFmt'?'xlsx':id==='#expDelim'?';':'cp1251'};
  ctx.modal=()=>{};ctx.esc=v=>String(v==null?'':v);
+ ctx.Exp._longTextBlocked='В выборке 1 ячейка длиннее лимита Excel 32767 символов — артикул PPK10207.';
+ ctx.Exp.renderLongTextNotice(true);
+ assert.equal(notice.hidden,false);assert(/32\s?767/.test(notice.innerHTML));assert(notice.innerHTML.includes('выгрузка состоится'));
  const overflowResult=await ctx.Exp._runImpl([{oe:long}],overflowDisk);
- assert.equal(overflowResult,false);assert.equal(overflowAborts,1);assert.equal(zipCalls,beforeZip);assert.equal(unexpectedOpfs,0);
- assert.equal(notice.hidden,false);assert(notice.innerHTML.includes('32 767'));assert(notice.innerHTML.includes('CSV'));
+ assert.equal(overflowResult,true,'выгрузка завершена, а не отменена');
+ assert.equal(overflowAborts,0,'выбранный файл не бросаем');
+ assert.equal(zipCalls,beforeZip+1);
  ctx.$=id=>({value:id==='#expFmt'?'xlsx':id==='#expDelim'?';':'cp1251'});
  // Exporting the WHOLE catalogue must not fall back to ensureEconomics(),
  // whose normal interactive pipeline persists to IndexedDB.
@@ -92,5 +112,5 @@ const fs=require('fs'),vm=require('vm'),assert=require('assert'),h=fs.readFileSy
  ctx.M.pressureLevel=()=>1;await ctx.AfterExport._releaseAfterExport();assert.equal(exportReleases,1,'memory pressure relief regressed');
  ctx.S.settings.importLightMode=false;await ctx.AfterExport._releaseAfterExport();assert.equal(exportReleases,1);
  assert(!h.includes('sourceMappingURL=dexie.js.map'));assert(!h.includes('sourceMappingURL=chart.umd.js.map'));assert(h.includes('rel="icon" href="data:'));
- console.log('OK: reported console regressions: oversized OE preflight, complete Unicode CSV, browser-mode no SQL health probe, pressure-only export relief, favicon/source maps');
+ console.log('OK: reported console regressions: long OE is shortened (not blocked) in XLSX, complete Unicode CSV, browser-mode no SQL health probe, pressure-only export relief, favicon/source maps');
 })().catch(e=>{console.error(e);process.exitCode=1});

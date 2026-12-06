@@ -46,9 +46,12 @@ const {chromium:pw}=require('playwright-core'),ch=require('@sparticuz/chromium')
    if(concurrent!==1)throw Error('concurrent ZIP entries '+concurrent+' (fflate '+maxActive+', native '+nativeEntries.max+')');
    const book=XLSX.read(await blob.arrayBuffer(),{type:'array'});
    if(XLSX.utils.sheet_to_json(book.Sheets['Юнит-экономика'],{header:1}).length!==n+1)throw Error('main row count');
-   if(XLSX.utils.sheet_to_json(book.Sheets['Вводы и ставки'],{header:1}).length!==n+1)throw Error('input row count');
+   if(XLSX.utils.sheet_to_json(book.Sheets['Товары'],{header:1}).length!==n+1)throw Error('product row count');
+   if(book.SheetNames.join('|')!=='Товары|Юнит-экономика')throw Error('sheet set '+book.SheetNames.join('|'));
+   /* v12.9.204: на листе 2 шесть входов числами, результаты — формулами строки. */
    const formulaCells=Object.entries(book.Sheets['Юнит-экономика']).filter(([k,v])=>v&&v.f);
-   if(formulaCells.length!==n||formulaCells[0][1].f===formulaCells[n-1][1].f)throw Error('row-specific formulas missing');
+   if(formulaCells.length!==n*9)throw Error('formula count '+formulaCells.length);
+   if(formulaCells[0][1].f===formulaCells[n-1][1].f)throw Error('row-specific formulas missing');
    const xlsxMs=Math.round(performance.now()-t);
    // Disable instrumentation for old asynchronous compression workers.
    fflate.Zip.prototype.add=zipAdd;BrowserExportZip.create=createZip;
@@ -75,7 +78,7 @@ const {chromium:pw}=require('playwright-core'),ch=require('@sparticuz/chromium')
    const before=aborts;try{await Exp.streamXlsx(cat,rows,()=>{});throw Error('quota not raised')}catch(e){if(!String(e).includes('injected quota'))throw e}if(aborts!==before+1)throw Error('quota cleanup');
    BrowserExportSpool.create=originalCreate;
    const getDirectory=navigator.storage.getDirectory;navigator.storage.getDirectory=undefined;
-   try{const portable=await Exp.streamXlsx(cat,rows.slice(0,2),()=>{});if(!(portable instanceof Blob)||portable instanceof File)throw Error('portable export fallback');const wb=XLSX.read(await portable.arrayBuffer(),{type:'array'});if(!wb.Sheets['Вводы и ставки'])throw Error('portable input sheet');}finally{navigator.storage.getDirectory=getDirectory;}
+   try{const portable=await Exp.streamXlsx(cat,rows.slice(0,2),()=>{});if(!(portable instanceof Blob)||portable instanceof File)throw Error('portable export fallback');const wb=XLSX.read(await portable.arrayBuffer(),{type:'array'});if(!wb.Sheets['Товары']||!wb.Sheets['Юнит-экономика'])throw Error('portable two sheets');}finally{navigator.storage.getDirectory=getDirectory;}
    let cancelAborts=0;const cancelCheck=UCCancel.check;
    BrowserExportSpool.create=async()=>({disk:true,write:async()=>{},finish:async()=>{throw Error('cancelled file published')},abort:async()=>{cancelAborts++}});
    UCCancel.check=()=>{throw Object.assign(Error('injected cancellation'),{_ucCancelled:true})};

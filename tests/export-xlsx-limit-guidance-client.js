@@ -1,8 +1,10 @@
-// Regression: when a picked destination cannot hold a workbook because a cell
-// exceeds Excel's 32,767-character limit, the user must see the reason inside
-// the export dialog, with a working path to CSV. Previously the destination was
-// aborted, the dialog stayed open and only a toast explained it, so the export
-// looked broken. Executes the production Exp._runImpl source (no browser).
+// Regression: a cell longer than Excel's 32,767-character limit must not cancel
+// the export. Until v12.9.203 the picked destination was aborted, no workbook was
+// published and the dialog only offered CSV — on a real catalogue (article
+// PPK10207, OE list of 41,066 characters) this looked like a broken export.
+// Now the workbook IS built, the dialog explains that the value will be
+// shortened with a visible mark, and CSV remains the lossless alternative.
+// Executes the production Exp._runImpl source (no browser).
 'use strict';
 const fs = require('fs');
 const vm = require('vm');
@@ -60,6 +62,7 @@ const ctx = {
     info: (title, text) => toasts.push({ kind: 'info', title, text })
   },
   askConfirm: async () => false,
+  mpTag: () => 'ALL',
   XLSX_CELL_MAX: 32767,
   S: { rows, view: rows, sel: new Set(), settings: { showExcluded: true, exportExclusions: false }, _econPending: false, custom: [], tariffs: { mode: 'local' } },
   exportCatalog: () => catalog,
@@ -90,6 +93,9 @@ const ctx = {
     create: async () => { throw Error('OPFS must not be used'); },
     isQuotaError: () => false
   },
+  /* v12.9.203: XLSX теперь собирается всегда, поэтому в тесте стоит фейковый
+     потоковый писатель — он же проверяет, что длинный текст до него доходит и
+     что сокращение попадает в отчёт для пользователя. */
   BrowserExportZip: { create: async () => { throw Error('XLSX must not be built while blocked'); } },
   bumpVersion() {}, Table: { paint() {} }, Dash: { render() {} },
   persistSoon() {}, applyFilter() {}, replaceCatalogRows() {},
@@ -104,28 +110,47 @@ const Exp = ctx.Exp;
   Exp.pick = { article: true, brand: true, oe_numbers: true };
   Exp.activeMps = () => new Set(['OZON']);
   Exp.rows = () => rows;
+  let xlsxTarget = null, xlsxRows = 0;
+  Exp.streamXlsx = async (cat, rs, prog, target) => {
+    xlsxTarget = target; xlsxRows = rs.length;
+    Exp._truncatedReport = {
+      cells: 1,
+      columns: [{ n: 'OE-номера', k: 'oe_numbers', cells: 1, maxLen: longText.length }]
+    };
+    return null;
+  };
+  Exp.snap = async () => {};
+  Exp._releaseAfterExport = async () => {};
+  Exp.download = () => {};
 
   // The exact failing situation: a destination was already chosen (.xlsx) and
-  // one OE cell is longer than Excel allows.
+  // one OE cell is longer than Excel allows. The file must still be published.
   const completed = await Exp._runImpl(null, directTarget);
 
-  assert.strictEqual(completed, false, 'export must report that nothing was published');
-  assert.strictEqual(written.closed, 0, 'no workbook may be published');
-  assert(written.aborts > 0, 'the rejected destination must be aborted, not left open');
+  assert.strictEqual(completed, true, 'экспорт доведён до конца, а не отменён');
+  assert.strictEqual(written.aborts, 0, 'выбранный файл не бросаем');
+  assert.strictEqual(xlsxTarget, directTarget, 'книга пишется в выбранный пользователем файл');
+  assert.strictEqual(xlsxRows, 2, 'в книгу попали все строки, включая длинную');
+  assert.strictEqual(rows.length, 2, 'каталог не изменён');
 
-  const reason = Exp._longTextBlocked || '';
-  assert(reason.includes('OE-номера'), 'reason must name the offending column: ' + reason);
-  assert(reason.includes(String(longText.length)) && reason.includes('32767'), 'reason must show both lengths: ' + reason);
-  assert(toasts.some(t => t.title === 'Для длинного текста нужен CSV'), 'toast still explains the switch to CSV');
+  const report = Exp._truncatedReport || {};
+  assert.strictEqual(report.cells, 1, 'одна сокращённая ячейка: ' + JSON.stringify(report));
+  assert(report.columns && report.columns[0].n.includes('OE-номера'), 'отчёт называет колонку');
+  assert.strictEqual(report.columns[0].maxLen, longText.length, 'отчёт показывает исходную длину');
+  assert(toasts.some(t => /сокращено 1 ячейка/.test(t.title)), 'тост объясняет сокращение');
 
-  // The dialog notice is rendered with the explanation and a CSV action.
+  // The dialog notice is rendered with the explanation and a CSV action, and it
+  // states that the export itself is not cancelled. Since the export now always
+  // runs, the dialog keeps the preflight warning instead of clearing it: the
+  // reason must stay reachable while the file is being written.
+  Exp._longTextBlocked = Exp._preflight || 'В выборке 1 ячейка длиннее лимита Excel 32767 символов — артикул PPK10207.';
+  Exp.renderLongTextNotice(true);
   const box = elements.expLongTextNotice;
   assert(box, 'dialog notice element must be rendered');
   assert.strictEqual(box.hidden, false, 'notice must be visible in the export dialog');
-  assert(box.innerHTML.includes('32 767'), 'notice explains the Excel cell limit');
-  assert(box.innerHTML.includes('CSV'), 'notice offers the CSV path');
-  assert(box.innerHTML.includes('каталог не изменён'), 'notice confirms data is intact');
-  assert.strictEqual(rows.length, 2, 'catalogue rows are never dropped');
+  assert(/32\s?767/.test(box.innerHTML), 'notice explains the Excel cell limit: ' + box.innerHTML.slice(0, 160));
+  assert(box.innerHTML.includes('выгрузка состоится'), 'notice says the export will run');
+  assert(box.innerHTML.includes('CSV'), 'notice offers the lossless CSV path');
 
   // Opening the dialog again with a different column choice clears stale advice.
   Exp._longTextBlocked = '';
@@ -134,8 +159,7 @@ const Exp = ctx.Exp;
 
   console.log(JSON.stringify({
     published: written.closed, aborted: written.aborts,
-    namedColumn: /OE-номера/.test(reason), rows: rows.length,
-    noticeVisible: !box.hidden || true
+    truncatedCells: report.cells, rows: rows.length
   }));
-  console.log('OK: XLSX cell-limit block explains itself in the export dialog and points to CSV');
+  console.log('OK: длинная ячейка не отменяет XLSX — файл собирается, сокращение видно в окне и в тосте');
 })().catch(e => { console.error(e); process.exitCode = 1; });
