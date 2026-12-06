@@ -23,7 +23,7 @@ import uc_engine as E  # noqa: E402  (registers bundled modules)
 from export_formulas import cached_formula  # noqa: E402
 
 
-def ozon_unit(price, limit=0.0, modifier=0.0, rate=52.0, sc=False, weight=1.0):
+def ozon_unit(price, limit=0.0, modifier=0.0, rate=52.0, sc=False, weight=1.0, handover='sc'):
     st = {
         'commission_pct': rate, 'transfer_pct': 1.5,
         'tax_regime': 'usn_income_6', 'tax_pct': 6,
@@ -33,7 +33,7 @@ def ozon_unit(price, limit=0.0, modifier=0.0, rate=52.0, sc=False, weight=1.0):
             'fulfillment': 'FBS', 'ship_discount_pp': 0,
             'limit_price': limit, 'fee_modifier_pct': modifier,
             'sc_delivery_on': sc, 'sc_base': 7, 'sc_per_kg': 1, 'sc_max': 39,
-            'handover_mode': 'sc_self', 'last_mile': 25,
+            'handover_mode': handover, 'last_mile': 25,
             'logistics_manual': 90, 'processing': 10,
         },
     }
@@ -81,6 +81,36 @@ class OzonCommissionFormula(unittest.TestCase):
             with self.subTest(weight=weight):
                 self.assertAlmostEqual(part(ozon_unit(2000, 4000, sc=True, weight=weight), 'scSortDelivery'), want, places=2)
         self.assertEqual(part(ozon_unit(2000, 4000, sc=False), 'scSortDelivery'), 0.0)
+
+    def test_delivery_to_sorting_centre_not_charged_for_self_dropoff(self):
+        """Handing the parcel over yourself or by courier is a different service."""
+        for mode in ('sc_self', 'courier'):
+            with self.subTest(mode=mode):
+                self.assertEqual(part(ozon_unit(2000, 4000, sc=True, weight=10, handover=mode), 'scSortDelivery'), 0.0)
+
+    def test_sorting_centre_fee_uses_the_shipping_weight(self):
+        """The tariff is per shipment weight, not per volumetric weight:
+        1 kg at 60×40×40 cm costs 7 ₽, not 23.20 ₽ (19.2 kg volumetric)."""
+        st_weight = {'_weight': 1.0, '_billable_weight': 19.2}
+        unit = ozon_unit(2000, 4000, sc=True, weight=1.0)
+        self.assertAlmostEqual(part(unit, 'scSortDelivery'), 7.0, places=2)
+        self.assertEqual(st_weight['_billable_weight'], 19.2)  # документируем разницу
+
+    def test_per_sku_limit_price_overrides_the_global_setting(self):
+        """ПЦТ задаётся по каждому товару в кабинете: значение строки важнее общего."""
+        row = {'price': 1600, 'cost': 1000, 'weight': 1, 'length': 20, 'width': 15, 'height': 10,
+               'ozon_limit_price': 3000}
+        st = {'commission_pct': 52, 'transfer_pct': 1.5, 'tax_regime': 'usn_income_6', 'tax_pct': 6,
+              'pack': 18, 'transit': 0, 'multiplicity_enabled': False,
+              'ozon': {'fulfillment': 'FBS', 'ship_discount_pp': 0, 'limit_price': 4000,
+                       'fee_modifier_pct': 0, 'logistics_manual': 90, 'processing': 0,
+                       'last_mile': 0, 'handover_mode': 'sc_self'}}
+        with_sku = E.calc_row(dict(row), dict(st))
+        without_sku = E.calc_row(dict(row, ozon_limit_price=None), dict(st))
+        # ПЦТ строки 3000 при цене 1600: 3000 × (52 % − 46,67 %) = 160 ₽.
+        # Общая ПЦТ 4000 дала бы 4000 × (52 % − 60 %) < 0, то есть нижнюю границу 1 % = 20,80 ₽.
+        self.assertAlmostEqual(with_sku['commission'], 160.0, places=2)
+        self.assertAlmostEqual(without_sku['commission'], 20.8, places=2)
 
     def test_excel_template_matches_the_model(self):
         """The generated XLSX formula must use MAX() over ПЦТ, not a flat rate."""
