@@ -73,9 +73,13 @@ const {chromium:pw}=require('playwright-core'),ch=require('@sparticuz/chromium')
   /* v12.9.205: и здесь нет диалога mGen — XLSX собирается, длинная ячейка
      сокращается с пометкой, а полный список забирает CSV. */
   const values=await download(()=>page.click('#dataExportRun'));assert(values.name.endsWith('.xlsx'));
-  /* SheetJS нумерует строки с нуля: r===1 — первая строка данных под шапкой. */
-  const valuesCut=await page.evaluate(bytes=>{const wb=XLSX.read(new Uint8Array(bytes),{type:'array'});const ws=wb.Sheets['Данные'];
-   return Object.keys(ws).filter(k=>k[0]!=='!'&&ws[k].r===1).map(k=>String(ws[k].v==null?'':ws[k].v)).filter(v=>v.includes('сокращено до')).length},Array.from(values.bytes));
+  /* Считаем по всем ячейкам листа: важно, что длинный OE не потерялся молча,
+     а несёт видимую пометку. Привязка к номеру строки хрупкая — SheetJS
+     нумерует строки листа с нуля, а у нас есть шапка. */
+  const valuesCut=await page.evaluate(bytes=>{const wb=XLSX.read(new Uint8Array(bytes),{type:'array'});
+   const rows=XLSX.utils.sheet_to_json(wb.Sheets['Данные'],{header:1,raw:true,defval:''});
+   let n=0;for(const r of rows)for(const v of r)if(typeof v==='string'&&v.includes('сокращено до'))n++;
+   return n},Array.from(values.bytes));
   assert.equal(valuesCut,1,'в листе «Данные» ровно одна сокращённая ячейка с пометкой');
   await page.waitForFunction(()=>!document.querySelector('#dataExportRun').disabled);
   /* Полный текст забирает CSV-кнопка выгрузки «без расчётов». */
