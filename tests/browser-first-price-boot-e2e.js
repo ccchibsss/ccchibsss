@@ -10,7 +10,7 @@ const {chromium:pw}=require('playwright-core'),ch=require('@sparticuz/chromium')
   const results=[];
   for(const mode of ['browser','sql']){
    browser=await pw.launch({executablePath:await ch.executablePath(),args:ch.args,headless:true});
-   const context=await browser.newContext(),page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
+   const context=await browser.newContext(),page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message+'\n'+(e.stack||'')));
    await page.addInitScript(mode=>{localStorage.setItem('uc.processingMode',mode);document.addEventListener('DOMContentLoaded',()=>{if(mode==='sql')S.settings.pyEngineUrl=location.origin;},{once:true});},mode);
    await page.route('**/*',async route=>{
     const url=new URL(route.request().url());if(url.hostname!=='127.0.0.1')return route.abort();
