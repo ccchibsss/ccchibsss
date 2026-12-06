@@ -6,6 +6,7 @@ let format='csv',mode='browser',blob,request,saves=0;
 const button={disabled:false},rows=[{article:'00123',name:'=CMD()',custom:{extra:'OE;1'},netProfit:999,_t:{x:1},visible:false}];
 const c={STD:[{k:'article',n:'Артикул'},{k:'name',n:'Название'},{k:'weight',n:'Вес'}],S:{rows,custom:[{key:'extra',name:'Своя'}]},Set,JSON,Blob,AbortController,setTimeout:fn=>{fn();return 1},clearTimeout(){},
  $:id=>id==='#dataExportRun'?button:{value:format},withProgress:async(a,b,f)=>f(),safeCsvText:v=>String(v??'').replace(/^=/,"'="),storageErrorText:String,Toast:{err:m=>{throw Error(m)},ok(){},warn(){}},
+ XLSX_CELL_MAX:32767,fmt:String,truncateCellText:(v,lim)=>{const t=String(v==null?'':v);if(t.length<=(lim||32767))return t;const mark=' …[сокращено до '+(lim||32767)+' из '+t.length+' символов · полный текст — в CSV]';return t.slice(0,(lim||32767)-mark.length)+mark},
  PyEngine:{processingMode:()=>mode,processingAvailable:async()=>{},base:()=>'',token:()=> 'token'},persistNow:async()=>{saves++;return true},
  fetch:async(path,opts)=>{request={path,body:JSON.parse(opts.body)};return {ok:true,blob:async()=>new Blob(['SQL'])}},
  Exp:{download:b=>{blob=b}},
@@ -32,8 +33,24 @@ vm.runInContext(source+';this.E=DataOnlyExport;',c);
  // User cancellation of the destination picker performs no persistence/upload.
  const beforeSaves=saves;c.window.showSaveFilePicker=async()=>{throw Object.assign(Error('cancel'),{name:'AbortError'})};
  await c.E.run();assert.equal(saves,beforeSaves);assert(!button.disabled);
+ // v12.9.205: длинная ячейка НЕ отменяет XLSX — как и в основной выгрузке.
+ // Раньше здесь sink закрывался и файла не было («Для длинного текста нужен CSV»
+ // в журнале 06.12 19:26:18). Теперь значение сокращается с видимым маркером.
+ c.window.showSaveFilePicker=async()=>({createWritable:async()=>({write:async()=>{},close:async()=>{closed++},abort:async()=>{aborted++}})});
+ c.BrowserExportZip.create=async()=>({sheet:()=>{let t='';return {w(x){t+=x},end(){c.__sheet=t}}},flush:async()=>{},add(){},finish:async()=>new Blob(['xlsx']),abort:async()=>{}});
+ mode='browser';format='xlsx';const long='OE'+'X'.repeat(41064);
+ c.S.rows=[{article:'PPK10207',name:long,custom:{extra:'OE1'}}];
+ const toastRows=[];
+ c.Toast.warn=(title,text)=>{toastRows.push(title+' :: '+text)};
+ await c.E.run();
+ const xlsx=String(c.__sheet||'');
+ assert(xlsx.length>0,'книга собрана, а не отменена');
+ assert(xlsx.includes('сокращено до 32767 из 41066'),'в ячейке видимая пометка с обеими длинами');
+ assert(toastRows.some(t=>/сокращено 1 ячейка/.test(t)),'тост сообщает число сокращённых ячеек: '+toastRows.join('|'));
+ assert(!toastRows.some(t=>/нужен CSV/.test(t)),'старая формулировка «нужен CSV» больше не отменяет файл');
+ c.Toast.warn=()=>{};
  // A failed writer aborts rather than publishing a partial CSV.
- c.window.isSecureContext=true;c.window.showSaveFilePicker=async()=>({createWritable:async()=>({write:async()=>{throw Error('disk full')},abort:async()=>{aborted++}})});
+ format='csv';c.window.isSecureContext=true;aborted=0;c.window.showSaveFilePicker=async()=>({createWritable:async()=>({write:async()=>{throw Error('disk full')},abort:async()=>{aborted++}})});
  mode='browser';await assert.rejects(()=>c.E.run());assert.equal(aborted,1);assert(!button.disabled);
  console.log('OK: separate values-only export in browser and SQL, all rows, custom fields and no calculation path');
 })().catch(e=>{console.error(e);process.exitCode=1});

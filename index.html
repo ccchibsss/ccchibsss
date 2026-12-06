@@ -13660,7 +13660,7 @@ const ROWH = 34, PAGE = 60;
 /* ================== ЕДИНЫЙ РЕЕСТР ЛИМИТОВ (без магических чисел) ==================
    Все пороги производительности/квот собраны здесь; меняются в одном месте. */
 /* v10.4: единая версия приложения (зеркало APP_VERSION в GAS-бэкенде) */
-const APP_VERSION = '12.9.204-two-sheets-unit-econ';
+const APP_VERSION = '12.9.205-quieter-warnings';
 const CONST = {
   WORKER_THRESHOLD: 20000,    // с этого размера filter/sort уходят в Web Worker
   GAS_SYNC_MAX: 20000,        // клиентский предел синхронизации в GAS (лимит 6 мин)
@@ -20596,8 +20596,16 @@ const MemGuard = {
     /* Предупреждение показываем один раз за сессию вкладки: данные не теряются,
        а повтор тоста на каждой порции только пугает. */
     if (level >= 2 && !this._toastShown) {
+      /* v12.9.205: «Мало памяти» с «40%» в одном сообщении читается как ошибка —
+         процент считается от лимита heap браузера, а не от памяти машины, и на
+         4-гигабайтном лимите 40% это уже ~1,6 ГБ. Показываем мегабайты и сам
+         лимит: цифра объясняет, почему сработал жёсткий порог. */
       this._toastShown = true;
-      Toast.warn('Мало памяти', 'Освобождены кэши и служебные копии каталога. Данные товаров не затронуты. Использование heap: ' + pct + '%');
+      const used = this.usedMB(), lim = (() => { try { return Math.round((performance.memory && performance.memory.jsHeapSizeLimit || 0) / 1048576); } catch (e) { return 0; } })();
+      Toast.warn('Мало памяти',
+        'Освобождены кэши и служебные копии каталога. Данные товаров не затронуты. ' +
+        (used ? 'Занято ' + fmt(used) + ' МБ' + (lim ? ' из ' + fmt(lim) + ' МБ, которые браузер даёт вкладке' : '') + ' (' + pct + '% лимита вкладки)' : 'Использование heap: ' + pct + '%') +
+        '. Расчёт продолжится: экономика досчитается по требованию.');
     }
   },
   reset() { this.level = 0; }
@@ -24159,9 +24167,19 @@ let _exportUnsafeWarned = false;
    комплектом повторной загрузки — раньше пользователь мог не заметить потерю
    позиций из «круга». Предупреждаем ДО выгрузки, с количеством и примерами. */
 function warnQuarantinedBeforeExport() {
+  /* v12.9.205: одно и то же предупреждение приходило ДВАЖДЫ (журнал 06.12:
+     19:25:58 «Обязательная проверка габаритов» и 19:26:00 «Карантин аномальных
+     габаритов» — про одни и те же 292 SKU, через две секунды). Это не новая
+     информация, а шум, из-за которого предупреждениям перестают верить.
+     Теперь: в журнале остаётся одна запись на эпизод, а повтор с тем же числом
+     SKU в течение минуты молчит. Новое число (или новые аномалии) — снова
+     говорим. */
   try {
     const blocked = (S.rows || []).filter(x => x && x.dimensionAnomalyBlocked);
-    if (!blocked.length) return 0;
+    if (!blocked.length) { warnQuarantinedBeforeExport._state = { n: 0, at: 0 }; return 0; }
+    const now = Date.now(), seen = warnQuarantinedBeforeExport._state || (warnQuarantinedBeforeExport._state = { n: 0, at: 0 });
+    if (seen.n === blocked.length && now - seen.at < 60000) return blocked.length;
+    seen.n = blocked.length; seen.at = now;
     Toast.warn('Карантин аномальных габаритов',
       fmt(blocked.length) + ' SKU заблокировано и НЕ попадёт в выгрузку: ' +
       blocked.slice(0, 6).map(x => x.article).join(', ') + (blocked.length > 6 ? '…' : '') +
@@ -47266,19 +47284,34 @@ const DataOnlyExport = {
     const v=c.custom?(p.custom||{})[c.key]:p[c.key];
     return v==null?'':typeof v==='object'?JSON.stringify(v):v;
   },
+  /* v12.9.205: длинная ячейка не отменяет файл и не режется молча — она
+     сокращается с тем же видимым маркером, что и в основной выгрузке.
+     Считаем заранее: тост должен появиться один раз и с числом ячеек. */
+  overflowCells(rows,cols){
+    const columns=[];let cells=0;
+    for(const c of cols){
+      let n=0,maxLen=0;
+      for(const p of rows){
+        const v=this.value(p,c);
+        if(typeof v==='string'&&v.length>XLSX_CELL_MAX){n++;maxLen=Math.max(maxLen,v.length);}
+      }
+      if(n){columns.push({name:c.name,key:c.key,cells:n,maxLen});cells+=n;}
+    }
+    return {cells,columns};
+  },
   xlsxCell(column,row,value){
     const ref=COL_LET(column)+row;
     if(typeof value==='boolean')return `<c r="${ref}" t="b"><v>${value?1:0}</v></c>`;
     if(typeof value==='number')return Number.isFinite(value)?`<c r="${ref}"><v>${value}</v></c>`:`<c r="${ref}" t="e"><v>${Number.isNaN(value)?'#NUM!':'#DIV/0!'}</v></c>`;
     // Inline strings are not formulas. Do not apply the CSV apostrophe policy
     // to values-only XLSX, which must retain original text values.
-    const text=String(value??'').replace(/_x[0-9a-f]{4}_/gi,token=>'_x005F_'+token.slice(1)).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g,ch=>'_x'+ch.charCodeAt(0).toString(16).padStart(4,'0')+'_');
+    const text=truncateCellText(String(value??''),XLSX_CELL_MAX).replace(/_x[0-9a-f]{4}_/gi,token=>'_x005F_'+token.slice(1)).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g,ch=>'_x'+ch.charCodeAt(0).toString(16).padStart(4,'0')+'_');
     return `<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${Exp._xE(text)}</t></is></c>`;
   },
   async run() {
     if(typeof Import!=='undefined')Import.cancelPick();
     const button=$('#dataExportRun');if(button.disabled)return;button.disabled=true;
-    let handle=null,sink=null,directTarget=null,needsCsv=false;
+    let handle=null,sink=null,directTarget=null;
     try{
       let format=$('#dataExportFormat').value==='csv'?'csv':'xlsx';
       // Request the destination while the click still has user activation.
@@ -47312,19 +47345,20 @@ const DataOnlyExport = {
         const present=new Set();for(const p of rows)for(const c of specs)if((c.custom?(p.custom||{})[c.key]:p[c.key])!==undefined)present.add(c);
         const cols=specs.filter(c=>c.custom||present.has(c));
         const headers=cols.map(c=>c.name+(c.custom?' [пользовательская: '+c.key+']':''));
+        /* v12.9.205: как и основная выгрузка, этот путь больше не отменяет
+           файл из-за ячейки длиннее лимита Excel. Раньше здесь оставалась
+           старая политика: sink закрывался, и пользователь видел «Для длинного
+           текста нужен CSV» без файла. Теперь значение сокращается с видимым
+           маркером (см. xlsxTruncationMarker), а CSV забирает текст целиком. */
         if(format==='xlsx'){
-          let overflow='';
-          for(let i=0;i<rows.length&&!overflow;i++){
-            for(const c of cols){const value=this.value(rows[i],c);if(typeof value==='string'&&value.length>32767){overflow='Колонка «'+c.name+'», строка '+(i+2)+': '+value.length+' символов.';break;}}
-            if(i%1000===999){if(typeof UCCancel!=='undefined')UCCancel.check();await new Promise(resolve=>setTimeout(resolve,0));validate();}
-          }
-          if(overflow){
-            if(directTarget){
-              await directTarget.abort();directTarget=null;needsCsv=true;
-              Toast.warn('Для длинного текста нужен CSV',overflow+' Нажмите «Скачать CSV» и выберите файл .csv — все данные будут сохранены без обрезки.');return;
-            }
-            if(!await askConfirm('Лимит ячейки Excel',overflow+' Сохранить все данные в CSV UTF-8 без обрезки?','Сохранить CSV'))return;
-            format='csv';
+          const cut=this.overflowCells(rows,cols);
+          if(cut.cells){
+            const total=cut.columns.reduce((a,c)=>a+c.cells,0);
+            const cellsWord=(total%10===1&&total%100!==11)?'ячейка':((total%10>=2&&total%10<=4&&(total%100<10||total%100>=20))?'ячейки':'ячеек');
+            Toast.warn('Excel: сокращено '+fmt(total)+' '+cellsWord,
+              cut.columns.slice(0,3).map(c=>'«'+c.name+'»'+(c.cells>1?' — '+fmt(c.cells)+' шт.':'')+', до '+fmt(c.maxLen)+' знаков').join('; ')+
+              '. Excel не принимает ячейку длиннее '+fmt(XLSX_CELL_MAX)+' символов, поэтому в файле стоит пометка «сокращено до '+fmt(XLSX_CELL_MAX)+'». '+
+              'Полный текст сохранит CSV — кнопка «Скачать CSV». Каталог не изменён.');
           }
         }
         if(format==='csv'){
@@ -47376,7 +47410,6 @@ const DataOnlyExport = {
 
         }
       }
-      if(needsCsv)return;
       if(directTarget){Toast.ok('Файл сохранён на диск','UC_data_without_calculations.'+format+' — место в браузере при этом не потрачено');return;}
       if(handle){sink=await handle.createWritable();await sink.write(blob);await sink.close();sink=null;return;}
       Exp.download(blob,'UC_data_without_calculations.'+format);

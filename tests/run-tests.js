@@ -11,7 +11,7 @@ const app = scripts[scripts.length - 1];
 // v12.9.171: единственная строгая проверка версии. Раньше каждая проверка
 // перечисляла «или старая, или новая» строку — такая проверка проходит и на
 // необновлённой сборке, то есть ничего не гарантирует.
-const VERSION_OK = /const APP_VERSION = '12\.9\.204-two-sheets-unit-econ';/.test(app);
+const VERSION_OK = /const APP_VERSION = '12\.9\.205-quieter-warnings';/.test(app);
 /* v12.9.201: аудит расчётов комиссии Ozon с 01.12.2026.
    Каждый тест закрывает конкретный дефект, найденный аудитом, и падает
    на прежней сборке. */
@@ -138,6 +138,16 @@ assert(app.includes("calc('breakEven', 'Цена безубыточности, �
   'юнит-экономика: результаты идут после входов, последняя колонка — цена безубыточности');
 assert(app.includes("const econRef = k =>") && app.includes("const cellRef = (k, row) =>"),
   'сводные листы берут лист и колонку из одной карты ссылок');
+/* v12.9.205: журнал 06.12 — два предупреждения об одних и тех же 292 SKU через
+   две секунды и «нужен CSV» вместо файла. Повтор с тем же числом молчит, а
+   длинная ячейка сокращается, а не отменяет выгрузку. */
+assert(app.includes('warnQuarantinedBeforeExport._state') && app.includes('now - seen.at < 60000'),
+  'карантин не повторяет то же предупреждение дважды');
+assert(!app.includes("Toast.warn('Для длинного текста нужен CSV'"), 'длинная ячейка больше не отменяет XLSX');
+assert(app.includes('overflowCells(rows,cols)') && app.includes("'Excel: сокращено '+fmt(total)"),
+  'путь «данные без расчётов» сообщает о сокращении и собирает файл');
+assert(app.includes('Занято ') && app.includes('лимита вкладки'),
+  'предупреждение о памяти показывает мегабайты, а не только процент');
 assert(app.includes("inputKeys() {") && app.includes("'price', 'cost', 'commission', 'logisticsTotal', 'otherCosts', 'tax'"),
   'юнит-экономика: цена, себестоимость, комиссия и логистика правятся на листе 2');
 assert(app.includes('totalCosts(p) {') && app.includes('round(price - net, 2)'),
