@@ -119,7 +119,13 @@ const toBytes = b64 => Array.from(Buffer.from(b64, 'base64'));
     /* Отложенный расчёт экономики мог заново пометить строку карантином уже
        после открытия диалога — подтверждаем ещё раз, иначе фильтр выгрузки
        вырежет A-DATE и проверять будет нечего. */
-    await confirmQuarantine();
+    const pickedDebug = await confirmQuarantine().then(() => page.evaluate(() => ({
+      picked: exportCatalog().filter(c => Exp.pick && Exp.pick[c.k]).length,
+      custom: exportCatalog().filter(c => c.g === 'custom').map(c => c.n),
+      hasHeight: exportCatalog().some(c => c.n === 'Высота профиля'),
+      rows: S.rows.length,
+      blocked: S.rows.filter(p => p.dimensionAnomalyBlocked).length,
+    })));
     await page.locator('#expRun').click();
     const file = await download.catch(async e => {
       console.log(await page.locator('#toasts').innerText().catch(() => ''));
@@ -159,7 +165,9 @@ const toBytes = b64 => Array.from(Buffer.from(b64, 'base64'));
     };
     const hasAll = (sheet, headers) => sheet.rows[0] && headers.every(h => sheet.rows[0].includes(h)) && sheet.rows.some(r => r[0] === 'A-DATE');
     const catalog = sheets.find(s => hasAll(s, ['Артикул', 'Высота профиля', 'Диаметр, мм']));
-    assert(catalog, 'лист каталога с характеристиками не найден');
+    assert(catalog, 'лист каталога с характеристиками не найден: '
+      + JSON.stringify(sheets.map(s => ({ name: s.name, header: (s.rows[0] || []).slice(0, 40) })))
+      + ' | выбор: ' + JSON.stringify(pickedDebug));
     /* Пользовательская колонка по умолчанию текстовая, поэтому число может быть
        и числом, и его текстовым представлением — но НЕ датой и не «GMT»-строкой. */
     for (const [header, want] of [['Высота профиля', 41014], ['Диаметр, мм', 3.5]]) {
