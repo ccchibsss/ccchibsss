@@ -47415,7 +47415,16 @@ const DataOnlyExport = {
        пробелом и длину не меняет, а экранирование токенов _xHHHH_ Excel читает
        обратно как один символ — на лимит в 32 767 оно не влияет. */
     if(raw.length>XLSX_CELL_MAX)this._cutNote(column,String(name||'колонка '+(column+1)),raw.length);
-    const text=truncateCellText(raw,XLSX_CELL_MAX).replace(/_x[0-9a-f]{4}_/gi,token=>'_x005F_'+token.slice(1)).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g,ch=>'_x'+ch.charCodeAt(0).toString(16).padStart(4,'0')+'_');
+    /* v12.9.207: порядок «экранируем, потом обрезаем» — не наоборот.
+       truncateCellText чистит управляющие символы через xCtrlClean и заменяет
+       их ПРОБЕЛОМ; пока экранирование шло после чистки, ветка _xHHHH_ не
+       срабатывала никогда и данные терялись молча (в файле пробел). Теперь
+       литерал _x0041_ и управляющие символы попадают в XML как
+       _x005F_x0041_ / _x0001_ — так их пишет сам Excel — и читаются обратно
+       теми же символами, что были в каталоге. Обрезка работает по уже
+       экранированной строке, где запрещённых для XML символов нет. */
+    const escaped=raw.replace(/_x[0-9a-f]{4}_/gi,token=>'_x005F_'+token.slice(1)).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g,ch=>'_x'+ch.charCodeAt(0).toString(16).padStart(4,'0')+'_');
+    const text=truncateCellText(escaped,XLSX_CELL_MAX);
     return `<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${Exp._xE(text)}</t></is></c>`;
   },
   async run() {
