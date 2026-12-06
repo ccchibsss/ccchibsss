@@ -46,8 +46,12 @@ vm.runInContext(source+';this.E=DataOnlyExport;',c);
  const xlsx=String(c.__sheet||'');
  assert(xlsx.length>0,'книга собрана, а не отменена');
  assert(xlsx.includes('сокращено до 32767 из 41066'),'в ячейке видимая пометка с обеими длинами');
- assert(toastRows.some(t=>/сокращено 1 ячейка/.test(t)),'тост сообщает число сокращённых ячеек: '+toastRows.join('|'));
  assert(!toastRows.some(t=>/нужен CSV/.test(t)),'старая формулировка «нужен CSV» больше не отменяет файл');
+ // Число сокращённых ячеек считается ПО ХОДУ записи: отдельного прохода по
+ // каталогу нет (на 123 646 строках он стоил бы секунды ради одного числа).
+ assert(!c.E.overflowCells,'лишний полный скан по каталогу не вернулся');
+ assert(/Excel: сокращено 1 ячейка/.test(toastRows.join(' '))&&/«Название»/.test(toastRows.join(' ')),
+   'в тосте есть число сокращённых ячеек и имя колонки: '+toastRows.join(' | '));
  c.Toast.warn=()=>{};
  // A failed writer aborts rather than publishing a partial CSV.
  format='csv';c.window.isSecureContext=true;aborted=0;c.window.showSaveFilePicker=async()=>({createWritable:async()=>({write:async()=>{throw Error('disk full')},abort:async()=>{aborted++}})});

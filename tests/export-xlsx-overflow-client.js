@@ -30,5 +30,10 @@ vm.runInContext(html.slice(valueStart,valueEnd)+'\nthis.Exp={_yield:async()=>{},
  assert(cellStart>=0&&cellEnd>cellStart);
  assert(cellSource.includes("if (typeof v === 'string' && v.length > XLSX_CELL_MAX)"));
  assert(!cellSource.includes('c.rejectLongText &&'),'the writer guard must not be limited to two normalized list columns');
- console.log('OK: original OE, normalized source and custom text trigger CSV fallback; exact limit and numeric cells preserved');
+ /* v12.9.205: это больше не «отказ в пользу CSV», а опись того, что будет
+    сокращено в собранной книге. Текст подсказки обновился, поэтому проверяем
+    поведение (что именно найдено), а не прежнюю формулировку. Длинная ячейка
+    теперь не отменяет файл — ср. tests/data-only-export-client.js. */
+ assert(!/Toast\.warn\('Для длинного текста нужен CSV'/.test(html),'подсказка «нужен CSV» больше не отменяет выгрузку');
+ console.log('OK: длинные OE/пользовательские ячейки находятся (для пометки о сокращении), граница и числа не затронуты');
 })().catch(e=>{console.error(e);process.exitCode=1});

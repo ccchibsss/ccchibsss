@@ -13660,7 +13660,7 @@ const ROWH = 34, PAGE = 60;
 /* ================== ЕДИНЫЙ РЕЕСТР ЛИМИТОВ (без магических чисел) ==================
    Все пороги производительности/квот собраны здесь; меняются в одном месте. */
 /* v10.4: единая версия приложения (зеркало APP_VERSION в GAS-бэкенде) */
-const APP_VERSION = '12.9.205-quieter-warnings';
+const APP_VERSION = '12.9.206-warning-links';
 const CONST = {
   WORKER_THRESHOLD: 20000,    // с этого размера filter/sort уходят в Web Worker
   GAS_SYNC_MAX: 20000,        // клиентский предел синхронизации в GAS (лимит 6 мин)
@@ -13954,8 +13954,8 @@ window.addEventListener('error', ev => { if (ev.message) Toast.push('warn', 'О�
    в это же хранилище. */
 const ErrLog = {
   items: [], max: 50, KEY: 'uc.errlog.v1',
-  add(kind, title, text) {
-    this.items.push({ kind, title: String(title == null ? '' : title), text: String(text == null ? '' : text), at: new Date() });
+  add(kind, title, text, go) {
+    this.items.push({ kind, title: String(title == null ? '' : title), text: String(text == null ? '' : text), go: String(go == null ? '' : go), at: new Date() });
     if (this.items.length > this.max) this.items.splice(0, this.items.length - this.max);
     this.persist();
     this.renderBadge();
@@ -13966,7 +13966,7 @@ const ErrLog = {
      записи журнала не имеет права ломать интерфейс. */
   persist() {
     try {
-      sessionStorage.setItem(this.KEY, JSON.stringify(this.items.map(x => ({ k: x.kind, t: x.title, x: x.text, d: x.at.getTime() }))));
+      sessionStorage.setItem(this.KEY, JSON.stringify(this.items.map(x => ({ k: x.kind, t: x.title, x: x.text, g: x.go, d: x.at.getTime() }))));
     } catch (e) { }
   },
   restore() {
@@ -13975,7 +13975,7 @@ const ErrLog = {
       if (!raw) return;
       const list = JSON.parse(raw);
       if (!Array.isArray(list)) return;
-      this.items = list.slice(-this.max).map(x => ({ kind: String(x.k || 'info'), title: String(x.t || ''), text: String(x.x || ''), at: new Date(Number(x.d) || Date.now()) }))
+      this.items = list.slice(-this.max).map(x => ({ kind: String(x.k || 'info'), title: String(x.t || ''), text: String(x.x || ''), go: String(x.g || ''), at: new Date(Number(x.d) || Date.now()) }))
         .filter(x => x.kind === 'err' || x.kind === 'warn');
     } catch (e) { }
   },
@@ -14001,13 +14001,36 @@ const ErrLog = {
     box.innerHTML = this.items.slice().reverse().map(x => {
       const color = x.kind === 'err' ? '#ff5f6d' : x.kind === 'warn' ? '#f7b32b' : '#5c9dff';
       const when = x.at.toLocaleString('ru-RU');
-      return `<div class="elogRow"><b style="color:${color}">${esc(x.title)}</b><span>${esc(x.text)}</span><span class="t">${esc(when)}</span></div>`;
+      return `<div class="elogRow"><b style="color:${color}">${esc(x.title)}</b><span>${esc(x.text)}</span>${this.goLink(x)}<span class="t">${esc(when)}</span></div>`;
     }).join('');
+  },
+  /* Сообщение только сообщает, а чинится всё в конкретном месте. Раньше журнал
+     был тупиком: «292 SKU заблокировано» — и куда идти, непонятно. */
+  LINKS: { anomaly: 'Открыть «Аномалии габаритов»', data: 'Открыть «Данные»', export: 'Открыть «Экспорт»', finance: 'Открыть «Сверку финансов»' },
+  goLink(x) {
+    const to = (x && x.go) || '';
+    if (!to || !this.LINKS[to]) return '';
+    return `<button type="button" class="btn sm gh" data-elog-go="${esc(to)}" style="margin-top:6px;align-self:flex-start">${esc(this.LINKS[to])}</button>`;
+  },
+  go(to) {
+    if (!this.LINKS[to]) return;
+    const el = document.getElementById('errLog');
+    if (el) el.classList.remove('on');
+    if (typeof UI !== 'undefined' && UI.go) UI.go(to);
   },
   text() {
     return this.items.map(x => '[' + x.at.toLocaleString('ru-RU') + '] ' + x.kind.toUpperCase() + ' · ' + x.title + '\n' + x.text).join('\n\n');
   },
-  open() { const el = document.getElementById('errLog'); if (!el) return; this.renderList(); el.classList.add('on'); },
+  open() { const el = document.getElementById('errLog'); if (!el) return; this.bindList(); this.renderList(); el.classList.add('on'); },
+  bindList() {
+    const box = document.getElementById('errLogList');
+    if (!box || box.__goBound) return;
+    box.__goBound = true;
+    box.addEventListener('click', ev => {
+      const b = ev.target.closest('button[data-elog-go]');
+      if (b) { ev.preventDefault(); this.go(b.dataset.elogGo); }
+    });
+  },
   close() { const el = document.getElementById('errLog'); if (el) el.classList.remove('on'); }
 };
 const Toast = {
@@ -14020,17 +14043,19 @@ const Toast = {
     if (kind === 'warn') return 8000;
     return Math.max(4200, Math.min(12000, 4200 + String(text == null ? '' : text).length * 45));
   },
-  push(kind, title, text, ms) {
+  push(kind, title, text, ms, go) {
     const k = kind || 'info';
-    if (k === 'err' || k === 'warn') ErrLog.add(k, title, text);
+    if (k === 'err' || k === 'warn') ErrLog.add(k, title, text, go);
     const el = document.createElement('div');
     el.className = 'toast ' + k;
     const ic = { ok: 'fa-circle-check', warn: 'fa-triangle-exclamation', err: 'fa-circle-exclamation', info: 'fa-circle-info' }[k];
     el.innerHTML = `<i class="fa-solid ${ic}" style="margin-top:2px;color:${k === 'err' ? '#ff5f6d' : k === 'ok' ? '#2fd6a3' : k === 'warn' ? '#f7b32b' : '#5c9dff'}"></i>
-      <div style="flex:1"><b>${esc(title)}</b><span>${esc(text)}</span>${k === 'err' || k === 'warn' ? '<span style="display:block;margin-top:4px"><a href="#" data-log style="color:#5c9dff;font-size:10.5px">Журнал ошибок</a></span>' : ''}</div>
+      <div style="flex:1"><b>${esc(title)}</b><span>${esc(text)}</span>${k === 'err' || k === 'warn' ? '<span style="display:flex;gap:10px;flex-wrap:wrap;margin-top:4px">' + (go && ErrLog.LINKS[go] ? '<a href="#" data-go="' + esc(go) + '" style="color:#5c9dff;font-size:10.5px">' + esc(ErrLog.LINKS[go]) + '</a>' : '') + '<a href="#" data-log style="color:#5c9dff;font-size:10.5px">Журнал ошибок</a></span>' : ''}</div>
       <i class="fa-solid fa-xmark" style="cursor:pointer;color:#5d6784" data-x></i>`;
     const link = el.querySelector('[data-log]');
     if (link) link.onclick = ev => { ev.preventDefault(); ErrLog.open(); };
+    const jump = el.querySelector('[data-go]');
+    if (jump) jump.onclick = ev => { ev.preventDefault(); this.dismissEl(el); ErrLog.go(jump.dataset.go); };
     let timer = null;
     const dismiss = () => {
       if (timer) { clearTimeout(timer); timer = null; }
@@ -14047,7 +14072,13 @@ const Toast = {
     $('#toasts').appendChild(el);
     arm();
   },
-  ok(t, x) { this.push('ok', t, x); }, info(t, x) { this.push('info', t, x); }, warn(t, x) { this.push('warn', t, x); }, err(t, x) { this.push('err', t, x); }
+  dismissEl(el) {
+    if (!el) return;
+    el.style.transition = '.3s'; el.style.opacity = '0'; el.style.transform = 'translateX(20px)';
+    setTimeout(() => el.remove(), 320);
+  },
+  ok(t, x, go) { this.push('ok', t, x, 0, go); }, info(t, x, go) { this.push('info', t, x, 0, go); },
+  warn(t, x, go) { this.push('warn', t, x, 0, go); }, err(t, x, go) { this.push('err', t, x, 0, go); }
 };
 /* Ошибки предыдущей загрузки этой вкладки не теряются: если страница
    перезагрузилась (или браузер её перезапустил), причина остаётся в журнале. */
@@ -20495,6 +20526,21 @@ const MemGuard = {
       return Math.round(n * (S._econPending ? 0.45 : 1.6) / 1024);
     } catch (e) { return 0; }
   },
+  /* v12.9.206: пороги живут в одном месте. Тост «Мало памяти» раньше показывал
+     только процент, и 40% читалось как «памяти ещё полно». Порог считается в
+     МЕГАБАЙТАХ (у браузера лимит heap может быть 2–4 ГБ, но вкладка падает
+     раньше), поэтому и в сообщении должны быть мегабайты и сам порог. */
+  softMB(lim) {
+    lim = lim || this.limitMB();
+    return Math.min(lim ? lim * 0.5 : 600, 600);
+  },
+  hardMB(lim) {
+    lim = lim || this.limitMB();
+    return Math.min(lim ? lim * 0.72 : 800, 820);
+  },
+  limitMB() {
+    try { return Math.round((performance.memory && performance.memory.jsHeapSizeLimit || 0) / 1048576); } catch (e) { return 0; }
+  },
   /* 0 — свободно; 1 — задействован мягкий сброс; 2 — критично (жёсткий сброс) */
   pressureLevel() {
     let used = 0, lim = 0, estimated = false;
@@ -20510,8 +20556,8 @@ const MemGuard = {
     if (!used) return 0;
     /* Порог в мегабайтах, а не только в процентах: у браузера лимит heap может быть
        объявлен 2–4 ГБ, но вкладка падает раньше из-за общей памяти машины. */
-    let soft = Math.min(lim ? lim * 0.5 : 600, 600);
-    let hard = Math.min(lim ? lim * 0.72 : 800, 820);
+    let soft = this.softMB(lim);
+    let hard = this.hardMB(lim);
     /* v12.9.88: эвристика без performance.memory грубее измерения — пороги выше,
        чтобы сбросы кэшей не срабатывали раньше реального давления памяти. */
     if (estimated) { soft = 700; hard = 950; }
@@ -20596,16 +20642,17 @@ const MemGuard = {
     /* Предупреждение показываем один раз за сессию вкладки: данные не теряются,
        а повтор тоста на каждой порции только пугает. */
     if (level >= 2 && !this._toastShown) {
-      /* v12.9.205: «Мало памяти» с «40%» в одном сообщении читается как ошибка —
+      /* v12.9.206: «Мало памяти» с «40%» в одном сообщении читается как ошибка —
          процент считается от лимита heap браузера, а не от памяти машины, и на
          4-гигабайтном лимите 40% это уже ~1,6 ГБ. Показываем мегабайты и сам
          лимит: цифра объясняет, почему сработал жёсткий порог. */
       this._toastShown = true;
-      const used = this.usedMB(), lim = (() => { try { return Math.round((performance.memory && performance.memory.jsHeapSizeLimit || 0) / 1048576); } catch (e) { return 0; } })();
-      Toast.warn('Мало памяти',
-        'Освобождены кэши и служебные копии каталога. Данные товаров не затронуты. ' +
+      const used = this.usedMB(), lim = this.limitMB(), hard = Math.round(this.hardMB(lim));
+      const text = 'Освобождены кэши и служебные копии каталога. Данные товаров не затронуты. ' +
         (used ? 'Занято ' + fmt(used) + ' МБ' + (lim ? ' из ' + fmt(lim) + ' МБ, которые браузер даёт вкладке' : '') + ' (' + pct + '% лимита вкладки)' : 'Использование heap: ' + pct + '%') +
-        '. Расчёт продолжится: экономика досчитается по требованию.');
+        '. Порог защиты — ' + fmt(hard) + ' МБ: на нём вкладка рискует упасть раньше, чем браузер покажет ошибку. ' +
+        'Расчёт продолжится: экономика досчитается по требованию.';
+      Toast.warn('Мало памяти', text, 'data');
     }
   },
   reset() { this.level = 0; }
@@ -22464,7 +22511,10 @@ function runPipeline(full, options) {
     const anomalyBlocked = typeof AnomalyDetector !== 'undefined' ? AnomalyDetector.blockedRows() : [];
     if (!savedOk) Toast.warn('Результат только в памяти', 'Сохранение в IndexedDB не завершилось. Экспортируйте данные, не закрывая вкладку.');
     else if (econErr) Toast.warn('Пайплайн завершён с ошибками', `экономика не рассчиталась у ${fmt(econErr)} SKU (${firstErr.slice(0, 100)}) — остальные пересчитаны за ${elapsedMs} мс`);
-    else if (anomalyBlocked.length) Toast.err('Обязательная проверка габаритов', `${fmt(anomalyBlocked.length)} SKU заблокировано для расчётов и выгрузок: ` + anomalyBlocked.slice(0, 6).map(p => p.article).join(', ') + (anomalyBlocked.length > 6 ? '…' : '') + '. Исправьте значения или подтвердите их в разделе «Аномалии».');
+    /* v12.9.205: то же число, что и «Карантин аномальных габаритов» перед
+       выгрузкой, — второе сообщение про 292 SKU не повторяется. Причина и
+       список артикулов остаются доступны в разделе «Аномалии». */
+    else if (anomalyBlocked.length && quarantineEpisodeFresh(anomalyBlocked.length)) Toast.err('Обязательная проверка габаритов', `${fmt(anomalyBlocked.length)} SKU заблокировано для расчётов и выгрузок: ` + anomalyBlocked.slice(0, 6).map(p => p.article).join(', ') + (anomalyBlocked.length > 6 ? '…' : '') + '. Исправьте значения или подтвердите их в разделе «Аномалии».', 'anomaly');
     else if (options.suppressSummaryToast) { /* частичный досчёт для экспорта — без сводного тоста */ }
     else if (skipEcon) Toast.ok('Лёгкий импорт завершён', `${fmt(total)} SKU загружено и обогащено за ${elapsedMs} мс. Юнит-экономика не считалась — она посчитается при первом экспорте или входе в расчётные разделы.`);
     else Toast.ok('Пересчёт завершён', `⚡ ${fmt(total)} SKU за ${elapsedMs} мс (${fmt(speedSkuSec)} SKU/сек) · Все 5 маркетплейсов`);
@@ -24163,6 +24213,19 @@ async function ensureCatalogSafeBeforeExport() {
     !S._cacheAuxError&&!S._hvcPersistError&&!S.settings.lastPersistError;
 }
 let _exportUnsafeWarned = false;
+/* v12.9.205 (проверка): ключ эпизода карантина. Раньше глушился только тост
+   «Карантин аномальных габаритов» перед выгрузкой. Но первым обычно приходит
+   тост пересчёта «Обязательная проверка габаритов» — он не проходил через этот
+   счётчик, и одно и то же число 292 дублировалось другими словами. Теперь оба
+   сообщения берут отметку из одного места: пока число аномальных SKU не
+   изменилось, в журнале остаётся одна запись. */
+const _quarantineEpisode = { n: 0, at: 0 };
+function quarantineEpisodeFresh(count) {
+  const now = Date.now();
+  if (_quarantineEpisode.n === count && now - _quarantineEpisode.at < 60000) return false;
+  _quarantineEpisode.n = count; _quarantineEpisode.at = now;
+  return true;
+}
 /* v12.9.95: заблокированные по аномалиям SKU молча отсекаются Exp.rows() и
    комплектом повторной загрузки — раньше пользователь мог не заметить потерю
    позиций из «круга». Предупреждаем ДО выгрузки, с количеством и примерами. */
@@ -24176,14 +24239,12 @@ function warnQuarantinedBeforeExport() {
      говорим. */
   try {
     const blocked = (S.rows || []).filter(x => x && x.dimensionAnomalyBlocked);
-    if (!blocked.length) { warnQuarantinedBeforeExport._state = { n: 0, at: 0 }; return 0; }
-    const now = Date.now(), seen = warnQuarantinedBeforeExport._state || (warnQuarantinedBeforeExport._state = { n: 0, at: 0 });
-    if (seen.n === blocked.length && now - seen.at < 60000) return blocked.length;
-    seen.n = blocked.length; seen.at = now;
+    if (!blocked.length) { quarantineEpisodeFresh(0); return 0; }
+    if (!quarantineEpisodeFresh(blocked.length)) return blocked.length;
     Toast.warn('Карантин аномальных габаритов',
       fmt(blocked.length) + ' SKU заблокировано и НЕ попадёт в выгрузку: ' +
       blocked.slice(0, 6).map(x => x.article).join(', ') + (blocked.length > 6 ? '…' : '') +
-      '. Исправьте или подтвердите их в разделе «Аномалии», если они нужны в файле.');
+      '. Исправьте или подтвердите их в разделе «Аномалии», если они нужны в файле.', 'anomaly');
     return blocked.length;
   } catch (e) { return 0; }
 }
@@ -28422,7 +28483,7 @@ const UI = {
     }
     /* v12.9.12: карточка наценок по брендам живёт в разделе «Управление товарами» */
     if (v === 'goods' && typeof BrandMarkupUI !== 'undefined') setTimeout(() => { try { BrandMarkupUI.render(); } catch (e) {} }, 60);
-    if (v === 'unit' && !S.tariffs.loaded) Toast.warn('Проверьте тарифы', 'Встроенные параметры являются допущениями; фактические тарифы Ozon сверяйте в кабинете.');
+    if (v === 'unit' && !S.tariffs.loaded) Toast.warn('Проверьте тарифы', 'Встроенные параметры являются допущениями; фактические тарифы Ozon сверяйте в кабинете.', 'finance');
   },
   selInfo() {
     const el = $('#selInfo'); el.style.display = S.sel.size ? 'inline-flex' : 'none';
@@ -30015,7 +30076,7 @@ const PyEngine = {
           const total=cutCells.reduce((a,c)=>a+(Number(c.cells)||0),0);
           Toast.warn('Excel: сокращено '+fmt(total)+' ячеек',
             cutCells.slice(0,3).map(c=>'«'+(c.column||'колонка')+'»'+(Number(c.cells)>1?' — '+fmt(c.cells)+' шт.':'')+', до '+fmt(c.max_len||0)+' знаков').join('; ')+
-            '. Excel не принимает ячейку длиннее '+fmt(XLSX_CELL_MAX)+' символов, в файле стоит пометка «сокращено до '+fmt(XLSX_CELL_MAX)+'». Полный текст сохранит CSV той же выгрузкой. Каталог не изменён.');
+            '. Excel не принимает ячейку длиннее '+fmt(XLSX_CELL_MAX)+' символов, в файле стоит пометка «сокращено до '+fmt(XLSX_CELL_MAX)+'». Полный текст сохранит CSV той же выгрузкой. Каталог не изменён.', 'export');
         }
         const skipped=warnings?.skipped_formulas;
         if(Array.isArray(skipped) && skipped.length){
@@ -47286,26 +47347,45 @@ const DataOnlyExport = {
   },
   /* v12.9.205: длинная ячейка не отменяет файл и не режется молча — она
      сокращается с тем же видимым маркером, что и в основной выгрузке.
-     Считаем заранее: тост должен появиться один раз и с числом ячеек. */
-  overflowCells(rows,cols){
-    const columns=[];let cells=0;
-    for(const c of cols){
-      let n=0,maxLen=0;
-      for(const p of rows){
-        const v=this.value(p,c);
-        if(typeof v==='string'&&v.length>XLSX_CELL_MAX){n++;maxLen=Math.max(maxLen,v.length);}
-      }
-      if(n){columns.push({name:c.name,key:c.key,cells:n,maxLen});cells+=n;}
-    }
-    return {cells,columns};
+     Счёт ведётся ПО ХОДУ записи, без отдельного прохода по каталогу: на 123 646
+     строках лишний скан стоил бы секунды ради одного числа в тосте. */
+  _cutStart(){ this._cut={cells:0,columns:new Map()}; },
+  _cutNote(c,name,maxLen){
+    if(!this._cut)return;
+    const seen=this._cut.columns.get(c)||{name,key:c,cells:0,maxLen:0};
+    seen.cells++;seen.maxLen=Math.max(seen.maxLen,maxLen);
+    this._cut.columns.set(c,seen);this._cut.cells++;
   },
-  xlsxCell(column,row,value){
+  _cutReport(){
+    const cut=this._cut;this._cut=null;
+    if(!cut||!cut.cells)return null;
+    return {cells:cut.cells,columns:[...cut.columns.values()]};
+  },
+  /* Тост о сокращении: один раз, после сборки, с настоящим числом ячеек. */
+  reportXlsxCuts(){
+    const cut=this._cutReport();
+    if(!cut)return null;
+    const total=cut.cells;
+    const cellsWord=(total%10===1&&total%100!==11)?'ячейка':((total%10>=2&&total%10<=4&&(total%100<10||total%100>=20))?'ячейки':'ячеек');
+    Toast.warn('Excel: сокращено '+fmt(total)+' '+cellsWord,
+      cut.columns.slice(0,3).map(c=>'«'+c.name+'»'+(c.cells>1?' — '+fmt(c.cells)+' шт.':'')+', до '+fmt(c.maxLen)+' знаков').join('; ')+
+      (cut.columns.length>3?' и ещё '+fmt(cut.columns.length-3):'')+
+      '. Excel не принимает ячейку длиннее '+fmt(XLSX_CELL_MAX)+' символов, поэтому в файле стоит пометка «сокращено до '+fmt(XLSX_CELL_MAX)+'». '+
+      'Полный текст сохранит CSV — кнопка «Скачать CSV». Каталог не изменён.', 'export');
+    return cut;
+  },
+  xlsxCell(column,row,value,name){
     const ref=COL_LET(column)+row;
     if(typeof value==='boolean')return `<c r="${ref}" t="b"><v>${value?1:0}</v></c>`;
     if(typeof value==='number')return Number.isFinite(value)?`<c r="${ref}"><v>${value}</v></c>`:`<c r="${ref}" t="e"><v>${Number.isNaN(value)?'#NUM!':'#DIV/0!'}</v></c>`;
     // Inline strings are not formulas. Do not apply the CSV apostrophe policy
     // to values-only XLSX, which must retain original text values.
-    const text=truncateCellText(String(value??''),XLSX_CELL_MAX).replace(/_x[0-9a-f]{4}_/gi,token=>'_x005F_'+token.slice(1)).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g,ch=>'_x'+ch.charCodeAt(0).toString(16).padStart(4,'0')+'_');
+    const raw=String(value??'');
+    /* Длину меряем по сырой строке: очистка управляющих символов заменяет их
+       пробелом и длину не меняет, а экранирование токенов _xHHHH_ Excel читает
+       обратно как один символ — на лимит в 32 767 оно не влияет. */
+    if(raw.length>XLSX_CELL_MAX)this._cutNote(column,String(name||'колонка '+(column+1)),raw.length);
+    const text=truncateCellText(raw,XLSX_CELL_MAX).replace(/_x[0-9a-f]{4}_/gi,token=>'_x005F_'+token.slice(1)).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g,ch=>'_x'+ch.charCodeAt(0).toString(16).padStart(4,'0')+'_');
     return `<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${Exp._xE(text)}</t></is></c>`;
   },
   async run() {
@@ -47350,17 +47430,10 @@ const DataOnlyExport = {
            старая политика: sink закрывался, и пользователь видел «Для длинного
            текста нужен CSV» без файла. Теперь значение сокращается с видимым
            маркером (см. xlsxTruncationMarker), а CSV забирает текст целиком. */
-        if(format==='xlsx'){
-          const cut=this.overflowCells(rows,cols);
-          if(cut.cells){
-            const total=cut.columns.reduce((a,c)=>a+c.cells,0);
-            const cellsWord=(total%10===1&&total%100!==11)?'ячейка':((total%10>=2&&total%10<=4&&(total%100<10||total%100>=20))?'ячейки':'ячеек');
-            Toast.warn('Excel: сокращено '+fmt(total)+' '+cellsWord,
-              cut.columns.slice(0,3).map(c=>'«'+c.name+'»'+(c.cells>1?' — '+fmt(c.cells)+' шт.':'')+', до '+fmt(c.maxLen)+' знаков').join('; ')+
-              '. Excel не принимает ячейку длиннее '+fmt(XLSX_CELL_MAX)+' символов, поэтому в файле стоит пометка «сокращено до '+fmt(XLSX_CELL_MAX)+'». '+
-              'Полный текст сохранит CSV — кнопка «Скачать CSV». Каталог не изменён.');
-          }
-        }
+        /* v12.9.205: длина ячеек проверяется ПО ХОДУ записи (см. xlsxCell),
+           отдельного прохода по каталогу нет: на 123 646 строках он стоил бы
+           секунды ради одного числа в тосте. */
+
         if(format==='csv'){
           const quote=v=>'"'+safeCsvText(v).replace(/"/g,'""')+'"';
           let spool=directTarget;
@@ -47388,11 +47461,12 @@ const DataOnlyExport = {
             const file=archive.sheet('xl/worksheets/sheet1.xml');
             file.w(Exp._sheetOpen(false)+'<sheetData>');
             file.w('<row r="1">'+headers.map((v,j)=>this.xlsxCell(j,1,v)).join('')+'</row>');
+            this._cutStart();
             for(let i=0;i<rows.length;i+=100){
               for(let j=i;j<Math.min(i+100,rows.length);j++){
                 const n=j+2;
                 file.w(`<row r="${n}">`);
-                for(let k=0;k<cols.length;k++){file.w(this.xlsxCell(k,n,this.value(rows[j],cols[k])));if(archive.needsFlush)await archive.flush();}
+                for(let k=0;k<cols.length;k++){file.w(this.xlsxCell(k,n,this.value(rows[j],cols[k]),cols[k].name));if(archive.needsFlush)await archive.flush();}
                 file.w('</row>');
               }
               await archive.flush();
@@ -47407,6 +47481,7 @@ const DataOnlyExport = {
             await archive.add('xl/styles.xml',Exp._stylesXml([]));
             blob=await archive.finish();
           }catch(e){await archive.abort();throw e;}
+          this.reportXlsxCuts();
 
         }
       }
