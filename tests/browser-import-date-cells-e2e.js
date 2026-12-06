@@ -61,20 +61,23 @@ const toBytes = b64 => Array.from(Buffer.from(b64, 'base64'));
        датных ячеек в файле не на чем. Подтверждаем штатным контрактом
        приложения (подпись аномалии + dimensionAnomalyAck), как раздел
        «Аномалии»; если карантин строку не тронул, подтверждать нечего. */
-    /* Триггеров карантина больше одного (импорт, отложенный расчёт экономики,
-       ручное подтверждение в «Аномалиях»). Поэтому снимаем его не один раз, а
-       перед самой выгрузкой: между шагами теста расчёт мог пометить строку
-       заново, и фильтр экспорта (v12.9.193) вырезал бы A-DATE. */
-    const confirmQuarantine = () => page.evaluate(() => S.rows.map(p => {
-      if (typeof AnomalyDetector === 'undefined') return { article: p.article, issues: [], blocked: false };
-      AnomalyDetector.quarantineRow(p);
-      const issues = (p.dimensionAnomalyIssues || []).map(i => i.type);
-      if (issues.length) {
-        p.dimensionAnomalyAck = { signature: AnomalyDetector.signature(p) };
+    /* Порядок как у пользователя: сначала расчёт экономики, потом подтверждение
+       аномалии в «Аномалиях», потом выгрузка. Если подтвердить до расчёта, он
+       пересоберёт строки и подтверждение потеряется — карантин (v12.9.193)
+       вырежет A-DATE из файла. */
+    const confirmQuarantine = async () => {
+      await page.evaluate(async () => { if (typeof ensureEconomics === 'function') await ensureEconomics(); });
+      return page.evaluate(() => S.rows.map(p => {
+        if (typeof AnomalyDetector === 'undefined') return { article: p.article, issues: [], blocked: false };
         AnomalyDetector.quarantineRow(p);
-      }
-      return { article: p.article, issues, blocked: !!p.dimensionAnomalyBlocked };
-    }));
+        const issues = (p.dimensionAnomalyIssues || []).map(i => i.type);
+        if (issues.length) {
+          p.dimensionAnomalyAck = { signature: AnomalyDetector.signature(p) };
+          AnomalyDetector.quarantineRow(p);
+        }
+        return { article: p.article, issues, blocked: !!p.dimensionAnomalyBlocked };
+      }));
+    };
     const quarantine = await confirmQuarantine();
     assert.deepStrictEqual(quarantine.filter(r => r.blocked), [],
       'после подтверждения блокированных строк быть не должно: ' + JSON.stringify(quarantine));
