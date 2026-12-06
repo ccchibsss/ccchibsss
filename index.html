@@ -21740,6 +21740,10 @@ function computeEconomicsInner(p, ov) {
      и в выгрузке, чтобы расхождение с прежней оценкой не было молчаливым. */
   p.ozonFeeFormula = p.limitPrice > 0 ? 'да' : 'нет';
   p.limitBelowSale = !!selectedEco.limitBelowSale;
+  /* v12.9.201: месячная налоговая база считает сбор до СЦ, а юнит-налог —
+     только если сбор попал в список расходов taxFor. Держим оба контура
+     согласованными: иначе mNetProfit расходится с netProfit × продажи. */
+  p.mTax = num(selectedEco.taxRub);
   p.processing = round(unit('transitPackRub') + unit('processingRub'), 2);
   p.returns = unit('returnsRub'); p.returnStorage = unit('returnStorageRub');
   p.penalties = unit('penaltiesRub'); p.boost = unit('adsRub');
