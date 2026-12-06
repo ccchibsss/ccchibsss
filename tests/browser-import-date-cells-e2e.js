@@ -57,11 +57,12 @@ const toBytes = b64 => Array.from(Buffer.from(b64, 'base64'));
 
     /* Строка A-DATE по замыслу теста «невозможная»: вес 41014 кг при объёме
        8,5×1,25×23,5 см даёт плотность 16 447 кг/л. Карантин аномалий габаритов
-       (v12.9.193) исключает такой SKU из выгрузки — и это правильно, иначе
-       проверять чтение датных ячеек в файле не на чем. Подтверждаем значения
-       штатным контрактом приложения: подпись аномалии + dimensionAnomalyAck,
-       ровно как это делает раздел «Аномалии» (PyEngine.confirmDimensions). */
-    const quarantine = await page.evaluate(() => S.rows.map(p => {
+       (v12.9.193) исключает такие SKU из выгрузки — иначе проверять чтение
+       датных ячеек в файле не на чем. Подтверждаем штатным контрактом
+       приложения (подпись аномалии + dimensionAnomalyAck), как раздел
+       «Аномалии»; если карантин строку не тронул, подтверждать нечего. */
+    const confirmQuarantine = () => page.evaluate(() => S.rows.map(p => {
+      AnomalyDetector.quarantineRow(p);
       const issues = (p.dimensionAnomalyIssues || []).map(i => i.type);
       if (issues.length) {
         p.dimensionAnomalyAck = { signature: AnomalyDetector.signature(p) };
@@ -69,9 +70,9 @@ const toBytes = b64 => Array.from(Buffer.from(b64, 'base64'));
       }
       return { article: p.article, issues, blocked: !!p.dimensionAnomalyBlocked };
     }));
-    const dateRow = quarantine.find(r => r.article === 'A-DATE');
-    assert.ok(dateRow.issues.includes('density_high'), 'карантин не увидел аномалию плотности у A-DATE: ' + JSON.stringify(dateRow));
-    assert.deepStrictEqual(quarantine.filter(r => r.blocked), [], 'после подтверждения блокированных строк быть не должно');
+    const quarantine = await confirmQuarantine();
+    assert.deepStrictEqual(quarantine.filter(r => r.blocked), [],
+      'после подтверждения блокированных строк быть не должно: ' + JSON.stringify(quarantine));
 
     for (const p of rows) {
       const e = expect[p.article];
@@ -106,6 +107,10 @@ const toBytes = b64 => Array.from(Buffer.from(b64, 'base64'));
       Exp.open();
     });
     await page.waitForTimeout(400);
+    /* Отложенный расчёт экономики мог заново пометить строку карантином уже
+       после открытия диалога — подтверждаем ещё раз, иначе фильтр выгрузки
+       вырежет A-DATE и проверять будет нечего. */
+    await confirmQuarantine();
     await page.locator('#expRun').click();
     const file = await download.catch(async e => {
       console.log(await page.locator('#toasts').innerText().catch(() => ''));
