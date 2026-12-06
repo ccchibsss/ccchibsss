@@ -54,6 +54,34 @@ const toBytes = b64 => Array.from(Buffer.from(b64, 'base64'));
     }, b64);
 
     assert.equal(rows.length, 2, 'обе строки импортированы');
+
+    /* Строка A-DATE по замыслу теста «невозможная»: вес 41014 кг при объёме
+       8,5×1,25×23,5 см даёт плотность 16 447 кг/л. Карантин аномалий габаритов
+       (v12.9.193) исключает такие SKU из выгрузки — иначе проверять чтение
+       датных ячеек в файле не на чем. Подтверждаем штатным контрактом
+       приложения (подпись аномалии + dimensionAnomalyAck), как раздел
+       «Аномалии»; если карантин строку не тронул, подтверждать нечего. */
+    /* Порядок как у пользователя: сначала расчёт экономики, потом подтверждение
+       аномалии в «Аномалиях», потом выгрузка. Если подтвердить до расчёта, он
+       пересоберёт строки и подтверждение потеряется — карантин (v12.9.193)
+       вырежет A-DATE из файла. */
+    const confirmQuarantine = async () => {
+      await page.evaluate(async () => { if (typeof ensureEconomics === 'function') await ensureEconomics(); });
+      return page.evaluate(() => S.rows.map(p => {
+        if (typeof AnomalyDetector === 'undefined') return { article: p.article, issues: [], blocked: false };
+        AnomalyDetector.quarantineRow(p);
+        const issues = (p.dimensionAnomalyIssues || []).map(i => i.type);
+        if (issues.length) {
+          p.dimensionAnomalyAck = { signature: AnomalyDetector.signature(p) };
+          AnomalyDetector.quarantineRow(p);
+        }
+        return { article: p.article, issues, blocked: !!p.dimensionAnomalyBlocked };
+      }));
+    };
+    const quarantine = await confirmQuarantine();
+    assert.deepStrictEqual(quarantine.filter(r => r.blocked), [],
+      'после подтверждения блокированных строк быть не должно: ' + JSON.stringify(quarantine));
+
     for (const p of rows) {
       const e = expect[p.article];
       assert(e, 'неожиданный артикул ' + p.article);
@@ -69,6 +97,10 @@ const toBytes = b64 => Array.from(Buffer.from(b64, 'base64'));
       }
     }
 
+    /* Подтверждаем до первого экспорта: он запускает отложенный расчёт
+       экономики, который иначе сам поставит строку в карантин. */
+    await confirmQuarantine();
+
     /* Реальная выгрузка: числа должны остаться числами в каталоге и в «Вводах и ставках».
        Этот тест проверяет portable Blob/download; прямой File System Access путь
        со своим записывающим handle покрыт в browser-export-e2e.js. Иначе headless
@@ -77,6 +109,26 @@ const toBytes = b64 => Array.from(Buffer.from(b64, 'base64'));
     const download = page.waitForEvent('download', { timeout: 180000 });
     await page.evaluate(() => Exp.open());
     await page.waitForTimeout(400);
+    /* v12.9.200: стартовый набор выгрузки — «нужное для выбранной площадки»,
+       и в нём нет пользовательских колонок («Высота профиля», «Диаметр, мм»),
+       которых нет ни у одного SKU. Этот тест про чтение датных ячеек, поэтому
+       колонки запрашиваем явно, иначе проверять нечего. Каталог с
+       характеристиками должен быть полным — как раньше при «выбрать все». */
+    await page.evaluate(() => {
+      Exp.pick = Object.fromEntries(exportCatalog().map(c => [c.k, true]));
+      Exp.open();
+    });
+    await page.waitForTimeout(400);
+    /* Отложенный расчёт экономики мог заново пометить строку карантином уже
+       после открытия диалога — подтверждаем ещё раз, иначе фильтр выгрузки
+       вырежет A-DATE и проверять будет нечего. */
+    const pickedDebug = await confirmQuarantine().then(() => page.evaluate(() => ({
+      picked: exportCatalog().filter(c => Exp.pick && Exp.pick[c.k]).length,
+      custom: exportCatalog().filter(c => c.g === 'custom').map(c => c.n),
+      hasHeight: exportCatalog().some(c => c.n === 'Высота профиля'),
+      rows: S.rows.length,
+      blocked: S.rows.filter(p => p.dimensionAnomalyBlocked).length,
+    })));
     await page.locator('#expRun').click();
     const file = await download.catch(async e => {
       console.log(await page.locator('#toasts').innerText().catch(() => ''));
@@ -116,7 +168,12 @@ const toBytes = b64 => Array.from(Buffer.from(b64, 'base64'));
     };
     const hasAll = (sheet, headers) => sheet.rows[0] && headers.every(h => sheet.rows[0].includes(h)) && sheet.rows.some(r => r[0] === 'A-DATE');
     const catalog = sheets.find(s => hasAll(s, ['Артикул', 'Высота профиля', 'Диаметр, мм']));
-    assert(catalog, 'лист каталога с характеристиками не найден');
+    assert(catalog, 'лист каталога с характеристиками не найден: '
+      + JSON.stringify(sheets.map(s => ({
+          name: s.name, cols: (s.rows[0] || []).length,
+          custom: (s.rows[0] || []).filter(h => /профил|Диаметр/i.test(String(h))),
+          head: (s.rows[0] || []).slice(-8),
+        }))) + ' | выбор: ' + JSON.stringify(pickedDebug));
     /* Пользовательская колонка по умолчанию текстовая, поэтому число может быть
        и числом, и его текстовым представлением — но НЕ датой и не «GMT»-строкой. */
     for (const [header, want] of [['Высота профиля', 41014], ['Диаметр, мм', 3.5]]) {
