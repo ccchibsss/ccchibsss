@@ -48,10 +48,29 @@ const {chromium:pw}=require('playwright-core'),ch=require('@sparticuz/chromium')
    if(XLSX.utils.sheet_to_json(book.Sheets['Юнит-экономика'],{header:1}).length!==n+1)throw Error('main row count');
    if(XLSX.utils.sheet_to_json(book.Sheets['Товары'],{header:1}).length!==n+1)throw Error('product row count');
    if(book.SheetNames.join('|')!=='Товары|Юнит-экономика')throw Error('sheet set '+book.SheetNames.join('|'));
-   /* v12.9.204: на листе 2 шесть входов числами, результаты — формулами строки. */
-   const formulaCells=Object.entries(book.Sheets['Юнит-экономика']).filter(([k,v])=>v&&v.f);
-   if(formulaCells.length!==n*9)throw Error('formula count '+formulaCells.length);
-   if(formulaCells[0][1].f===formulaCells[n-1][1].f)throw Error('row-specific formulas missing');
+   /* v12.9.204: на листе 2 шесть входов числами, результаты — формулами строки.
+      v12.9.207: ожидание выводится из схемы листа, а не из магической
+      константы. Прежняя n*9 предполагала три ссылки на лист 1 (артикул, бренд,
+      название), но бренд в этом наборе не выбран — ссылок две, и формул на
+      строку 8. Тест падал на неизменном приложении. Теперь считаем так:
+      колонка-результат — всегда формула, колонка-ссылка — формула только если
+      её колонка есть в выгрузке. */
+   const econSheet=book.Sheets['Юнит-экономика'];
+   const econDef=UnitEconSheet.columns();
+   const perRow=econDef.filter(c=>c.role==='calc'||(c.role==='ref'&&cat.some(x=>x.k===c.k))).length;
+   const formulaCells=Object.entries(econSheet).filter(([k,v])=>v&&v.f);
+   if(formulaCells.length!==n*perRow)throw Error('formula count '+formulaCells.length+' при ожидании '+perRow+'×'+n+'='+n*perRow);
+   if(!perRow)throw Error('no formula columns');
+   /* Каждая строка набора формул равна первой: если формулы «съехали» на одну
+      строку, это видно здесь, а не только на последней. */
+   const perRowCount=new Map();
+   for(const [addr] of formulaCells){const r=addr.replace(/^[A-Z]+/,'');perRowCount.set(r,(perRowCount.get(r)||0)+1);}
+   for(const [r,c] of perRowCount)if(c!==perRow)throw Error('row '+r+' has '+c+' formulas, expected '+perRow);
+   if(perRowCount.size!==n)throw Error('formula rows '+perRowCount.size+' of '+n);
+   /* Формула первой и последней строки ОДНОЙ колонки не совпадает: иначе
+      экспорт сослался бы всей книгой на строку 2. */
+   const byCol={};for(const [addr,v] of formulaCells){(byCol[addr.replace(/\d+$/,'')]??=[]).push(v.f);}
+   if(!Object.values(byCol).some(list=>list.length>=n&&new Set([list[0],list[list.length-1]]).size>1))throw Error('row-specific formulas missing');
    const xlsxMs=Math.round(performance.now()-t);
    // Disable instrumentation for old asynchronous compression workers.
    fflate.Zip.prototype.add=zipAdd;BrowserExportZip.create=createZip;
