@@ -61,7 +61,12 @@ const toBytes = b64 => Array.from(Buffer.from(b64, 'base64'));
        датных ячеек в файле не на чем. Подтверждаем штатным контрактом
        приложения (подпись аномалии + dimensionAnomalyAck), как раздел
        «Аномалии»; если карантин строку не тронул, подтверждать нечего. */
+    /* Триггеров карантина больше одного (импорт, отложенный расчёт экономики,
+       ручное подтверждение в «Аномалиях»). Поэтому снимаем его не один раз, а
+       перед самой выгрузкой: между шагами теста расчёт мог пометить строку
+       заново, и фильтр экспорта (v12.9.193) вырезал бы A-DATE. */
     const confirmQuarantine = () => page.evaluate(() => S.rows.map(p => {
+      if (typeof AnomalyDetector === 'undefined') return { article: p.article, issues: [], blocked: false };
       AnomalyDetector.quarantineRow(p);
       const issues = (p.dimensionAnomalyIssues || []).map(i => i.type);
       if (issues.length) {
@@ -88,6 +93,10 @@ const toBytes = b64 => Array.from(Buffer.from(b64, 'base64'));
         assert.ok(Math.abs(Number(got) - value) < 1e-9, `${p.article}: «${key}» ожидалось ${value}, получено ${got}`);
       }
     }
+
+    /* Подтверждаем до первого экспорта: он запускает отложенный расчёт
+       экономики, который иначе сам поставит строку в карантин. */
+    await confirmQuarantine();
 
     /* Реальная выгрузка: числа должны остаться числами в каталоге и в «Вводах и ставках».
        Этот тест проверяет portable Blob/download; прямой File System Access путь
