@@ -166,8 +166,11 @@ const toBytes = b64 => Array.from(Buffer.from(b64, 'base64'));
     const hasAll = (sheet, headers) => sheet.rows[0] && headers.every(h => sheet.rows[0].includes(h)) && sheet.rows.some(r => r[0] === 'A-DATE');
     const catalog = sheets.find(s => hasAll(s, ['Артикул', 'Высота профиля', 'Диаметр, мм']));
     assert(catalog, 'лист каталога с характеристиками не найден: '
-      + JSON.stringify(sheets.map(s => ({ name: s.name, header: (s.rows[0] || []).slice(0, 40) })))
-      + ' | выбор: ' + JSON.stringify(pickedDebug));
+      + JSON.stringify(sheets.map(s => ({
+          name: s.name, cols: (s.rows[0] || []).length,
+          custom: (s.rows[0] || []).filter(h => /профил|Диаметр/i.test(String(h))),
+          head: (s.rows[0] || []).slice(-8),
+        }))) + ' | выбор: ' + JSON.stringify(pickedDebug));
     /* Пользовательская колонка по умолчанию текстовая, поэтому число может быть
        и числом, и его текстовым представлением — но НЕ датой и не «GMT»-строкой. */
     for (const [header, want] of [['Высота профиля', 41014], ['Диаметр, мм', 3.5]]) {
