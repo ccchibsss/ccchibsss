@@ -6768,6 +6768,20 @@ table.plain tbody tr:hover td{background:#1a2039}
 /* matrix */
 
 /* toast + progress */
+#errLog{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:135;display:none;width:min(720px,92vw);max-height:76vh;flex-direction:column;
+  background:#161b32;border:1px solid var(--line2);border-radius:15px;box-shadow:0 30px 70px -30px #000}
+#errLog.on{display:flex}
+#errLog .elogBody{overflow:auto;padding:0 14px 14px}
+#errLog .elogRow{border-top:1px solid var(--line2);padding:9px 0;font-size:11px}
+#errLog .elogRow b{display:block;font-size:11.5px;color:#e8ecf7}
+#errLog .elogRow .t{color:#5d6784;font-size:10px}
+#errLog .elogRow span{display:block;color:var(--mut);margin-top:3px;white-space:pre-wrap;word-break:break-word}
+#errLogEmpty{padding:14px;color:var(--mut);font-size:11.5px}
+#errLogBtn{position:fixed;left:16px;bottom:16px;z-index:121;display:none;align-items:center;gap:6px;padding:7px 11px;border-radius:999px;
+  background:#1c2240;border:1px solid var(--line2);color:#e8ecf7;font-size:11px;cursor:pointer;box-shadow:0 12px 30px -18px #000}
+#errLogBtn.on{display:flex}
+#errLogBtn.err{border-color:#7a2b33;color:#ffb3b8}
+#errLogBtn:hover{background:#232a4c}
 #toasts{position:fixed;right:16px;bottom:16px;z-index:120;display:flex;flex-direction:column;gap:8px;max-width:370px}
 .toast{background:#1c2240;border:1px solid var(--line2);border-left:3px solid var(--blue);border-radius:10px;padding:9px 12px;box-shadow:0 20px 40px -22px #000;animation:tin .3s cubic-bezier(.2,.8,.3,1);display:flex;gap:9px}
 .toast.ok{border-left-color:var(--teal)}.toast.warn{border-left-color:var(--amber)}.toast.err{border-left-color:var(--red)}
@@ -9699,6 +9713,18 @@ try {
   <div style="display:flex;justify-content:space-between;margin-top:6px" class="hint mono"><span id="prStep">шаг 1</span><span id="prTime">0.0 с</span></div>
 </div></div>
 <div id="toasts" aria-live="polite" role="status"></div>
+<button type="button" id="errLogBtn" title="Ошибки и предупреждения этой сессии"><i class="fa-solid fa-triangle-exclamation"></i><span id="errLogBtnText">Журнал</span></button>
+<div id="errLog" role="dialog" aria-modal="true" aria-labelledby="errLogTitle">
+  <div class="modalHead" style="display:flex;align-items:center;gap:10px;padding:14px 14px 10px">
+    <b id="errLogTitle" style="font-size:13px">Журнал ошибок и предупреждений</b>
+    <span id="errLogCount" style="color:#5d6784;font-size:11px"></span>
+    <span style="flex:1"></span>
+    <button type="button" class="btn sm gh" id="errLogCopy">Скопировать всё</button>
+    <button type="button" class="btn sm gh" id="errLogClear">Очистить</button>
+    <button type="button" class="btn sm" id="errLogClose">Закрыть</button>
+  </div>
+  <div class="elogBody"><div id="errLogList"></div></div>
+</div>
 
 <script type="text/plain" id="gas-backend">
 /**
@@ -13634,7 +13660,7 @@ const ROWH = 34, PAGE = 60;
 /* ================== ЕДИНЫЙ РЕЕСТР ЛИМИТОВ (без магических чисел) ==================
    Все пороги производительности/квот собраны здесь; меняются в одном месте. */
 /* v10.4: единая версия приложения (зеркало APP_VERSION в GAS-бэкенде) */
-const APP_VERSION = '12.9.201-commission-audit-fixes';
+const APP_VERSION = '12.9.202-error-log';
 const CONST = {
   WORKER_THRESHOLD: 20000,    // с этого размера filter/sort уходят в Web Worker
   GAS_SYNC_MAX: 20000,        // клиентский предел синхронизации в GAS (лимит 6 мин)
@@ -13919,20 +13945,113 @@ window.addEventListener('unhandledrejection', ev => {
 });
 window.addEventListener('error', ev => { if (ev.message) Toast.push('warn', 'Ошибка страницы', ev.message.slice(0, 160)); });
 
+/* v12.9.202 · ЖУРНАЛ ОШИБОК.
+   Тост живёт 4,2 с, а текст ошибки выгрузки — до 400 символов: прочитать его
+   невозможно, а после исчезновения не остаётся ничего (в консоль ошибки
+   exportGuard и Exp.run не писали вовсе). Поэтому все warn/err попадают в
+   журнал: последние 50 записей, панель по клику на счётчик, «Скопировать всё».
+   Журнал только в памяти вкладки: ошибка хранилища не должна требовать записи
+   в это же хранилище. */
+const ErrLog = {
+  items: [], max: 50, KEY: 'uc.errlog.v1',
+  add(kind, title, text) {
+    this.items.push({ kind, title: String(title == null ? '' : title), text: String(text == null ? '' : text), at: new Date() });
+    if (this.items.length > this.max) this.items.splice(0, this.items.length - this.max);
+    this.persist();
+    this.renderBadge();
+    return this.items[this.items.length - 1];
+  },
+  /* sessionStorage, а не IndexedDB: журнал нужен как раз тогда, когда хранилище
+     каталога отказывает (квота), и сам он не должен зависеть от него. Сбой
+     записи журнала не имеет права ломать интерфейс. */
+  persist() {
+    try {
+      sessionStorage.setItem(this.KEY, JSON.stringify(this.items.map(x => ({ k: x.kind, t: x.title, x: x.text, d: x.at.getTime() }))));
+    } catch (e) { }
+  },
+  restore() {
+    try {
+      const raw = sessionStorage.getItem(this.KEY);
+      if (!raw) return;
+      const list = JSON.parse(raw);
+      if (!Array.isArray(list)) return;
+      this.items = list.slice(-this.max).map(x => ({ kind: String(x.k || 'info'), title: String(x.t || ''), text: String(x.x || ''), at: new Date(Number(x.d) || Date.now()) }))
+        .filter(x => x.kind === 'err' || x.kind === 'warn');
+    } catch (e) { }
+  },
+  clear() { this.items.length = 0; try { sessionStorage.removeItem(this.KEY); } catch (e) { } this.renderBadge(); this.renderList(); },
+  renderBadge() {
+    const bad = this.items.filter(x => x.kind === 'err').length;
+    const b = document.getElementById('errLogCount');
+    if (b) b.textContent = this.items.length ? '(' + this.items.length + (bad ? ' · ошибок ' + bad : '') + ')' : '';
+    /* Кнопка у левого нижнего края — единственный вход в журнал после того,
+       как тост исчез. Показываем только когда есть что показывать. */
+    const btn = document.getElementById('errLogBtn');
+    if (btn) {
+      btn.classList.toggle('on', this.items.length > 0);
+      btn.classList.toggle('err', bad > 0);
+      const t = document.getElementById('errLogBtnText');
+      if (t) t.textContent = 'Журнал' + (this.items.length ? ' · ' + this.items.length : '');
+    }
+  },
+  renderList() {
+    const box = document.getElementById('errLogList');
+    if (!box) return;
+    if (!this.items.length) { box.innerHTML = '<div id="errLogEmpty">Пока пусто. Сюда попадут ошибки и предупреждения приложения, даже если уведомление уже исчезло.</div>'; return; }
+    box.innerHTML = this.items.slice().reverse().map(x => {
+      const color = x.kind === 'err' ? '#ff5f6d' : x.kind === 'warn' ? '#f7b32b' : '#5c9dff';
+      const when = x.at.toLocaleString('ru-RU');
+      return `<div class="elogRow"><b style="color:${color}">${esc(x.title)}</b><span>${esc(x.text)}</span><span class="t">${esc(when)}</span></div>`;
+    }).join('');
+  },
+  text() {
+    return this.items.map(x => '[' + x.at.toLocaleString('ru-RU') + '] ' + x.kind.toUpperCase() + ' · ' + x.title + '\n' + x.text).join('\n\n');
+  },
+  open() { const el = document.getElementById('errLog'); if (!el) return; this.renderList(); el.classList.add('on'); },
+  close() { const el = document.getElementById('errLog'); if (el) el.classList.remove('on'); }
+};
 const Toast = {
+  /* Сколько держать тост: короткие сообщения — как раньше, длинные (ошибки
+     с инструкцией) — до 12 с. Наведение мыши и фокус останавливают таймер:
+     уведомление об ошибке нельзя «промахнуть». */
+  durationFor(kind, text, ms) {
+    if (ms) return ms;
+    if (kind === 'err') return 12000;
+    if (kind === 'warn') return 8000;
+    return Math.max(4200, Math.min(12000, 4200 + String(text == null ? '' : text).length * 45));
+  },
   push(kind, title, text, ms) {
+    const k = kind || 'info';
+    if (k === 'err' || k === 'warn') ErrLog.add(k, title, text);
     const el = document.createElement('div');
-    el.className = 'toast ' + (kind || '');
-    const ic = { ok: 'fa-circle-check', warn: 'fa-triangle-exclamation', err: 'fa-circle-exclamation', info: 'fa-circle-info' }[kind || 'info'];
-    el.innerHTML = `<i class="fa-solid ${ic}" style="margin-top:2px;color:${kind === 'err' ? '#ff5f6d' : kind === 'ok' ? '#2fd6a3' : kind === 'warn' ? '#f7b32b' : '#5c9dff'}"></i>
-      <div style="flex:1"><b>${esc(title)}</b><span>${esc(text)}</span></div>
+    el.className = 'toast ' + k;
+    const ic = { ok: 'fa-circle-check', warn: 'fa-triangle-exclamation', err: 'fa-circle-exclamation', info: 'fa-circle-info' }[k];
+    el.innerHTML = `<i class="fa-solid ${ic}" style="margin-top:2px;color:${k === 'err' ? '#ff5f6d' : k === 'ok' ? '#2fd6a3' : k === 'warn' ? '#f7b32b' : '#5c9dff'}"></i>
+      <div style="flex:1"><b>${esc(title)}</b><span>${esc(text)}</span>${k === 'err' || k === 'warn' ? '<span style="display:block;margin-top:4px"><a href="#" data-log style="color:#5c9dff;font-size:10.5px">Журнал ошибок</a></span>' : ''}</div>
       <i class="fa-solid fa-xmark" style="cursor:pointer;color:#5d6784" data-x></i>`;
-    el.querySelector('[data-x]').onclick = () => el.remove();
+    const link = el.querySelector('[data-log]');
+    if (link) link.onclick = ev => { ev.preventDefault(); ErrLog.open(); };
+    let timer = null;
+    const dismiss = () => {
+      if (timer) { clearTimeout(timer); timer = null; }
+      el.style.transition = '.3s'; el.style.opacity = '0'; el.style.transform = 'translateX(20px)';
+      setTimeout(() => el.remove(), 320);
+    };
+    const arm = () => { if (!timer) timer = setTimeout(dismiss, this.durationFor(k, text, ms)); };
+    const hold = () => { if (timer) { clearTimeout(timer); timer = null; } };
+    el.querySelector('[data-x]').onclick = dismiss;
+    el.addEventListener('mouseenter', hold);
+    el.addEventListener('mouseleave', arm);
+    el.addEventListener('focusin', hold);
+    el.addEventListener('focusout', arm);
     $('#toasts').appendChild(el);
-    setTimeout(() => { el.style.transition = '.3s'; el.style.opacity = '0'; el.style.transform = 'translateX(20px)'; setTimeout(() => el.remove(), 320); }, ms || 4200);
+    arm();
   },
   ok(t, x) { this.push('ok', t, x); }, info(t, x) { this.push('info', t, x); }, warn(t, x) { this.push('warn', t, x); }, err(t, x) { this.push('err', t, x); }
 };
+/* Ошибки предыдущей загрузки этой вкладки не теряются: если страница
+   перезагрузилась (или браузер её перезапустил), причина остаётся в журнале. */
+try { ErrLog.restore(); ErrLog.renderBadge(); } catch (e) { }
 
 /* ------------------------------- 1. БАЗА DEXIE -------------------------- */
 /* Fallback для sandbox/file-preview, где IndexedDB закрыт политикой браузера.
@@ -24045,6 +24164,9 @@ async function exportGuard(name, fn) {
        cause the application to exceed its storage quota») не подсказывает, что
        делать. Говорим причину и выход: сохранить файл напрямую (тогда место в
        браузере не нужно) или освободить его одной кнопкой. */
+    /* v12.9.202: причина отказа терялась — тост исчезал, в консоль ничего не
+       писалось. Печатаем полный стек и кладём в журнал до показа тоста. */
+    try { console.error('[UC] ' + name + ' error:', e); } catch (_) { }
     const quota = !!(e && (e.name === 'QuotaExceededError' || /quota/i.test(String(e.message || ''))));
     Toast.err('Ошибка выгрузки — данные НЕ потеряны',
       (quota
@@ -47825,7 +47947,11 @@ const Exp = {
       } catch (e) {
         if (e && e.name === 'AbortError') return false;
         console.warn('[UC] прямое сохранение недоступно, используется временный файл:', e);
-        Toast.warn('Прямое сохранение недоступно', 'Будет использован временный файл браузера. Если места не хватит, откройте приложение в Chrome/Edge и повторите выгрузку.');
+        /* v12.9.202: причина видна и в тосте — раньше она уходила только в
+           консоль, а пользователь видел «недоступно» без объяснения. */
+        Toast.warn('Прямое сохранение недоступно',
+          (e && (e.name ? e.name + ': ' : '') + String(e.message || e).slice(0, 120) + '. ').slice(0, 200)
+          + 'Будет использован временный файл браузера. Если места не хватит, откройте приложение в Chrome/Edge и повторите выгрузку.');
       }
     }
     /* v12.9.131: при живом движке файл собирает SQL из SQLite — вкладка не
@@ -54258,8 +54384,10 @@ function bindAll() {
       const completed=await Exp.run();
       if(completed===true){const m = $('#mExport'); if (m) m.classList.remove('on');}
     } catch (err) {
+      /* Полный текст — в журнал (обрезанный в тосте терял конец сообщения,
+         а через 12 с не оставалось вообще ничего). */
       console.error('[UC] Exp.run error:', err);
-      if(!err?._ucShown)Toast.err('Ошибка экспорта', String(err.message || err).slice(0, 180));
+      if(!err?._ucShown)Toast.err('Ошибка экспорта', String(err && err.stack || err.message || err).slice(0, 600));
     }finally{button.disabled=false;csvButton.disabled=false;}
   };
   on('#expRun','onclick',e=>runExportFormat(e,'xlsx'));
@@ -54276,6 +54404,26 @@ function bindAll() {
   on('#dataExportRun', 'onclick', () => runDataExportFormat('xlsx'));
   on('#dataExportRunCsv', 'onclick', () => runDataExportFormat('csv'));
   on('#btnExportOpen', 'onclick', () => Exp.open());
+  /* v12.9.202: журнал ошибок — открыть, скопировать, очистить, закрыть. */
+  on('#errLogBtn', 'onclick', () => ErrLog.open());
+  on('#errLogClose', 'onclick', () => ErrLog.close());
+  on('#errLogClear', 'onclick', () => ErrLog.clear());
+  on('#errLogCopy', 'onclick', async () => {
+    const text = ErrLog.text();
+    if (!text) { Toast.info('Журнал пуст', 'Копировать нечего'); return; }
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(text);
+      else throw new Error('clipboard недоступен');
+      Toast.ok('Журнал скопирован', ErrLog.items.length + ' записей — можно вставить в сообщение');
+    } catch (e) {
+      /* Без Clipboard API оставляем текст в поле: выделить и скопировать вручную. */
+      const box = document.getElementById('errLogList');
+      if (box) box.innerHTML = '<textarea style="width:100%;height:300px;background:#0f1428;color:#e8ecf7;border:1px solid var(--line2);border-radius:8px;padding:10px;font:11px/1.5 JetBrains Mono,monospace" readonly></textarea>';
+      const ta = box && box.querySelector('textarea');
+      if (ta) { ta.value = text; ta.select(); }
+      Toast.warn('Автокопирование недоступно', 'Текст выделен в поле — скопируйте вручную (Ctrl+C)');
+    }
+  });
   // === КОНЕЦ КРИТИЧЕСКОГО БЛОКА ===
 
   /* --- v10.4 · Импорт: профили и маппинг --- */
