@@ -11,7 +11,49 @@ const app = scripts[scripts.length - 1];
 // v12.9.171: единственная строгая проверка версии. Раньше каждая проверка
 // перечисляла «или старая, или новая» строку — такая проверка проходит и на
 // необновлённой сборке, то есть ничего не гарантирует.
-const VERSION_OK = /const APP_VERSION = '12\.9\.200-default-export-set';/.test(app);
+const VERSION_OK = /const APP_VERSION = '12\.9\.201-commission-audit-fixes';/.test(app);
+/* v12.9.201: аудит расчётов комиссии Ozon с 01.12.2026.
+   Каждый тест закрывает конкретный дефект, найденный аудитом, и падает
+   на прежней сборке. */
+{
+  // 1. Excel-шаблон комиссии: 1% считается от ПРОИЗВЕДЕНИЯ, иначе нижняя
+  //    граница завышалась в 100 раз (ПЦТ 4000, ставка 52 %, цена 1600 → 2080 вместо 20,80).
+  const tpl = app.match(/(PCT|limitPrice)[^`]{0,80}\*0\.01|\/100\*0\.01/);
+  assert(tpl, 'Excel-шаблон комиссии: нижняя граница 1 % без *0.01');
+}
+{
+  // 2. Сбор до СЦ — от веса отправления, не от объёмного веса.
+  assert(app.includes('const scWeightKg = Math.max(0, num(p.weight));'), 'сбор до СЦ считается от веса отправления');
+  assert(!/scSortDeliveryRub = .*billableWeight/.test(app), 'сбор до СЦ не должен считаться от объёмного веса');
+  // 3. Самоприёмка и курьер — другая услуга, сбор не начисляется.
+  assert(app.includes("!['sc_self', 'courier'].includes(handoverMode)"), 'сбор до СЦ не начисляется при самоприёмке/курьере');
+  // 4. Флаг принимает и boolean true из старых профилей, и строку '1' из UI.
+  assert(app.includes("scFlagRaw === true || scFlagRaw === 1"), 'флаг сбора до СЦ понимает boolean true');
+}
+{
+  // 5. Модификатор ставки не может сделать комиссию отрицательной.
+  const fee = app.slice(app.indexOf('function ozonSaleFee('), app.indexOf('/* Что остаётся продавцу'));
+  assert(fee.includes('Math.min(rate, Math.max(0, rate - mod))'), 'ставка после модификатора держится в [0, ставка]');
+}
+{
+  // 6. Недостижимая цель по марже: решатель возвращает CAP — в таблице и в
+  //    выгрузке должна быть пустая ячейка, а не «10 000 000 ₽».
+  assert(app.includes('function markPriceUnavailable(p)'), 'единый признак «цена не найдена»');
+  assert(app.includes("if (p[field + 'Unavailable']) return true;"), 'выгрузка читает признак недоступности');
+  assert(!/['"]beOzon['"],\s*['"]tgtOzon['"]/.test(app.split('const CALC_NUM_FIELDS = [')[1].split('];')[0]),
+    'CAP-поля цен не должны попадать в числовой массив строки');
+}
+{
+  // 7. ПЦТ можно задать по SKU: поле справочника, алиас импорта и приоритет строки.
+  assert(app.includes("{ k: 'ozon_limit_price', n: 'Предельная цена Ozon (ПЦТ), ₽'"), 'ПЦТ есть в справочнике полей');
+  assert(app.includes('ozon_limit_price: /^(?:(?:предельная|максимальная)'), 'заголовок «Предельная цена Ozon» распознаётся при импорте');
+  assert(app.includes("p.ozon_limit_price != null && p.ozon_limit_price !== '' ? p.ozon_limit_price : cfg.ozonLimitPrice"),
+    'ПЦТ строки важнее общей настройки');
+  // 8. ПЦТ ниже цены продажи — явное предупреждение, а не молчаливые 90 % в комиссию.
+  assert(app.includes('const limitBelowSale = limitPrice > 0 && effPrice > limitPrice + 0.005;'), 'признак «ПЦТ ниже цены»');
+  assert(app.includes('ВНИМАНИЕ: цена продажи выше ПЦТ'), 'предупреждение видно в детализации');
+}
+
 new vm.Script(app); // синтаксис клиентского скрипта
 const gas = html.match(/<script type="text\/plain" id="gas-backend">([\s\S]*?)<\/script>/)[1];
 new vm.Script(gas); // синтаксис GAS-бэкенда

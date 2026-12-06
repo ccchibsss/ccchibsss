@@ -13634,7 +13634,7 @@ const ROWH = 34, PAGE = 60;
 /* ================== ЕДИНЫЙ РЕЕСТР ЛИМИТОВ (без магических чисел) ==================
    Все пороги производительности/квот собраны здесь; меняются в одном месте. */
 /* v10.4: единая версия приложения (зеркало APP_VERSION в GAS-бэкенде) */
-const APP_VERSION = '12.9.200-default-export-set';
+const APP_VERSION = '12.9.201-commission-audit-fixes';
 const CONST = {
   WORKER_THRESHOLD: 20000,    // с этого размера filter/sort уходят в Web Worker
   GAS_SYNC_MAX: 20000,        // клиентский предел синхронизации в GAS (лимит 6 мин)
@@ -14214,6 +14214,10 @@ const STD = [
   { k: 'price', n: 'Цена', t: 'num', std: 1 },
   { k: 'cost', n: 'Себестоимость', t: 'num', std: 1 },
   { k: 'ozon_commission', n: 'Вознаграждение Ozon, %', t: 'num', std: 1 },
+  /* v12.9.201: с 01.12.2026 плата Ozon считается от предельной цены товара
+     (ПЦТ). ПЦТ задаётся в кабинете по каждому товару, поэтому её надо
+     принимать из файла и из карточки SKU, а не только общей настройкой. */
+  { k: 'ozon_limit_price', n: 'Предельная цена Ozon (ПЦТ), ₽', t: 'num', std: 1 },
   { k: 'ozon_logistics', n: 'Логистика Ozon, ₽/ед', t: 'num', std: 1 },
   { k: 'ozon_realfbs_delivery', n: 'Ozon realFBS доставка, ₽/ед', t: 'num', std: 1 },
   { k: 'ozon_failed_cost', n: 'Ozon невыкуп: все расходы, ₽/случай', t: 'num', std: 1 },
@@ -19003,6 +19007,7 @@ const FIELD_ALIAS = {
   warranty: /^(?:гарантия|гарантийн|warranty|guarantee)/i,
   country: /^(?:страна(?:[\s_-]*)(?:изготовитель|изготовления|производства|происхождения)|country[\s_-]*(?:of[\s_-]*)?origin|made[\s_-]*in|страна\s*$|country\s*$)/i,
   ozon_commission: /^(?:(?:комисси[яи]|вознаграждение)\s*(?:ozon|озон)\s*[, ]*%|(?:ozon|озон)\s*(?:комисси[яи]|вознаграждение)\s*[, ]*%|ozon[_ -]commission(?:[_ -]pct)?)$/i,
+  ozon_limit_price: /^(?:(?:предельная|максимальная)\s*(?:цена)\s*(?:ozon|озон)(?:\s*\((?:пцт|предельная цена товара)\))?(?:\s*,?\s*(?:₽|руб)(?:\/ед)?)?|(?:ozon|озон)\s*(?:предельная|максимальная)\s*цена|пцт(?:\s*(?:ozon|озон))?|ozon[_ -]limit[_ -]price(?:[_ -]rub)?)$/i,
   ozon_logistics: /^(?:логистика\s*(?:ozon|озон)\s*,?\s*(?:₽|руб)\/ед|ozon[_ -]logistics(?:[_ -]rub[_ -]per[_ -]unit)?)$/i,
   ozon_realfbs_delivery: /^(?:(?:ozon|озон)\s*realfbs\s*доставка\s*,?\s*(?:₽|руб)\/ед|доставка\s*(?:ozon|озон)\s*realfbs\s*,?\s*(?:₽|руб)\/ед|ozon[_ -]realfbs[_ -]delivery(?:[_ -]rub[_ -]per[_ -]unit)?)$/i,
   ozon_failed_cost: /^(?:ozon\s*невыкуп:\s*все\s*расходы,?\s*(?:₽|руб)\/случай|ozon[_ -]failed[_ -]cost)$/i,
@@ -19900,7 +19905,9 @@ function ozonDimensionReference(p) {
   return {rawLiters:raw, liters, billableKg:Math.max(0.1,fact,liters/5)};
 }
 /* Это только напоминание: календарная дата не отключает расчёты и не меняет
-   введённые пользователем тарифы. Новая формула Ozon в этой версии не реализована. */
+   введённые пользователем тарифы. Формула Ozon с 01.12.2026 реализована
+   (v12.9.199), но ПЦТ и ставку нужно сверить с кабинетом: без них расчёт
+   идёт по прежней плоской ставке. */
 function ozonTariffReminderAt() { return new Date(2026, 11, 1, 0, 0, 0, 0).getTime(); }
 function ozonTariffReminderDue(now) {
   return (now === undefined ? Date.now() : Number(now)) >= ozonTariffReminderAt();
@@ -20659,6 +20666,10 @@ function finalizeMarketplaceEco(eco, fixedTotal, solverOnly, invalidNoBuy) {
     acquiring: ecoMonth(eco.agencyFee, sales), paymentTransfer: ecoMonth(eco.paymentTransferRub, sales),
     lastMile: ecoMonth(eco.lastMileRub, sales), boost: ecoMonth(eco.adsRub, sales), cofin: ecoMonth(eco.cofinRub, sales),
     logistics: ecoMonth(eco.logisticsRub, sales), scDelivery: ecoMonth(eco.scDeliveryRub, sales),
+    /* v12.9.201: «доставка отправления до СЦ» — отдельная статья с 01.12.2026.
+       Раньше она входила только в юнит-вклад, а месячная прибыль её не видела:
+       при 7 ₽ и 100 продажах месяц оставался завышенным на 700 ₽. */
+    scSortDelivery: ecoMonth(eco.scSortDeliveryRub, sales),
     packaging: ecoMonth(eco.packRub, sales), processing: ecoMonth(num(eco.transitPackRub) + num(eco.processingRub), sales),
     storage: ecoMonth(eco.storageRub, sales), returns: ecoMonth(eco.returnsRub, sales),
     returnStorage: ecoMonth(eco.returnStorageRub, sales), penalties: ecoMonth(eco.penaltiesRub, sales),
@@ -20670,12 +20681,12 @@ function finalizeMarketplaceEco(eco, fixedTotal, solverOnly, invalidNoBuy) {
   const monthlyCosts = sales === 0 ? 0 : solverOnly
     ? ecoMonth(eco.commissionRub, sales) + ecoMonth(eco.specialFeeRub, sales) + ecoMonth(eco.agencyFee, sales) +
       ecoMonth(eco.paymentTransferRub, sales) + ecoMonth(eco.lastMileRub, sales) + ecoMonth(eco.adsRub, sales) + ecoMonth(eco.cofinRub, sales) +
-      ecoMonth(eco.logisticsRub, sales) + ecoMonth(eco.scDeliveryRub, sales) + ecoMonth(eco.packRub, sales) +
+      ecoMonth(eco.logisticsRub, sales) + ecoMonth(eco.scDeliveryRub, sales) + ecoMonth(eco.scSortDeliveryRub, sales) + ecoMonth(eco.packRub, sales) +
       ecoMonth(num(eco.transitPackRub) + num(eco.processingRub), sales) + ecoMonth(eco.storageRub, sales) + ecoMonth(eco.returnsRub, sales) +
       ecoMonth(eco.returnStorageRub, sales) + ecoMonth(eco.penaltiesRub, sales) + ecoMonth(eco.taxRub, sales) + ecoMonth(eco.listingRub, sales) +
       ecoMonth(eco.nonStdRub, sales) + ecoMonth(eco.lateShipRub, sales)
     : monthly.commission + monthly.specialFee + monthly.acquiring + monthly.paymentTransfer + monthly.lastMile +
-      monthly.boost + monthly.cofin + monthly.logistics + monthly.scDelivery + monthly.packaging + monthly.processing +
+      monthly.boost + monthly.cofin + monthly.logistics + monthly.scDelivery + monthly.scSortDelivery + monthly.packaging + monthly.processing +
       monthly.storage + monthly.returns + monthly.returnStorage + monthly.penalties + monthly.tax + monthly.listing +
       monthly.nonStd + monthly.lateShip;
   eco.revenue = round(Math.max(0, num(eco.effPrice)) * sales);
@@ -21142,15 +21153,25 @@ function calcMarketplacesEconomics(p, ov, meta) {
     const limitRaw = num(p.ozon_limit_price != null && p.ozon_limit_price !== '' ? p.ozon_limit_price : cfg.ozonLimitPrice);
     const limitPrice = limitRaw > 0 ? limitRaw : 0;
     const feeModifierPct = Math.max(0, keepZero(cfg.ozonFeeModifierPct, 0));
-    /* Сбор «Доставка отправления до СЦ»: отдельная услуга с 01.12.2026. */
-    const scSortDeliveryOn = String((cfg.ozonScDeliveryEnabled != null ? cfg.ozonScDeliveryEnabled : cfg.ozonScDeliveryOn) == null
-      ? '0' : (cfg.ozonScDeliveryEnabled != null ? cfg.ozonScDeliveryEnabled : cfg.ozonScDeliveryOn)) === '1';
+    /* Сбор «Доставка отправления до СЦ»: отдельная услуга с 01.12.2026.
+       v12.9.201: тариф привязан к весу отправления («до 3 кг плюс 1 ₽ за кг
+       свыше»), а не к объёмному весу: 1 кг при 60×40×40 см — это 7 ₽, а не
+       23,20 ₽. Так же считает Python-движок, поэтому контуры больше не
+       расходятся на крупногабаритном лёгком товаре.
+       Самоприёмка в СЦ и курьер — другие услуги: сбор до СЦ им не начисляется,
+       даже если переключатель включён (правило из docs/ozon-commission).
+       Флаг принимаем и строкой '1' (значение UI), и boolean true (старые
+       профили и облако) — молча выключать учтённый расход нельзя. */
+    const scFlagRaw = cfg.ozonScDeliveryEnabled != null ? cfg.ozonScDeliveryEnabled : cfg.ozonScDeliveryOn;
+    const scSortDeliveryOn = scFlagRaw === true || scFlagRaw === 1
+      || ['1', 'true', 'on', 'да', 'yes'].includes(String(scFlagRaw == null ? '' : scFlagRaw).trim().toLowerCase());
     const scBaseRub = Math.max(0, keepZero(cfg.ozonScDeliveryBaseRub, 7));
     const scPerKgRub = Math.max(0, keepZero(cfg.ozonScDeliveryPerKgRub, 1));
     const scMaxRub = Math.max(0, keepZero(cfg.ozonScDeliveryMaxRub, 39));
-    const scBillableKg = Math.max(0, num(bw.billable));
-    const scSortDeliveryRub = scSortDeliveryOn
-      ? round(Math.min(scMaxRub, scBaseRub + Math.max(0, scBillableKg - 3) * scPerKgRub), 2) : 0;
+    const scWeightKg = Math.max(0, num(p.weight));
+    const scAppliesToHandover = ozonFulfillment === 'FBS' && !['sc_self', 'courier'].includes(handoverMode);
+    const scSortDeliveryRub = scSortDeliveryOn && scAppliesToHandover
+      ? round(Math.min(scMaxRub, scBaseRub + Math.max(0, scWeightKg - 3) * scPerKgRub), 2) : 0;
 
   function evaluateOzon(effPrice, solverOnly) {
     /* v12.9.199: с 01.12.2026 плата за продажу считается от ПРЕДЕЛЬНОЙ цены с
@@ -21160,6 +21181,11 @@ function calcMarketplacesEconomics(p, ov, meta) {
     const commissionRub = limitPrice > 0
       ? ozonSaleFee(limitPrice, effPrice, commPct, feeModifierPct)
       : commissionFlatRub;
+    /* v12.9.201: ПЦТ — предельная цена товара в кабинете. Если она НИЖЕ цены
+       продажи, по формуле Кп < 0 и разницу забирает площадка: продавец получает
+       только ПЦТ, а не цену. Это законно, но требует явного предупреждения —
+       иначе продавец видит 90% цены в вознаграждении и считает это ошибкой. */
+    const limitBelowSale = limitPrice > 0 && effPrice > limitPrice + 0.005;
     /* Насколько формула расходится с прежней плоской оценкой. Показываем явно:
        расхождение доходит до всей суммы скидки, и «тихо исправить» его нельзя —
        иначе продавец не поймёт, почему прибыль изменилась после обновления. */
@@ -21175,6 +21201,7 @@ function calcMarketplacesEconomics(p, ov, meta) {
     const eco = {
       mp: 'OZON', name: 'Ozon', fulfillment: ozonFulfillment, isKgt, liters, effPrice, cost, sales, taxRegime,
       commissionPct: commPct, commissionRub, commissionFlatRub, commissionDeltaRub,
+      limitPrice, limitBelowSale, sellerProceedsRub: limitBelowSale ? limitPrice : effPrice,
       paymentTransferPct: transferPct, paymentTransferRub,
       acquiringPct: transferPct, acquiringRub: paymentTransferRub, agencyFee: 0,
       logisticsRub, middleMileRub, realFbsDeliveryRub: realFbsDelivery, dropoffRub: ozonFulfillment === 'FBS' ? processingRub : 0,
@@ -21198,7 +21225,7 @@ function calcMarketplacesEconomics(p, ov, meta) {
       routeSource, routeWeighted: round(routeWeighted, 2), routeLocalSharePct: round(localShare * 100, 1),
       details: () => ozonFulfillment === 'REALFBS'
         ? `Ozon realFBS: доставка продавца ${money(realFbsDelivery)} · возврат ${money(realFbsReturn)}${tariffIncomplete ? ' · НЕ ЗАДАНА ДОСТАВКА' : ''}`
-        : `Ozon ${ozonFulfillment}: маршрут ${money(middleMileRub)} (ручной тариф) · выдача ${money(lastMileRub)} · сдача ${money(scDeliveryRub)} (${handoverLabel})${nonStdRub > 0 ? ' · нестандарт ' + money(nonStdRub) + ' (' + nonStdPct + ' % ≤ ' + money(nonStdCap) + ')' : ''}${shipDiscountPp > 0 ? ' · скидка за отгрузку до слота ' + shipDiscountPp + ' п.п.' : ''}${lateShipRub > 0 ? ' · штраф за позднюю отгрузку ' + money(lateShipRub) : ''}${returnStorageRub > 0 ? ' · хранение возврата ' + money(returnStorageRub) : ''} · обработка ${money(processingRub)}${commissionUnconfirmed ? ' · ставка вознаграждения не подтверждена в кабинете' : ''}${limitPrice > 0 ? ` · плата от ПЦТ ${money(limitPrice)}${Math.abs(commissionDeltaRub) >= 0.5 ? ` (по формуле ${money(commissionRub)} вместо ${money(commissionFlatRub)} по ставке)` : ''}` : ' · ПЦТ не задана: плата от цены продажи'}${scSortDeliveryRub > 0 ? ' · до СЦ ' + money(scSortDeliveryRub) : ''}${tariffIncomplete ? ' · НЕ ЗАДАНА ЛОГИСТИКА ПО МАРШРУТУ' : ''}`
+        : `Ozon ${ozonFulfillment}: маршрут ${money(middleMileRub)} (ручной тариф) · выдача ${money(lastMileRub)} · сдача ${money(scDeliveryRub)} (${handoverLabel})${nonStdRub > 0 ? ' · нестандарт ' + money(nonStdRub) + ' (' + nonStdPct + ' % ≤ ' + money(nonStdCap) + ')' : ''}${shipDiscountPp > 0 ? ' · скидка за отгрузку до слота ' + shipDiscountPp + ' п.п.' : ''}${lateShipRub > 0 ? ' · штраф за позднюю отгрузку ' + money(lateShipRub) : ''}${returnStorageRub > 0 ? ' · хранение возврата ' + money(returnStorageRub) : ''} · обработка ${money(processingRub)}${commissionUnconfirmed ? ' · ставка вознаграждения не подтверждена в кабинете' : ''}${limitPrice > 0 ? ` · плата от ПЦТ ${money(limitPrice)}${Math.abs(commissionDeltaRub) >= 0.5 ? ` (по формуле ${money(commissionRub)} вместо ${money(commissionFlatRub)} по ставке)` : ''}` : ' · ПЦТ не задана: плата от цены продажи'}${limitBelowSale ? ' · ВНИМАНИЕ: цена продажи выше ПЦТ — разницу забирает площадка, продавец получает ' + money(limitPrice) : ''}${scSortDeliveryRub > 0 ? ' · до СЦ ' + money(scSortDeliveryRub) : ''}${tariffIncomplete ? ' · НЕ ЗАДАНА ЛОГИСТИКА ПО МАРШРУТУ' : ''}`
     };
     // Обработка FBS/FBO входит в logisticsRub; отдельное поле — только сбор realFBS.
     return finalizeMarketplaceEco(eco, fixedTotal, solverOnly, invalidByMp.OZON);
@@ -21477,6 +21504,9 @@ const ANOMALY_ECON_ZERO_FIELDS = [
 ];
 function clearAnomalyEconomics(p) {
   if (!p) return p;
+  /* v12.9.201: расчёт приостановлен по входным данным — цены модели
+     не найдены, ячейки таблицы/выгрузки остаются пустыми. */
+  p.priceInputsIncomplete = true;
   ANOMALY_ECON_ZERO_FIELDS.forEach(k => { p[k] = 0; });
   p.mp = null; p.bestMp = ''; p.bestMpName = ''; p.belowBeAny = false;
   p.breakEvenUnits = 0; p.repackNeeded = false; p.shipReady = false;
@@ -21486,6 +21516,7 @@ function clearAnomalyEconomics(p) {
   p.tariffQuoteReasons = 'SKU заблокирован обязательной проверкой габаритов';
   p._t = null; p.systemBlocked = true; p.status = skuStatus(p);
   p.recommendation = 'Аномальные габариты: исправьте значения или подтвердите вручную в разделе «Аномалии»';
+  markPriceUnavailable(p);
   return p;
 }
 
@@ -21493,6 +21524,9 @@ function clearAnomalyEconomics(p) {
 // denominator. Preserve all source fields and visibility; suppress economics and
 // do not let price automation queue a manufactured recommendation.
 function clearInvalidNoBuyEconomics(p) {
+  /* v12.9.201: расчёт приостановлен по входным данным — цены модели
+     не найдены, ячейки таблицы/выгрузки остаются пустыми. */
+  p.priceInputsIncomplete = true;
   ANOMALY_ECON_ZERO_FIELDS.forEach(k => { p[k] = 0; });
   p.mp = null; p.bestMp = ''; p.bestMpName = ''; p.belowBeAny = false;
   p.breakEvenUnits = 0; p.tariffMissing = true; p.tariffApproximate = true;
@@ -21501,6 +21535,7 @@ function clearInvalidNoBuyEconomics(p) {
   p.noBuyInconsistent = true; p.priceModelUnavailable = true; p.priceBreakEvenUnavailable = true; p.priceTargetUnavailable = true; p.systemBlocked = !hasShippingData(p); p._t = null;
   p.economicsDataQuality = 'ПРОВЕРИТЬ: невыкуп 100% — цена и прибыль на выкуп не определены';
   p.status = skuStatus(p); p.recommendation = 'Невыкуп 100%: проверьте число заказов и выкупов; расчёт цены приостановлен';
+  markPriceUnavailable(p);
   return p;
 }
 
@@ -21510,7 +21545,7 @@ const _ecoLayouts = new Map();
    Остальные (~40 на маркетплейс) не хранятся в памяти по каждому SKU. */
 const MP_ECO_KEEP = ['revenue','netProfit','cogs','commissionRub','acquiringRub','logisticsRub','lastMileRub',
   'returnsRub','middleMileRub','fboAssemblyRub','dropoffRub','commissionPct','netProfitUnit','margin',
-  'breakEvenPrice','tgtPrice','fulfillment','isKgt','liters','nonStdRub','handoverRub','lateShipRub','returnStorageRub','shipDiscountPp','nonStdByWeight','nonStdByCategory','nonStdFlag','commissionRateConfirmed','commissionUnderstated','commissionFloorPct','returnRateInvalid','inputUnavailable','tariffIncomplete','comparisonEligible','comparisonReasons','realFbsServiceRub','failedCaseCost','failedCostSource','storageDays'];
+  'breakEvenPrice','tgtPrice','fulfillment','isKgt','liters','nonStdRub','handoverRub','lateShipRub','returnStorageRub','shipDiscountPp','nonStdByWeight','nonStdByCategory','nonStdFlag','commissionRateConfirmed','commissionUnderstated','commissionFloorPct','returnRateInvalid','inputUnavailable','tariffIncomplete','comparisonEligible','comparisonReasons','realFbsServiceRub','failedCaseCost','failedCostSource','storageDays','limitPrice','limitBelowSale'];
 function buildEcoLayout(keys) {
   const proto = Object.create(null);
   keys.forEach((k,i) => Object.defineProperty(proto,k,{enumerable:true,get(){return this._v[i];}}));
@@ -21596,6 +21631,10 @@ function clearMissingLogisticsEconomics(p) {
 }
 
 function clearMissingTariffEconomics(p, reason) {
+  if (!p) return p;
+  /* v12.9.201: расчёт приостановлен по входным данным — цены модели
+     не найдены, ячейки таблицы/выгрузки остаются пустыми. */
+  p.priceInputsIncomplete = true;
   const keep = ['volWeight','billableWeight','bestMpProfit','bestMpMargin','profitDiff','profitWB','marginWB','beWB','tgtWB',
     'profitOzon','marginOzon','beOzon','tgtOzon','profitYM','marginYM','beYM','tgtYM','profitMM','marginMM','beMM','tgtMM',
     'profitAvito','marginAvito','beAvito','tgtAvito'];
@@ -21604,7 +21643,7 @@ function clearMissingTariffEconomics(p, reason) {
   p.breakEvenUnits=0; p.noBuyInconsistent=false; p.missingTariffBlocked=reason;
   p.tariffMissing=true; p.tariffApproximate=true; p.tariffStale=true; p.tariffQuality='нет расчёта';
   p.tariffIncomplete=true; p.tariffQuoteReasons=reason; p.priceModelUnavailable=true;
-  p.priceBreakEvenUnavailable=true; p.priceTargetUnavailable=true; p.systemBlocked=!hasShippingData(p); p._t=null;
+  markPriceUnavailable(p); p.systemBlocked=!hasShippingData(p); p._t=null;
   p.economicsDataQuality='ПРОВЕРИТЬ: '+reason; p.recommendation='Расчёт цены приостановлен: '+reason; p.status=skuStatus(p);
   return p;
 }
@@ -21644,7 +21683,8 @@ function computeEconomics(p, ov) {
   }
 }
 function computeEconomicsInner(p, ov) {
-  if (p) { p.missingTariffBlocked = ''; p.priceInputsIncomplete=false; p.priceInputsReason=''; p.marketComparisonIncomplete=false; p.marketComparisonReasons=''; }
+  if (p) { p.missingTariffBlocked = ''; p.priceInputsIncomplete=false; p.priceInputsReason='';
+           p.marketComparisonIncomplete=false; p.marketComparisonReasons=''; p.modelReviewRequired=false; }
   if (p && p.dimensionAnomalyBlocked) return clearAnomalyEconomics(p);
   if (commonFulfillment() === 'SELECT_MODE') return clearUnsupportedFulfillmentEconomics(p);
   p.modelReviewRequired = false;
@@ -21699,6 +21739,11 @@ function computeEconomicsInner(p, ov) {
   /* Признак «вознаграждение посчитано по формуле 01.12.2026»: нужен и в UI,
      и в выгрузке, чтобы расхождение с прежней оценкой не было молчаливым. */
   p.ozonFeeFormula = p.limitPrice > 0 ? 'да' : 'нет';
+  p.limitBelowSale = !!selectedEco.limitBelowSale;
+  /* v12.9.201: месячная налоговая база считает сбор до СЦ, а юнит-налог —
+     только если сбор попал в список расходов taxFor. Держим оба контура
+     согласованными: иначе mNetProfit расходится с netProfit × продажи. */
+  p.mTax = num(selectedEco.taxRub);
   p.processing = round(unit('transitPackRub') + unit('processingRub'), 2);
   p.returns = unit('returnsRub'); p.returnStorage = unit('returnStorageRub');
   p.penalties = unit('penaltiesRub'); p.boost = unit('adsRub');
@@ -21709,6 +21754,24 @@ function computeEconomicsInner(p, ov) {
   p.margin = p.revenue > 0 ? round(p.netProfit / p.revenue * 100, 1) : 0;
   p.roi = p.cogs > 0 ? round(p.netProfit / p.cogs * 100, 1) : 0;
   p.breakEvenPrice = selectedEco.breakEvenPrice; p.tgtPrice = selectedEco.tgtPrice;
+  /* v12.9.201: решатель возвращает CAP (10 000 000), когда цель по марже
+     недостижима. Это не цена: при заданной ПЦТ комиссия почти не растёт с
+     ценой, и «рекомендованная цена 10 000 000 ₽» уходила в XLSX (в CSV её
+     скрывал src, у живой формулы подстановки не было). Помечаем такие
+     значения явно: таблица, CSV и XLSX показывают «не найдена», а не число. */
+  /* Значение остаётся числом: в числовом массиве строки (CALC_NUM_FIELDS)
+     null/qNaN сломали бы сеттер. Признак «не найдена» — отдельное поле. */
+  PRICE_CAP_FIELDS.forEach(k => {
+    const unavailable = num(p[k]) >= PRICE_CAP;
+    p[k] = unavailable ? 0 : num(p[k]);
+    p[k + 'Unavailable'] = unavailable;
+  });
+  p.breakEvenPriceUnavailable = p.beOzonUnavailable || (num(p.breakEvenPrice) >= PRICE_CAP);
+  p.tgtPriceUnavailable = p.tgtOzonUnavailable || (num(p.tgtPrice) >= PRICE_CAP);
+  p.priceBreakEvenUnavailable = p.priceBreakEvenUnavailable || p.breakEvenPriceUnavailable;
+  p.priceTargetUnavailable = p.priceTargetUnavailable || p.tgtPriceUnavailable;
+  if (num(p.breakEvenPrice) >= PRICE_CAP) p.breakEvenPrice = 0;
+  if (num(p.tgtPrice) >= PRICE_CAP) p.tgtPrice = 0;
   p.costPerUnit = selectedEco.totalCostPerUnit; p.contribution = selectedEco.contribution;
   p.perUnitNet = selectedEco.netProfitUnit;
 
@@ -21807,8 +21870,10 @@ function computeEconomicsInner(p, ov) {
     excluded: !!p.excluded, systemBlocked: !hasShippingData(p), _t: shareTariff(t)
   });
   const solverCap = 10000000;
-  p.priceBreakEvenUnavailable = num(p.breakEvenPrice) >= solverCap;
-  p.priceTargetUnavailable = num(p.tgtPrice) >= solverCap;
+  /* v12.9.201: не перезаписываем признак, выставленный выше (CAP решателя
+     нормализован к 0, поэтому сравнение с потолком дало бы false). */
+  p.priceBreakEvenUnavailable = p.priceBreakEvenUnavailable || num(p.breakEvenPrice) >= solverCap;
+  p.priceTargetUnavailable = p.priceTargetUnavailable || num(p.tgtPrice) >= solverCap;
   p.priceModelUnavailable = p.priceBreakEvenUnavailable ||
     (String(cfg.priceBase || '') === 'target' && p.priceTargetUnavailable);
   const inputReasons=[];
@@ -21816,6 +21881,15 @@ function computeEconomicsInner(p, ov) {
   if (selectedEco.mp==='OZON' && selectedEco.commissionRateConfirmed===false) inputReasons.push('ставка Ozon не подтверждена');
   p.priceInputsIncomplete=inputReasons.length>0; p.profitEstimate = p.priceInputsIncomplete;
   p.priceInputsReason=shareEcoText(inputReasons.join('; '));
+  /* v12.9.201: CAP решателя нормализован к 0 в computeEconomicsInner, поэтому
+     повторное сравнение с потолком выше ничего не найдёт — переносим признак
+     с полей площадки на общие поля цены модели (не расширяя условие
+     priceModelUnavailable: цель влияет на него только при базе «tgt»). */
+  p.breakEvenPriceUnavailable = p.breakEvenPriceUnavailable || !!p.beOzonUnavailable;
+  p.tgtPriceUnavailable = p.tgtPriceUnavailable || !!p.tgtOzonUnavailable;
+  p.priceBreakEvenUnavailable = p.priceBreakEvenUnavailable || p.breakEvenPriceUnavailable;
+  p.priceTargetUnavailable = p.priceTargetUnavailable || p.tgtPriceUnavailable;
+  if (p.priceBreakEvenUnavailable) p.priceModelUnavailable = true;
   if (p.priceModelUnavailable || p.priceInputsIncomplete) { p.priceToSet = 0; p.markupRaisedToBe = 0; }
   p.status = skuStatus(p); p.priceForApi = (p.priceModelUnavailable || p.priceInputsIncomplete) ? 0 : calcApiPrice(p);
   p.recommendation = p.priceModelUnavailable ? 'Цена не найдена в диапазоне модели: проверьте расходы и целевую маржу' : recommend(p);
@@ -22451,7 +22525,7 @@ function internLoadedRows(rows) {
    на строку, а чтение/запись `p.profitWB` работают через прототип — код выше
    и весь интерфейс менять не требуется. Незаполненное поле по-прежнему
    возвращает undefined, строки/флаги хранятся как раньше. */
-const CALC_NUM_FIELDS = ["nonStd", "lateShip", "uNonStd", "uLateShip", "uReturnStorage", "costMult", "markupRaisedToBe", "costUnit", "markupPct", "mult", "multUsed", "priceByMarkup", "priceToSet", "stockValueMult", "acqPct", "acquiring", "agencyFeePerSku", "airCost", "beAvito", "beMM", "beOzon", "beWB", "beYM", "belowBeAny", "bestMpMargin", "bestMpProfit", "billableWeight", "boost", "boostPct", "breakEvenPrice", "breakEvenUnits", "cheapFbsAmount", "cheapFbsApplied", "cheapFbsBaseRate", "cheapFbsRate", "cheapFbsReason", "cheapFbsTotal", "cheapFbsVolumeRounded", "cofin", "cofinPct", "cogs", "commPct", "commission", "contribution", "costPerUnit", "days", "daysCover", "deficit", "effPrice", "excluded", "fcProfit", "fcRevenue", "fcSales", "fixedTotal", "fixedTotalRaw", "lastMile", "lastMileP", "lgKg", "listing", "listingUnit", "logistics", "margin", "marginAvito", "marginMM", "marginOzon", "marginWB", "marginYM", "markupMargin", "markupProfit", "netProfit", "noBuyRateSource", "originalArticle", "packaging", "paymentTransfer", "penalties", "perUnitNet", "prUnit", "priceForApi", "processing", "processingKnown", "profitAvito", "profitDiff", "profitMM", "profitOzon", "profitWB", "profitYM", "repackNeeded", "returnFixed", "returnLogK", "returnPct", "returnPerKg", "returnStorage", "returnStorageDays", "returnStoragePerDay", "returns", "revenue", "roi", "scDelivery", "shipReady", "slaPenaltyPerUnit", "specialFee", "stL", "stockValue", "storage", "systemBlocked", "tariffApproximate", "tariffCommissionPct", "tariffEffectiveDate", "tariffIncomplete", "tariffLastMileP", "tariffMissing", "tariffQuoteAgeDays", "tariffStale", "tax", "taxPct", "tgtAvito", "tgtMM", "tgtOzon", "tgtPrice", "tgtWB", "tgtYM", "commissionFlat", "commissionDelta", "limitPrice", "feeModPct", "scSortDelivery", "uAgency", "uLog", "uLogRaw", "uMile", "uMileRaw", "uOut", "uPack", "uPackRaw", "uPenalty", "uPlacement", "uRet", "uRetRaw", "uSc", "uSpecial", "uStorage", "uTax", "uTransfer", "uTransitPack", "uTransitPackRaw", "volPenalty", "volWeight", "volume"];
+const CALC_NUM_FIELDS = ["nonStd", "lateShip", "uNonStd", "uLateShip", "uReturnStorage", "costMult", "markupRaisedToBe", "costUnit", "markupPct", "mult", "multUsed", "priceByMarkup", "priceToSet", "stockValueMult", "acqPct", "acquiring", "agencyFeePerSku", "airCost", "belowBeAny", "bestMpMargin", "bestMpProfit", "billableWeight", "boost", "boostPct", "breakEvenPrice", "breakEvenUnits", "cheapFbsAmount", "cheapFbsApplied", "cheapFbsBaseRate", "cheapFbsRate", "cheapFbsReason", "cheapFbsTotal", "cheapFbsVolumeRounded", "cofin", "cofinPct", "cogs", "commPct", "commission", "contribution", "costPerUnit", "days", "daysCover", "deficit", "effPrice", "excluded", "fcProfit", "fcRevenue", "fcSales", "fixedTotal", "fixedTotalRaw", "lastMile", "lastMileP", "lgKg", "listing", "listingUnit", "logistics", "margin", "marginAvito", "marginMM", "marginOzon", "marginWB", "marginYM", "markupMargin", "markupProfit", "netProfit", "noBuyRateSource", "originalArticle", "packaging", "paymentTransfer", "penalties", "perUnitNet", "prUnit", "priceForApi", "processing", "processingKnown", "profitAvito", "profitDiff", "profitMM", "profitOzon", "profitWB", "profitYM", "repackNeeded", "returnFixed", "returnLogK", "returnPct", "returnPerKg", "returnStorage", "returnStorageDays", "returnStoragePerDay", "returns", "revenue", "roi", "scDelivery", "shipReady", "slaPenaltyPerUnit", "specialFee", "stL", "stockValue", "storage", "systemBlocked", "tariffApproximate", "tariffCommissionPct", "tariffEffectiveDate", "tariffIncomplete", "tariffLastMileP", "tariffMissing", "tariffQuoteAgeDays", "tariffStale", "tax", "taxPct", "tgtPrice", "commissionFlat", "commissionDelta", "limitPrice", "feeModPct", "scSortDelivery", "uAgency", "uLog", "uLogRaw", "uMile", "uMileRaw", "uOut", "uPack", "uPackRaw", "uPenalty", "uPlacement", "uRet", "uRetRaw", "uSc", "uSpecial", "uStorage", "uTax", "uTransfer", "uTransitPack", "uTransitPackRaw", "volPenalty", "volWeight", "volume"];
 const CALC_IDX = Object.create(null);
 CALC_NUM_FIELDS.forEach((k, i) => { CALC_IDX[k] = i; });
 const CALC_N = CALC_NUM_FIELDS.length;
@@ -22555,6 +22629,20 @@ function setRowNum(p, key, v) {
 }
 
 /* Поля площадок в порядке profit · margin · be · tgt. */
+/* v12.9.201: значения решателя, равные CAP, означают «цена не найдена».
+   Поля перечислены явно, чтобы таблица и обе выгрузки читали один признак. */
+const PRICE_CAP = 10000000;
+const PRICE_CAP_FIELDS = ['beWB','tgtWB','beOzon','tgtOzon','beYM','tgtYM','beMM','tgtMM','beAvito','tgtAvito'];
+/* Единый признак «цена не найдена» для всех сценариев блокировки расчёта:
+   решатель упёрся в CAP либо расчёт приостановлен (аномалия, отсутствие
+   тарифа, невыкуп 100%). Таблица, CSV и XLSX читают только этот признак. */
+function markPriceUnavailable(p) {
+  if (!p) return p;
+  PRICE_CAP_FIELDS.forEach(k => { p[k + 'Unavailable'] = true; });
+  p.breakEvenPriceUnavailable = true; p.tgtPriceUnavailable = true;
+  p.priceBreakEvenUnavailable = true; p.priceTargetUnavailable = true;
+  return p;
+}
 const FLAT_MP = {
   WB: ['profitWB', 'marginWB', 'beWB', 'tgtWB'],
   Ozon: ['profitOzon', 'marginOzon', 'beOzon', 'tgtOzon'],
@@ -23313,7 +23401,11 @@ const Table = {
           }
           if (['beWB','beOzon','beYM','beMM','beAvito','tgtWB','tgtOzon','tgtYM','tgtMM','tgtAvito'].includes(c.k)) {
             const which=({beWB:'WB',beOzon:'OZON',beYM:'YM',beMM:'MM',beAvito:'AVITO',tgtWB:'WB',tgtOzon:'OZON',tgtYM:'YM',tgtMM:'MM',tgtAvito:'AVITO'})[c.k], e=p.mp&&p.mp[which], nv=num(p[c.k]);
-            const shown=!e||e.inputUnavailable||e.returnRateInvalid?'нет расчёта':(nv>=10000000?'не найдена':money(nv));
+            /* v12.9.201: «цена не найдена» определяется явным признаком строки,
+               а не сравнением с потолком решателя: значение нормализовано к 0
+               один раз, в computeEconomics. */
+            const shown=!e||e.inputUnavailable||e.returnRateInvalid?'нет расчёта'
+              :(p[c.k+'Unavailable']||nv>=10000000?'не найдена':money(nv));
             return `<div class="${cls}" style="${st};font-family:JetBrains Mono">${shown}</div>`;
           }
           if (c.k === 'cheapFbsApplied') v = p.cheapFbsApplied ? '42% · да' : 'нет';
@@ -40327,7 +40419,7 @@ const OzonExport = {
           if (eco && !eco.inputUnavailable && !eco.tariffIncomplete && eco.commissionRateConfirmed !== false && Number.isFinite(target) && target > 0 && target < 10000000 && !eco.returnRateInvalid) {
             price = target;
             priceModelNote = 'Цена Ozon — ориентир модели; после изменения цены проверьте комиссию, маршрут, все расходы и налоги' +
-              (ozonTariffReminderDue() ? '; с 01.12.2026 сверьте новые тарифы Ozon: новая формула в этой версии не реализована' : '');
+              (ozonTariffReminderDue() ? '; с 01.12.2026 сверьте ПЦТ и ставку Ozon: без ПЦТ расчёт идёт по прежней плоской ставке' : '');
           } else priceModelError = (eco && (eco.inputUnavailable || eco.tariffIncomplete || eco.commissionRateConfirmed === false)) ? 'Не рассчитана цена Ozon: тариф или условия доставки не подтверждены' : 'Цена Ozon для целевой маржи не найдена в диапазоне модели';
         } catch (e) { priceModelError = 'Не удалось рассчитать цену Ozon: проверьте исходные данные'; }
       }
@@ -42515,6 +42607,7 @@ const Products = {
         </div>
         <div class="grid4" style="gap:7px;margin-top:7px">${fld('price', 'Цена, ₽', 'number')}${fld('cost', 'Себест., ₽', 'number')}${fld('stock', 'Остаток', 'number')}${fld('minStock', 'Мин. остаток', 'number')}</div>
         <div class="grid3" style="gap:7px;margin-top:7px">${fld('ozon_commission', 'Ставка Ozon для SKU, %', 'number')}${fld('ozon_logistics', 'Маршрут Ozon для SKU, ₽/ед', 'number')}${fld('ozon_realfbs_delivery', 'Доставка Ozon realFBS для SKU, ₽/ед', 'number')}</div>
+    <div class="grid3" style="gap:7px;margin-top:7px">${fld('ozon_limit_price', 'Предельная цена Ozon (ПЦТ) для SKU, ₽', 'number')}</div>
         <div class="grid3" style="gap:7px;margin-top:7px">${fld('ozon_failed_cost', 'Невыкуп Ozon: все расходы, ₽/случай', 'number')}${fld('noBuyPct', 'Невыкуп от всех заказов, %', 'number')}</div>
         <div class="hint" style="margin-top:4px">Пустое поле использует общую настройку; значение для SKU имеет приоритет. Комиссию после ввода необходимо сверить с кабинетом.</div>
         <div class="grid4" style="gap:7px;margin-top:7px">${fld('sales', 'Выкупленные продажи/мес', 'number')}${fld('weight', 'Вес в упаковке, кг', 'number')}${fld('length', dimFieldLabel('Д'), 'number')}${fld('width', dimFieldLabel('Ш'), 'number')}</div>
@@ -46688,22 +46781,22 @@ function exportCatalog() {
     { g: 'calc', k: 'bestMp', n: 'Лучший маркетплейс', w: 18, src: p => p.bestMpName || p.bestMp || '—' },
     { g: 'calc', k: 'profitWB', n: 'ЧП WB, ₽/ед.', w: 16, f: '#,##0', src: p => p.profitWB },
     { g: 'calc', k: 'marginWB', n: 'Маржа WB, %', w: 12, f: '0.0', src: p => p.marginWB },
-    { g: 'calc', k: 'beWB', n: 'Безубыток WB, ₽', w: 14, f: '#,##0', src: p => p.noBuyInconsistent || num(p.beWB) >= 10000000 ? '' : p.beWB },
-    { g: 'calc', k: 'tgtWB', n: 'Реком. цена WB, ₽', w: 16, f: '#,##0', src: p => p.noBuyInconsistent || num(p.tgtWB) >= 10000000 ? '' : p.tgtWB },
+    { g: 'calc', k: 'beWB', n: 'Безубыток WB, ₽', w: 14, f: '#,##0', src: p => p.noBuyInconsistent || p.beWBUnavailable ? '' : p.beWB },
+    { g: 'calc', k: 'tgtWB', n: 'Реком. цена WB, ₽', w: 16, f: '#,##0', src: p => p.noBuyInconsistent || p.tgtWBUnavailable ? '' : p.tgtWB },
     { g: 'calc', optIn: 1, k: 'profitOzon', n: 'ЧП Ozon, ₽', w: 16, f: '#,##0', src: p => p.profitOzon },
     { g: 'calc', k: 'marginOzon', n: 'Маржа Ozon, %', w: 12, f: '0.0', src: p => p.marginOzon },
-    { g: 'calc', k: 'beOzon', n: 'Безубыток Ozon, ₽', w: 14, f: '#,##0', src: p => p.noBuyInconsistent || num(p.beOzon) >= 10000000 ? '' : p.beOzon },
-    { g: 'calc', k: 'tgtOzon', n: 'Реком. цена Ozon, ₽', w: 16, f: '#,##0', src: p => p.noBuyInconsistent || num(p.tgtOzon) >= 10000000 ? '' : p.tgtOzon },
+    { g: 'calc', k: 'beOzon', n: 'Безубыток Ozon, ₽', w: 14, f: '#,##0', src: p => p.noBuyInconsistent || p.beOzonUnavailable ? '' : p.beOzon },
+    { g: 'calc', k: 'tgtOzon', n: 'Реком. цена Ozon, ₽', w: 16, f: '#,##0', src: p => p.noBuyInconsistent || p.tgtOzonUnavailable ? '' : p.tgtOzon },
     { g: 'calc', k: 'profitYM', n: 'ЧП Я.Маркет, ₽/ед.', w: 16, f: '#,##0', src: p => p.profitYM },
     { g: 'calc', k: 'marginYM', n: 'Маржа ЯМ, %', w: 12, f: '0.0', src: p => p.marginYM },
-    { g: 'calc', k: 'beYM', n: 'Безубыток ЯМ, ₽', w: 14, f: '#,##0', src: p => p.noBuyInconsistent || num(p.beYM) >= 10000000 ? '' : p.beYM },
-    { g: 'calc', k: 'tgtYM', n: 'Реком. цена ЯМ, ₽', w: 16, f: '#,##0', src: p => p.noBuyInconsistent || num(p.tgtYM) >= 10000000 ? '' : p.tgtYM },
+    { g: 'calc', k: 'beYM', n: 'Безубыток ЯМ, ₽', w: 14, f: '#,##0', src: p => p.noBuyInconsistent || p.beYMUnavailable ? '' : p.beYM },
+    { g: 'calc', k: 'tgtYM', n: 'Реком. цена ЯМ, ₽', w: 16, f: '#,##0', src: p => p.noBuyInconsistent || p.tgtYMUnavailable ? '' : p.tgtYM },
     { g: 'calc', k: 'profitMM', n: 'ЧП Мегамаркет, ₽/ед.', w: 16, f: '#,##0', src: p => p.profitMM },
     { g: 'calc', k: 'marginMM', n: 'Маржа ММ, %', w: 12, f: '0.0', src: p => p.marginMM },
     { g: 'calc', k: 'profitAvito', n: 'ЧП Авито, ₽', w: 16, f: '#,##0', src: p => p.profitAvito },
     { g: 'calc', k: 'marginAvito', n: 'Маржа Авито, %', w: 12, f: '0.0', src: p => p.marginAvito },
-    { g: 'calc', k: 'beAvito', n: 'Безубыток Авито, ₽', w: 14, f: '#,##0', src: p => p.noBuyInconsistent || num(p.beAvito) >= 10000000 ? '' : p.beAvito },
-    { g: 'calc', k: 'tgtAvito', n: 'Реком. цена Авито, ₽', w: 16, f: '#,##0', src: p => p.noBuyInconsistent || num(p.tgtAvito) >= 10000000 ? '' : p.tgtAvito },
+    { g: 'calc', k: 'beAvito', n: 'Безубыток Авито, ₽', w: 14, f: '#,##0', src: p => p.noBuyInconsistent || p.beAvitoUnavailable ? '' : p.beAvito },
+    { g: 'calc', k: 'tgtAvito', n: 'Реком. цена Авито, ₽', w: 16, f: '#,##0', src: p => p.noBuyInconsistent || p.tgtAvitoUnavailable ? '' : p.tgtAvito },
     { g: 'calc', k: 'profitDiff', n: 'Разброс ЧП МП, ₽/ед.', w: 16, f: '#,##0', src: p => p.profitDiff || 0 },
     { g: 'calc', k: 'commWB', n: 'Комиссия WB, %', w: 13, f: '0.0', src: p => p.mp?.WB?.commissionPct ?? S.settings.wbCommissionPct ?? 15 },
     { g: 'calc', k: 'logWB', n: 'Логистика WB, ₽', w: 14, f: '#,##0.00', src: p => p.mp?.WB?.logisticsRub ?? 0 },
@@ -46800,6 +46893,7 @@ function exportCatalog() {
     { g: 'in', k: 'limitPrice', n: 'Предельная цена (ПЦТ), ₽', w: 21, f: '#,##0.00', src: p => p.limitPrice },
     { g: 'in', k: 'feeModPct', n: 'Модификатор ставки, %', w: 20, f: '0.0', src: p => p.feeModPct },
     { g: 'in', k: 'ozonFeeFormula', n: 'Вознаграждение по формуле с 01.12', w: 26, src: p => p.ozonFeeFormula },
+    { g: 'in', k: 'limitBelowSale', n: 'ПЦТ ниже цены продажи', w: 22, src: p => p.limitBelowSale ? 'да · разницу забирает площадка' : (p.limitPrice > 0 ? 'нет' : '—') },
     { g: 'calc', k: 'scSortDelivery', n: 'Доставка отправления до СЦ, ₽/ед', w: 26, f: '#,##0.00', src: p => p.scSortDelivery },
     /* v12.9.199: видно, сколько дала бы плоская ставка и на сколько формула
        с 01.12.2026 отличается от неё. Знак «−» — площадка взяла меньше. */
@@ -46865,9 +46959,13 @@ function exportCatalog() {
     { g: 'calc', k: 'revenue', n: 'Цена, ₽/ед.', w: 14, f: '#,##0.00', xl: (R, r) => `=ROUND(${r.effPrice}${R},2)` },
     { g: 'calc', k: 'cogs', n: 'Себестоимость, ₽/ед.', w: 17, f: '#,##0.00', xl: (R, r) => `=ROUND(${r.costMult}${R},2)` },
     { g: 'calc', k: 'commission', n: 'Размещение, ₽/ед.', w: 15, f: '#,##0.00', xl: (R, r) =>
-      /* v12.9.199: с 01.12.2026 плата = max(ПЦТ×(ставка−Км)×1%; ПЦТ×(ставка−Км−Кп)),
-         Кп = (ПЦТ − цена продажи)/ПЦТ. Без ПЦТ формула вырождается в ставка×цена. */
-      `=IF(${r.limitPrice}${R}>0,ROUND(MAX(${r.limitPrice}${R}*(${r.commPct}${R}-${r.feeModPct}${R})/100,${r.limitPrice}${R}*(${r.commPct}${R}-${r.feeModPct}${R}-(${r.limitPrice}${R}-${r.effPrice}${R})/${r.limitPrice}${R}*100)/100),2),ROUND(ROUND(${r.effPrice}${R}*${r.commPct}${R}/100,2),2))` },
+      /* v12.9.201: плата = max(ПЦТ×(ставка−Км)×1%; ПЦТ×(ставка−Км−Кп)),
+         Кп = (ПЦТ − цена продажи)/ПЦТ. Без ПЦТ формула вырождается в ставка×цена.
+         Множитель 0.01 у нижней границы обязателен: без него первое слагаемое
+         MAX — это полная плата от ПЦТ (2080 ₽ вместо 80 ₽ в примере Ozon), и
+         Excel показывал завышение в 100 раз на каждой строке. Урок держит
+         tests/ozon-commission-formula-client.js (значения формулы Excel). */
+      `=IF(${r.limitPrice}${R}>0,ROUND(MAX(${r.limitPrice}${R}*(${r.commPct}${R}-${r.feeModPct}${R})/100*0.01,${r.limitPrice}${R}*(${r.commPct}${R}-${r.feeModPct}${R}-(${r.limitPrice}${R}-${r.effPrice}${R})/${r.limitPrice}${R}*100)/100),2),ROUND(ROUND(${r.effPrice}${R}*${r.commPct}${R}/100,2),2))` },
     { g: 'calc', k: 'specialFee', n: 'Спецтариф FBS, ₽/ед.', w: 16, f: '#,##0.00', xl: (R, r) => `=IF(${r.cheapFbsFlag}${R}="да",ROUND(ROUND(${r.effPrice}${R}*${r.cheapFbsRate}${R}/100,2),2),0)` },
     { g: 'calc', k: 'acquiring', n: 'Приём платежа, ₽/ед.', w: 16, f: '#,##0.00', xl: (R, r) => `=ROUND(${r.agencyFeePerSku}${R},2)` },
     { g: 'calc', k: 'paymentTransfer', n: 'Перевод выплаты, ₽/ед.', w: 16, f: '#,##0.00', xl: (R, r) => `=ROUND(ROUND(${r.effPrice}${R}*${r.acqPct}${R}/100,2),2)` },
@@ -46992,6 +47090,10 @@ function mpTag() {
 function exportCellUnavailable(p, field, group) {
   if (!p || !field) return false;
   const g = group || 'calc';
+  /* v12.9.201: решатель возвращает CAP (10 000 000), если цель по марже
+     недостижима. Такая ячейка не число, а «цена не найдена»: пишем пусто,
+     иначе в XLSX уходило 10 000 000. Признак ставит computeEconomics. */
+  if (p[field + 'Unavailable']) return true;
   return !!((p.modelReviewRequired && g === 'calc')
     || ((p.noBuyInconsistent || p.modelReviewRequired) && INVALID_ECON_EXPORT_FIELDS.has(field))
     || marketplaceResultUnavailable(p, field)
@@ -48475,7 +48577,7 @@ const Exp = {
         R++;
       });
       if (ozonTariffReminderDue() && Exp.activeMps().has('OZON')) {
-        R++; add(R, [['Ozon с 01.12.2026'], ['Сверьте новые тарифы: формула Ozon в этой версии не обновлена; расчёт ориентировочный.']]);
+        R++; add(R, [['Ozon с 01.12.2026'], ['Сверьте ПЦТ и ставку в кабинете: без ПЦТ вознаграждение считается по прежней плоской ставке.']]);
       }
     }, { filter: false, cf: lastRow => lastRow >= 4 ? [
       smallTextCF('B3:B3', 'СИМУЛЯЦИЯ', softAmber), smallTextCF('B3:B3', 'API', softGreen),
@@ -53150,8 +53252,13 @@ function ozonSaleFee(limitPrice, unitPrice, ratePct, modifierPct) {
   const mod = Math.max(0, Math.min(100, num(modifierPct))) / 100;
   const sale = Math.max(0, num(unitPrice));
   const discountShare = (limit - sale) / limit;      // Кп, может быть отрицательной
-  const floorFee = limit * (rate - mod) * OZON_MIN_FEE_SHARE;
-  const fee = limit * (rate - mod - discountShare);
+  /* v12.9.201: модификатор не может съесть ставку целиком. При ставке 5% и
+     модификаторе 10% формула давала отрицательную комиссию — площадка
+     «доплачивает» продавцу, чего не бывает. Ставку после модификатора держим
+     в [0, ставка]: она не растёт и не уходит в минус. */
+  const effRate = Math.min(rate, Math.max(0, rate - mod));
+  const floorFee = limit * effRate * OZON_MIN_FEE_SHARE;
+  const fee = limit * (effRate - discountShare);
   return round(Math.max(floorFee, fee), 2);
 }
 /* Что остаётся продавцу после вознаграждения. Покупатель всегда платит цену
@@ -53740,7 +53847,7 @@ const OzonAdvisor = {
       ${f(scheme==='REALFBS'?'Доставка продавца realFBS':'Маршрутная логистика',num(route)>0?cash(num(route)):'не задана / 0',routeSource)}
       ${f('Невыкуп в модели',fmt(noBuy.rate,1)+' %',noBuy.source + (noBuy.source === 'Тарифный источник' ? ' · проверьте применимость к Ozon' : ''))}</div>
       ${n.length ? `<p class="oz-ad-subtle"><b style="color:#ffd180">Проверить:</b> ${esc(n.join(' · '))}.</p>` : '<p class="oz-ad-subtle">Минимум полей введён; происхождение, актуальность и прочие расходы всё равно нужно сверить.</p>'}
-      ${ozonTariffReminderDue() ? '<div class="oz-ad-notice"><b>С 01.12.2026 проверьте новые тарифы Ozon.</b> Расчёт доступен по введённым значениям; новая формула в этой версии не реализована.</div>' : ''}
+      ${ozonTariffReminderDue() ? '<div class="oz-ad-notice"><b>С 01.12.2026 вознаграждение Ozon считается от предельной цены (ПЦТ).</b> Укажите ПЦТ в настройках или в карточке SKU: без неё плата считается по прежней плоской ставке от цены продажи.</div>' : ''}
       ${economics}<div class="oz-ad-actions" style="margin-top:10px"><button type="button" class="btn sm pri" data-ad-action="product">Открыть карточку и заполнить</button>
       <button type="button" class="btn sm gh" data-ad-action="sku-confirm" ${ozonRateValid(p,c) ? '' : 'disabled'}>Сверить ставку этого SKU…</button>
       ${p.dimensionAnomalyBlocked ? '<button type="button" class="btn sm gh" data-ad-action="anomaly">Проверить аномалию</button>' : ''}</div>`;

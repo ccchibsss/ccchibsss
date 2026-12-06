@@ -1417,7 +1417,9 @@ PERCENT_FIELDS={'paymentTransfer':'acqPct','boost':'boostPct','cofin':'cofinPct'
 # цены (ПЦТ), а не процентом от цены продажи: при скидке площадки плата падает
 # пропорционально, но не ниже 1% от ставки. При ПЦТ = 0 формула вырождается в
 # прежнюю «ставка × цена», поэтому старые профили не меняют чисел.
-COMMISSION_TEMPLATE=('IF({limitPrice}>0,ROUND(MAX({limitPrice}*({commPct}-{feeModPct})/100,'
+# v12.9.201: множитель 0.01 у нижней границы обязателен — без него Excel
+# показывал всю плату от ПЦТ (2080 ₽ вместо 80 ₽) на каждой строке.
+COMMISSION_TEMPLATE=('IF({limitPrice}>0,ROUND(MAX({limitPrice}*({commPct}-{feeModPct})/100*0.01,'
   '{limitPrice}*({commPct}-{feeModPct}-({limitPrice}-{effPrice})/{limitPrice}*100)/100),2),'
   'ROUND(ROUND({effPrice}*{commPct}/100,2),2))')
 NET_FIELDS='revenue cogs commission specialFee acquiring paymentTransfer lastMile boost logistics scDelivery packaging storage processing returns returnStorage penalties listing tax cofin nonStd lateShip'.split()
@@ -2994,14 +2996,20 @@ def _ozon_browser_unit(price, cost, st):
     # v12.9.199: с 01.12.2026 плата за продажу считается от ПРЕДЕЛЬНОЙ цены с
     # учётом скидки площадки и нижней границы 1% от ставки. ПЦТ = 0 — прежняя
     # «ставка × цена продажи», чтобы старые наборы настроек не меняли чисел.
-    limit_price = num(oz.get('limit_price'))
+    # v12.9.201: ПЦТ задаётся и по SKU, как в браузере. Значение строки
+    # приоритетнее общего: в кабинете ПЦТ своя у каждого товара.
+    limit_price = num(st.get('_row_limit_price')) if num(st.get('_row_limit_price')) > 0 else num(oz.get('limit_price'))
     fee_mod = max(0.0, num(oz.get('fee_modifier_pct')))
     if limit_price > 0:
         # Кп — доля скидки площадки в процентах, как в оферте: (ПЦТ − цена)/ПЦТ × 100.
         # Складывать её со ставкой (тоже в процентах) можно только в одной размерности.
+        # v12.9.201: модификатор не может съесть ставку целиком — иначе при ставке
+        # 5% и модификаторе 10% комиссия уходила в минус (площадка «доплачивает»).
+        # Держим ставку после модификатора в [0, ставка], как ozonSaleFee браузера.
+        eff_rate = min(comm_rate, max(0.0, comm_rate - fee_mod))
         discount_share_pct = (limit_price - price) / limit_price * 100
-        fee_floor = limit_price * (comm_rate - fee_mod) / 100 * 0.01  # 1% от ставки
-        comm = rnd(max(fee_floor, limit_price * (comm_rate - fee_mod - discount_share_pct) / 100))
+        fee_floor = limit_price * eff_rate / 100 * 0.01  # 1% от ставки
+        comm = rnd(max(fee_floor, limit_price * (eff_rate - discount_share_pct) / 100))
     else:
         comm = rnd(price * comm_rate / 100)
     transfer = rnd(price * num(st.get('transfer_pct', 1.5)) / 100)
@@ -3040,11 +3048,19 @@ def _ozon_browser_unit(price, cost, st):
     # v12.9.199: «доставка отправления до СЦ» с 01.12.2026 — до 7 ₽ за отправление
     # до 3 кг, +1 ₽ за каждый кг свыше, но не более 39 ₽. По умолчанию выключена:
     # сбор зависит от того, везёт продавец отправления в СЦ сам или через партнёра.
+    # v12.9.201: вес отправления, а не расчётный объёмный вес (как в браузере),
+    # и только для сдачи в СЦ поштучно/доверительно: при самоприёмке и курьере
+    # это другая услуга, сбор не начисляется. Флаг принимаем и bool, и строкой.
+    sc_flag = oz.get('sc_delivery_on')
+    sc_on = sc_flag is True or sc_flag in (1, '1', 'true', 'True', 'on', 'да')
     sc_sort = 0.0
-    if oz.get('sc_delivery_on') and scheme != 'REALFBS':
-        billable_kg = max(0.0, num(st.get('_billable_weight', st.get('_weight', 0))))
+    # v12.9.201: режим сдачи берём из строки (столбец handover), затем из настроек:
+    # «самоприёмка» и «курьер» — другие услуги, сбор до СЦ им не начисляется.
+    sc_handover = str(st.get('_row_handover') or oz.get('handover_mode') or 'sc')
+    if sc_on and scheme == 'FBS' and sc_handover not in ('sc_self', 'courier'):
+        sc_kg = max(0.0, num(st.get('_weight', 0)))
         sc_sort = rnd(min(num(oz.get('sc_max', 39)),
-                          num(oz.get('sc_base', 7)) + max(0.0, billable_kg - 3) * num(oz.get('sc_per_kg', 1))))
+                          num(oz.get('sc_base', 7)) + max(0.0, sc_kg - 3) * num(oz.get('sc_per_kg', 1))))
     parts = [cost, comm, transfer, logistics, last_mile, handover, sc_sort, pack, transit,
              returns, return_storage, storage, ads, cofin, nonstd, late, fixed, realfbs_service]
     tax = calc_tax(price, sum(parts), st.get('tax_regime', 'usn_income_6'),
@@ -3256,6 +3272,10 @@ def calc_row(row, st):
     L, W, H = num(row.get('length')), num(row.get('width')), num(row.get('height'))
     vol = num(row.get('volume')) or (L * W * H / 1000 if L and W and H else 0.0)
     st2 = dict(st); st2['_volume'] = vol; st2['_weight'] = num(row.get('weight'))
+    # v12.9.201: ПЦТ и модификатор ставки можно задать по SKU — как в браузере,
+    # где p.ozon_limit_price перекрывает общую настройку.
+    st2['_row_limit_price'] = num(row.get('ozon_limit_price'))
+    st2['_row_handover'] = str(row.get('handover') or row.get('handover_mode') or '')
     st2['_dims'] = (num(row.get('length')), num(row.get('width')), num(row.get('height')))
     for field, (market, key) in ROW_ECO_OVERRIDES.items():
         if row.get(field) is not None and str(row[field]).strip() != '':
