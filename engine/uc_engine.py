@@ -5859,6 +5859,12 @@ def export_data_only_file(conn,columns,fmt,revision=None):
                 return v
             snapshot.seek(0)
             values=([cell(row[i]) for i in indices] for line in snapshot for row in json.loads(line))
+            # v12.9.206: лимит Excel на ячейку. До этого сервер писал длинный
+            # текст как есть, и книга открывалась в Excel с ошибкой — а клиент
+            # уже сокращал такие ячейки с видимой пометкой. Теперь оба пути
+            # ведут себя одинаково, а отчёт о сокращении уходит тем же каналом,
+            # что и в выгрузке каталога (X-UC-Export-Warnings).
+            cut_notes={} if fmt=='xlsx' else None
             output=tempfile.TemporaryFile(mode='w+b')
             if fmt=='csv':
                 text=io.TextIOWrapper(output,encoding='utf-8-sig',newline='')
@@ -5890,10 +5896,14 @@ def export_data_only_file(conn,columns,fmt,revision=None):
                                 if v is None or v=='':continue
                                 ref=letters[ci]+str(rn)
                                 if isinstance(v,(int,float)) and not isinstance(v,bool):write('<c r="'+ref+'"><v>'+str(v)+'</v></c>')
-                                else:write('<c r="'+ref+'" t="inlineStr"><is><t xml:space="preserve">'+_xml_esc(v)+'</t></is></c>')
+                                else:write('<c r="'+ref+'" t="inlineStr"><is><t xml:space="preserve">'+_xml_esc(v,cut_notes,cols[ci]['name'])+'</t></is></c>')
                             write('</row>')
                         write('</sheetData></worksheet>')
-            output.seek(0);return output
+            output.seek(0)
+            # Отчёт о сокращении прикладываем к самому файлу: вызывающий код
+            # отдаёт его в предупреждениях ответа, ничего не теряя.
+            if cut_notes:output.export_warnings={'truncated_cells':[cut_notes[k] for k in sorted(cut_notes)]}
+            return output
     except BaseException:
         if output is not None:output.close()
         raise
@@ -6500,13 +6510,16 @@ class Handler(BaseHTTPRequestHandler):
         for k, v in extra.items(): self.send_header(k, v)
         self.send_header('Content-Length', str(len(body)))
         self.end_headers(); self.wfile.write(body)
-    def _send_file(self,output,content_type,filename):
+    def _send_file(self,output,content_type,filename,export_warnings=None):
         output.seek(0,2);size=output.tell();output.seek(0)
         self.send_response(200)
         self.send_header('Content-Type',content_type)
         self.send_header('Content-Disposition','attachment; filename="'+filename+'"')
         self.send_header('Content-Length',str(size))
         self.send_header('Access-Control-Allow-Origin','*')
+        if export_warnings:
+            self.send_header('Access-Control-Expose-Headers','X-UC-Export-Warnings')
+            self.send_header('X-UC-Export-Warnings',json.dumps(export_warnings,separators=(',',':')))
         self.end_headers()
         # No whole-file gzip copy; ZIP is already compressed. Caller closes
         # the temporary file even after disconnect/BrokenPipe.
@@ -6818,7 +6831,10 @@ class Handler(BaseHTTPRequestHandler):
             if self.path in ('/export/data-only.csv','/export/data-only.xlsx'):
                 fmt='xlsx' if self.path.endswith('.xlsx') else 'csv'
                 with export_data_only_file(conn,body.get('columns'),fmt,body.get('revision')) as output:
-                    return self._send_file(output,'text/csv; charset=utf-8' if fmt=='csv' else 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','UC_data_only.'+fmt)
+                    # Та же политика, что в браузере: длинные ячейки сокращаются
+                    # с видимой пометкой, файл собирается, а предупреждение
+                    # приходит ответом.
+                    return self._send_file(output,'text/csv; charset=utf-8' if fmt=='csv' else 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','UC_data_only.'+fmt,getattr(output,'export_warnings',None))
             if self.path.startswith('/export/catalog'):
                 # Filter before generating row-relative formulas; filtering a
                 # prepared snapshot afterwards would leave references shifted.

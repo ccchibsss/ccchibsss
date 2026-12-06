@@ -7185,12 +7185,6 @@ html { -webkit-text-size-adjust: 100%; }
 <main id="main">
 <div id="fulfillmentReviewBanner" role="alert" style="display:none;margin:0 0 13px;padding:12px 14px;border:1px solid #bd8347;border-radius:11px;background:#38250e;color:#ffe0ac;line-height:1.5"><b>Старая схема DBS отключена.</b> Расчёты и автоматическая отправка цен приостановлены: выберите FBS или FBO в верхнем селекторе. Для realFBS Ozon дополнительно включите отдельный режим в разделе «Юнит-экономика → Ozon». Старые значения DBS сохранены в локальных данных, но не применяются и не переносятся в realFBS; проверьте и введите новые расходы.</div>
 <div id="fulfillmentSchemeInfo" class="infobox" style="display:none;margin:0 0 13px"><i class="fa-solid fa-circle-info"></i><div>Ozon рассчитывается по <b>realFBS</b>; остальные площадки — по выбранной общей схеме FBS/FBO (Яндекс Маркет: FBS/FBY, Авито — Доставка). Сравнение использует разные схемы.</div></div>
-<div id="ozonTariffReminder" role="status" aria-live="polite" style="display:none;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 13px;padding:12px 14px;border:1px solid #bd8347;border-radius:11px;background:#38250e;color:#ffe0ac;line-height:1.5">
-  <div style="flex:1 1 340px;min-width:0"><b>Ozon: проверьте тарифы с 01.12.2026 (по времени устройства).</b> Загрузите и сверьте актуальные условия Ozon, затем внесите ставки и расходы в настройки Ozon. Импорт в реестр сам не обновляет эти настройки. Новая формула в этой версии не реализована; расчёты остаются доступными, но являются оценкой.</div>
-  <button class="btn sm" id="ozonTariffReminderRegistry" type="button">Реестр тарифов</button>
-  <button class="btn sm" id="ozonTariffReminderSettings" type="button">Настройки Ozon</button>
-  <button class="btn sm gh" id="ozonTariffReminderDismiss" type="button">Скрыть до перезагрузки</button>
-</div>
 <div id="quarantineBanner" role="alert" style="display:none;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 13px;padding:12px 14px;border:1px solid #a83246;border-radius:11px;background:#331116;color:#ffb4bd;line-height:1.45">
   <i class="fa-solid fa-triangle-exclamation" style="color:#ff5f6d;font-size:18px"></i>
   <div style="flex:1 1 420px;min-width:240px"><b id="quarantineText"></b><div class="mono" id="quarantineSkuList" style="margin-top:5px;color:#ffd4d9;font-size:11px;overflow-wrap:anywhere"></div><div class="hint" style="color:#ff9aa5;margin-top:4px">Полный список и подтверждение — в разделе «Аномалии».</div></div>
@@ -7458,7 +7452,9 @@ html { -webkit-text-size-adjust: 100%; }
       <div id="tab-ozon" class="mp-subpanel">
         <div style="max-width:430px;margin:0 0 10px"><label class="f" for="ozonFulfillmentMode">Схема расчёта Ozon</label><select id="ozonFulfillmentMode"><option value="COMMON">Общая схема FBS/FBO</option><option value="REALFBS">Отдельно: realFBS Ozon</option></select><div class="hint" style="margin-top:5px;line-height:1.45">Меняет только Ozon. Остальные площадки сохраняют общую схему. Расходы realFBS задаются отдельно и не копируются из старых полей DBS.</div></div>
         <div class="hint" style="margin:0 0 10px;padding:9px;border:1px solid #9c7040;border-radius:8px;line-height:1.55"><b>Ozon FBS с 19.11.2026.</b> Прежнюю скидку отменяют и вводят отдельный сбор по времени отгрузки. Новая плата в этой версии не рассчитана. Расчёт продолжает использовать введённые значения: проверьте скидку, при необходимости обнулите её и учтите новый сбор по данным кабинета. <a href="https://ferta.su/ozon/polnyy-spisok-komissiy-tarifov/2026-10-06-19-noyabrya-2026-menyaet-pravila-fbs-543" target="_blank" rel="noopener">Описание и архив редакций</a>.</div>
-        <div class="hint" style="margin:0 0 10px;padding:9px;border:1px solid #9c7040;border-radius:8px;line-height:1.55"><b>Изменение Ozon с 01.12.2026.</b> Загрузите и сверьте актуальные тарифы, внесите свои ставки и расходы в настройки. Новая формула вознаграждения и снижения стоимости услуг в этой версии не реализована: даже после обновления ставок расчёт остаётся ориентировочным и может отличаться от кабинета. <a href="https://ferta.su/ozon/polnyy-spisok-komissiy-tarifov/2026-10-16-schitaet-komissiyu-prodazhu-novoy-formule-620" target="_blank" rel="noopener">История изменения и первоисточник</a>.</div>
+        <div class="hint" style="margin:0 0 10px;padding:9px;border:1px solid #4b6b4a;border-radius:8px;line-height:1.55"><b>Ozon с 01.12.2026 — что считается, а что нет.</b>
+        Вознаграждение считается по действующей формуле: <span class="mono">ПЦТ × (ставка − Км − Кп)</span>, но не ниже <span class="mono">ПЦТ × (ставка − Км) × 1%</span>, где Кп — доля скидки покупателю. Задайте <b>ПЦТ</b> в настройках или в карточке SKU и отметьте <b>«ставка подтверждена»</b> — без них плата считается по прежней плоской ставке от цены продажи и помечается как непроверенная.
+        Не считается: месячный коэффициент снижения стоимости остальных услуг (Ozon объявляет его по итогам месяца), поэтому логистика, кросс-докинг и продвижение взяты по <b>предельным</b> ставкам — фактические будут не выше, то есть расходы модель не занижает.</div>
         <div class="hint" style="margin-bottom:10px;line-height:1.6"><b>Ozon: проверьте тарифы в кабинете.</b> Вознаграждение и маршрут зависят от категории, типа, схемы, цены, объёма и направления. Значения в полях — настройки модели, а не подтверждённый факт; меняются со временем. Логистику, хранение, эквайринг, сдачу, возвраты и рекламу уточняйте по своим данным. Ориентир цены после изменения проверяйте заново.</div>
         <div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:9px">
           <div><label class="f">Вознаграждение Ozon, %</label><input id="ozonCommissionPct" type="number" step="0.5" value="14" title="Точная ставка — в кабинете: «Цены и акции» → «Расходы по схемам продаж» → строка «Вознаграждение Ozon». С 28.08.2026 действует сетка: до 100 ₽ — 17%, 101–300 ₽ — 23%, дороже 300 ₽ — ставка категории (до 52%, автотовары — 47%). Расчёт сверяет вашу ставку с этой сеткой и помечает занижение."><div class="hint" style="font-size:10px;margin-top:3px">С 28.08.2026: до 100 ₽ — <b>17%</b>, 101–300 ₽ — <b>23%</b>, дороже 300 ₽ — по категории</div></div>
@@ -7468,7 +7464,7 @@ html { -webkit-text-size-adjust: 100%; }
           <div><label class="f">Маршрут: внутри кластера, ₽</label><input id="ozonRouteLocal" type="number" min="0" step="0.01" value="0" title="Тариф доставки внутри кластера склада. Таблица Ozon с 06.04.2026: например, для объёма 1–2 л локально 67–75 ₽, а самое дальнее направление 205–254 ₽."></div>
           <div><label class="f">Маршрут: дальнее направление, ₽</label><input id="ozonRouteFar" type="number" min="0" step="0.01" value="0" title="Самый дорогой тариф из кластера склада. Вместе с полем «внутри кластера» даёт средневзвешенную стоимость по доле локальных продаж."></div>
           <div><label class="f">Доля локальных продаж, %</label><input id="ozonLocalSharePct" type="number" min="0" max="100" step="1" value="100" title="Какая доля заказов доставляется из того же кластера, где лежит товар. Чем она выше, тем дешевле средняя логистика: разница между локальным и дальним тарифом доходит до 3–5 раз."></div>
-          <div><label class="f">Предельная цена (ПЦТ), ₽</label><input id="ozonLimitPrice" type="number" min="0" step="0.01" value="0" title="С 01.12.2026 вознаграждение Ozon считается от предельной цены товара в кабинете (ПЦТ), а не от цены продажи. При скидке площадки плата падает пропорционально, но не ниже 1% от ставки. 0 — считать по цене продажи (SKU без скидок)."><div class="hint" style="font-size:10px;margin-top:3px">С 01.12.2026: плата = ПЦТ × (ставка − скидка), не ниже 1%</div></div>
+          <div><label class="f">Предельная цена (ПЦТ), ₽</label><input id="ozonLimitPrice" type="number" min="0" step="0.01" value="0" title="С 01.12.2026 вознаграждение Ozon считается от предельной цены товара в кабинете (ПЦТ), а не от цены продажи. При скидке площадки плата падает пропорционально, но не ниже 1% от ставки. 0 — считать по цене продажи (SKU без скидок)."><div class="hint" style="font-size:10px;margin-top:3px">С 01.12.2026: плата = ПЦТ × (ставка − Км − Кп), не ниже ПЦТ × (ставка − Км) × 1%; Кп — доля скидки покупателю</div></div>
           <div><label class="f">Модификатор ставки, %</label><input id="ozonFeeModifierPct" type="number" min="0" max="100" step="0.5" value="0" title="Км в формуле Ozon: снижение предельной ставки, например за отсрочку выплат (0,45% при 14 днях, 1,8% при 56, 5,4% при 168). Не путать со скидкой площадки — она считается отдельно из ПЦТ и цены продажи."></div>
           <div><label class="f">Доставка отправления до СЦ</label><select id="ozonScDeliveryEnabled" title="С 01.12.2026 доставка отправления из ПВЗ/ППЗ до сортировочного центра — отдельная услуга: до 7 ₽ за отправление до 3 кг плюс 1 ₽ за каждый кг свыше, но не более 39 ₽. Для FBS с отгрузкой сразу в СЦ сбор не начисляется."><option value="0">не учитывать</option><option value="1">учитывать</option></select></div>
           <div><label class="f">Доставка до места выдачи, ₽</label><input id="ozonLastMileFixed" type="number" min="0" value="25" title="25 ₽ — пример потолка для определённых условий, не гарантированная сумма. Укажите свои расходы по отчёту; условия зависят от доставки и могут измениться."></div>
@@ -13660,7 +13656,7 @@ const ROWH = 34, PAGE = 60;
 /* ================== ЕДИНЫЙ РЕЕСТР ЛИМИТОВ (без магических чисел) ==================
    Все пороги производительности/квот собраны здесь; меняются в одном месте. */
 /* v10.4: единая версия приложения (зеркало APP_VERSION в GAS-бэкенде) */
-const APP_VERSION = '12.9.204-two-sheets-unit-econ';
+const APP_VERSION = '12.9.207-tariffs-settled';
 const CONST = {
   WORKER_THRESHOLD: 20000,    // с этого размера filter/sort уходят в Web Worker
   GAS_SYNC_MAX: 20000,        // клиентский предел синхронизации в GAS (лимит 6 мин)
@@ -13954,8 +13950,8 @@ window.addEventListener('error', ev => { if (ev.message) Toast.push('warn', 'О�
    в это же хранилище. */
 const ErrLog = {
   items: [], max: 50, KEY: 'uc.errlog.v1',
-  add(kind, title, text) {
-    this.items.push({ kind, title: String(title == null ? '' : title), text: String(text == null ? '' : text), at: new Date() });
+  add(kind, title, text, go) {
+    this.items.push({ kind, title: String(title == null ? '' : title), text: String(text == null ? '' : text), go: String(go == null ? '' : go), at: new Date() });
     if (this.items.length > this.max) this.items.splice(0, this.items.length - this.max);
     this.persist();
     this.renderBadge();
@@ -13966,7 +13962,7 @@ const ErrLog = {
      записи журнала не имеет права ломать интерфейс. */
   persist() {
     try {
-      sessionStorage.setItem(this.KEY, JSON.stringify(this.items.map(x => ({ k: x.kind, t: x.title, x: x.text, d: x.at.getTime() }))));
+      sessionStorage.setItem(this.KEY, JSON.stringify(this.items.map(x => ({ k: x.kind, t: x.title, x: x.text, g: x.go, d: x.at.getTime() }))));
     } catch (e) { }
   },
   restore() {
@@ -13975,7 +13971,7 @@ const ErrLog = {
       if (!raw) return;
       const list = JSON.parse(raw);
       if (!Array.isArray(list)) return;
-      this.items = list.slice(-this.max).map(x => ({ kind: String(x.k || 'info'), title: String(x.t || ''), text: String(x.x || ''), at: new Date(Number(x.d) || Date.now()) }))
+      this.items = list.slice(-this.max).map(x => ({ kind: String(x.k || 'info'), title: String(x.t || ''), text: String(x.x || ''), go: String(x.g || ''), at: new Date(Number(x.d) || Date.now()) }))
         .filter(x => x.kind === 'err' || x.kind === 'warn');
     } catch (e) { }
   },
@@ -14001,13 +13997,36 @@ const ErrLog = {
     box.innerHTML = this.items.slice().reverse().map(x => {
       const color = x.kind === 'err' ? '#ff5f6d' : x.kind === 'warn' ? '#f7b32b' : '#5c9dff';
       const when = x.at.toLocaleString('ru-RU');
-      return `<div class="elogRow"><b style="color:${color}">${esc(x.title)}</b><span>${esc(x.text)}</span><span class="t">${esc(when)}</span></div>`;
+      return `<div class="elogRow"><b style="color:${color}">${esc(x.title)}</b><span>${esc(x.text)}</span>${this.goLink(x)}<span class="t">${esc(when)}</span></div>`;
     }).join('');
+  },
+  /* Сообщение только сообщает, а чинится всё в конкретном месте. Раньше журнал
+     был тупиком: «292 SKU заблокировано» — и куда идти, непонятно. */
+  LINKS: { anomaly: 'Открыть «Аномалии габаритов»', data: 'Открыть «Данные»', export: 'Открыть «Экспорт»', finance: 'Открыть «Сверку финансов»' },
+  goLink(x) {
+    const to = (x && x.go) || '';
+    if (!to || !this.LINKS[to]) return '';
+    return `<button type="button" class="btn sm gh" data-elog-go="${esc(to)}" style="margin-top:6px;align-self:flex-start">${esc(this.LINKS[to])}</button>`;
+  },
+  go(to) {
+    if (!this.LINKS[to]) return;
+    const el = document.getElementById('errLog');
+    if (el) el.classList.remove('on');
+    if (typeof UI !== 'undefined' && UI.go) UI.go(to);
   },
   text() {
     return this.items.map(x => '[' + x.at.toLocaleString('ru-RU') + '] ' + x.kind.toUpperCase() + ' · ' + x.title + '\n' + x.text).join('\n\n');
   },
-  open() { const el = document.getElementById('errLog'); if (!el) return; this.renderList(); el.classList.add('on'); },
+  open() { const el = document.getElementById('errLog'); if (!el) return; this.bindList(); this.renderList(); el.classList.add('on'); },
+  bindList() {
+    const box = document.getElementById('errLogList');
+    if (!box || box.__goBound) return;
+    box.__goBound = true;
+    box.addEventListener('click', ev => {
+      const b = ev.target.closest('button[data-elog-go]');
+      if (b) { ev.preventDefault(); this.go(b.dataset.elogGo); }
+    });
+  },
   close() { const el = document.getElementById('errLog'); if (el) el.classList.remove('on'); }
 };
 const Toast = {
@@ -14020,17 +14039,19 @@ const Toast = {
     if (kind === 'warn') return 8000;
     return Math.max(4200, Math.min(12000, 4200 + String(text == null ? '' : text).length * 45));
   },
-  push(kind, title, text, ms) {
+  push(kind, title, text, ms, go) {
     const k = kind || 'info';
-    if (k === 'err' || k === 'warn') ErrLog.add(k, title, text);
+    if (k === 'err' || k === 'warn') ErrLog.add(k, title, text, go);
     const el = document.createElement('div');
     el.className = 'toast ' + k;
     const ic = { ok: 'fa-circle-check', warn: 'fa-triangle-exclamation', err: 'fa-circle-exclamation', info: 'fa-circle-info' }[k];
     el.innerHTML = `<i class="fa-solid ${ic}" style="margin-top:2px;color:${k === 'err' ? '#ff5f6d' : k === 'ok' ? '#2fd6a3' : k === 'warn' ? '#f7b32b' : '#5c9dff'}"></i>
-      <div style="flex:1"><b>${esc(title)}</b><span>${esc(text)}</span>${k === 'err' || k === 'warn' ? '<span style="display:block;margin-top:4px"><a href="#" data-log style="color:#5c9dff;font-size:10.5px">Журнал ошибок</a></span>' : ''}</div>
+      <div style="flex:1"><b>${esc(title)}</b><span>${esc(text)}</span>${k === 'err' || k === 'warn' ? '<span style="display:flex;gap:10px;flex-wrap:wrap;margin-top:4px">' + (go && ErrLog.LINKS[go] ? '<a href="#" data-go="' + esc(go) + '" style="color:#5c9dff;font-size:10.5px">' + esc(ErrLog.LINKS[go]) + '</a>' : '') + '<a href="#" data-log style="color:#5c9dff;font-size:10.5px">Журнал ошибок</a></span>' : ''}</div>
       <i class="fa-solid fa-xmark" style="cursor:pointer;color:#5d6784" data-x></i>`;
     const link = el.querySelector('[data-log]');
     if (link) link.onclick = ev => { ev.preventDefault(); ErrLog.open(); };
+    const jump = el.querySelector('[data-go]');
+    if (jump) jump.onclick = ev => { ev.preventDefault(); this.dismissEl(el); ErrLog.go(jump.dataset.go); };
     let timer = null;
     const dismiss = () => {
       if (timer) { clearTimeout(timer); timer = null; }
@@ -14047,7 +14068,13 @@ const Toast = {
     $('#toasts').appendChild(el);
     arm();
   },
-  ok(t, x) { this.push('ok', t, x); }, info(t, x) { this.push('info', t, x); }, warn(t, x) { this.push('warn', t, x); }, err(t, x) { this.push('err', t, x); }
+  dismissEl(el) {
+    if (!el) return;
+    el.style.transition = '.3s'; el.style.opacity = '0'; el.style.transform = 'translateX(20px)';
+    setTimeout(() => el.remove(), 320);
+  },
+  ok(t, x, go) { this.push('ok', t, x, 0, go); }, info(t, x, go) { this.push('info', t, x, 0, go); },
+  warn(t, x, go) { this.push('warn', t, x, 0, go); }, err(t, x, go) { this.push('err', t, x, 0, go); }
 };
 /* Ошибки предыдущей загрузки этой вкладки не теряются: если страница
    перезагрузилась (или браузер её перезапустил), причина остаётся в журнале. */
@@ -20023,14 +20050,19 @@ function ozonDimensionReference(p) {
   const raw=sides[0]*sides[1]*sides[2]/1000, liters=Math.max(0.01,raw);
   return {rawLiters:raw, liters, billableKg:Math.max(0.1,fact,liters/5)};
 }
-/* Это только напоминание: календарная дата не отключает расчёты и не меняет
-   введённые пользователем тарифы. Формула Ozon с 01.12.2026 реализована
-   (v12.9.199), но ПЦТ и ставку нужно сверить с кабинетом: без них расчёт
-   идёт по прежней плоской ставке. */
+/* v12.9.207: напоминание «проверьте тарифы с 01.12.2026» больше не выводится.
+   Человек его прочитал и ставки сверил — а плашка, тост и строки-примечания
+   продолжали появляться при каждом входе, потому что условие было
+   календарным, а не «сделано ли действие». Навязчивое напоминание о том, что
+   уже сделано, обесценивает остальные предупреждения.
+   Что осталось вместо него: конкретное состояние данных. Нет ПЦТ, не
+   подтверждена ставка, не задана логистика — об этом говорит строка и
+   карантин, а не календарь.
+   Функция оставлена как единственная точка решения (её спрашивают примечания
+   строки, подсказка цены и выгрузки) и всегда отвечает «нет»: вернуть
+   напоминание — это поменять одно место, а не искать его по файлу. */
 function ozonTariffReminderAt() { return new Date(2026, 11, 1, 0, 0, 0, 0).getTime(); }
-function ozonTariffReminderDue(now) {
-  return (now === undefined ? Date.now() : Number(now)) >= ozonTariffReminderAt();
-}
+function ozonTariffReminderDue() { return false; }
 function billableWeight(p, volumeL) {
   const div = num(S.settings.volDivisor) || 5000;            // делитель объёмного веса, см³/кг (настраивается)
   const fact = num(p.weight);
@@ -20495,6 +20527,21 @@ const MemGuard = {
       return Math.round(n * (S._econPending ? 0.45 : 1.6) / 1024);
     } catch (e) { return 0; }
   },
+  /* v12.9.206: пороги живут в одном месте. Тост «Мало памяти» раньше показывал
+     только процент, и 40% читалось как «памяти ещё полно». Порог считается в
+     МЕГАБАЙТАХ (у браузера лимит heap может быть 2–4 ГБ, но вкладка падает
+     раньше), поэтому и в сообщении должны быть мегабайты и сам порог. */
+  softMB(lim) {
+    lim = lim || this.limitMB();
+    return Math.min(lim ? lim * 0.5 : 600, 600);
+  },
+  hardMB(lim) {
+    lim = lim || this.limitMB();
+    return Math.min(lim ? lim * 0.72 : 800, 820);
+  },
+  limitMB() {
+    try { return Math.round((performance.memory && performance.memory.jsHeapSizeLimit || 0) / 1048576); } catch (e) { return 0; }
+  },
   /* 0 — свободно; 1 — задействован мягкий сброс; 2 — критично (жёсткий сброс) */
   pressureLevel() {
     let used = 0, lim = 0, estimated = false;
@@ -20510,8 +20557,8 @@ const MemGuard = {
     if (!used) return 0;
     /* Порог в мегабайтах, а не только в процентах: у браузера лимит heap может быть
        объявлен 2–4 ГБ, но вкладка падает раньше из-за общей памяти машины. */
-    let soft = Math.min(lim ? lim * 0.5 : 600, 600);
-    let hard = Math.min(lim ? lim * 0.72 : 800, 820);
+    let soft = this.softMB(lim);
+    let hard = this.hardMB(lim);
     /* v12.9.88: эвристика без performance.memory грубее измерения — пороги выше,
        чтобы сбросы кэшей не срабатывали раньше реального давления памяти. */
     if (estimated) { soft = 700; hard = 950; }
@@ -20596,8 +20643,17 @@ const MemGuard = {
     /* Предупреждение показываем один раз за сессию вкладки: данные не теряются,
        а повтор тоста на каждой порции только пугает. */
     if (level >= 2 && !this._toastShown) {
+      /* v12.9.206: «Мало памяти» с «40%» в одном сообщении читается как ошибка —
+         процент считается от лимита heap браузера, а не от памяти машины, и на
+         4-гигабайтном лимите 40% это уже ~1,6 ГБ. Показываем мегабайты и сам
+         лимит: цифра объясняет, почему сработал жёсткий порог. */
       this._toastShown = true;
-      Toast.warn('Мало памяти', 'Освобождены кэши и служебные копии каталога. Данные товаров не затронуты. Использование heap: ' + pct + '%');
+      const used = this.usedMB(), lim = this.limitMB(), hard = Math.round(this.hardMB(lim));
+      const text = 'Освобождены кэши и служебные копии каталога. Данные товаров не затронуты. ' +
+        (used ? 'Занято ' + fmt(used) + ' МБ' + (lim ? ' из ' + fmt(lim) + ' МБ, которые браузер даёт вкладке' : '') + ' (' + pct + '% лимита вкладки)' : 'Использование heap: ' + pct + '%') +
+        '. Порог защиты — ' + fmt(hard) + ' МБ: на нём вкладка рискует упасть раньше, чем браузер покажет ошибку. ' +
+        'Расчёт продолжится: экономика досчитается по требованию.';
+      Toast.warn('Мало памяти', text, 'data');
     }
   },
   reset() { this.level = 0; }
@@ -21157,8 +21213,24 @@ function calcMarketplacesEconomics(p, ov, meta) {
        коэффициент индекса ошибок». Итог зависит от статистики продавца, поэтому берём
        его значение из настроек, а не угадываем. 0 — скидки нет. */
     // Не переопределяем введённую скидку по календарю: её применимость пользователь сверяет в кабинете.
+    /* v12.9.199: предельная цена и модификатор ставки для формулы 01.12.2026.
+       ПЦТ берётся из настроек или из карточки SKU; 0 означает «скидок нет»,
+       и тогда формула сводится к прежнему «ставка × цена».
+       v12.9.207: объявлено ДО commPct — от ПЦТ зависит, вычитать ли скидку за
+       отгрузку из ставки. Раньше блок стоял ниже по функции, и обращение к
+       limitPrice выше объявления дало бы TDZ-ошибку. */
+    const limitRaw = num(p.ozon_limit_price != null && p.ozon_limit_price !== '' ? p.ozon_limit_price : cfg.ozonLimitPrice);
+    const limitPrice = limitRaw > 0 ? limitRaw : 0;
+    const feeModifierPct = Math.max(0, keepZero(cfg.ozonFeeModifierPct, 0));
     const shipDiscountPp = ozonFulfillment === 'FBS' ? Math.max(0, keepZero(cfg.ozonShipDiscountPp, 0)) : 0;
-    const commPct = Math.max(0, commBasePct - shipDiscountPp);
+    /* v12.9.207: скидка за отгрузку — это тот же Км (модификатор предельной
+       ставки), что и «Модификатор ставки, %». В формуле ПЦТ она уже вычитается
+       как Км, поэтому при заданной ПЦТ уменьшать ею ставку ВТОРОЙ раз нельзя:
+       при 52 % и скидке 5 п.п. плата падала до 4000 × (47 % − 50 %) < 0, то есть
+       до нижней границы 1 % — 40 ₽ вместо 80 ₽ по правилам Ozon.
+       Плоская формула (без ПЦТ) по-прежнему считает от ставки за вычетом
+       скидки: там другой базы нет. */
+    const commPct = Math.max(0, commBasePct - (limitPrice > 0 ? 0 : shipDiscountPp));
     const transferPct = Math.max(0, keepZero(cfg.ozonAcquiringPct, 1.5));
     const adsPct = scenarioPct('OZON', 'boostPct', Math.max(0, num(cfg.ozonBoostPct)));
     const ozonCofinPct = scenarioPct('OZON', 'cofinPct', 0);
@@ -21266,12 +21338,6 @@ function calcMarketplacesEconomics(p, ov, meta) {
        хотя ниже маршрут успешно считался из routeWeighted. */
     const logisticsMissing = ozonFulfillment !== 'REALFBS' && manualLogistics <= 0
       && !(routeWeighted > 0);
-    /* v12.9.199: предельная цена и модификатор ставки для формулы 01.12.2026.
-       ПЦТ берётся из настроек или из карточки SKU; 0 означает «скидок нет»,
-       и тогда формула сводится к прежнему «ставка × цена». */
-    const limitRaw = num(p.ozon_limit_price != null && p.ozon_limit_price !== '' ? p.ozon_limit_price : cfg.ozonLimitPrice);
-    const limitPrice = limitRaw > 0 ? limitRaw : 0;
-    const feeModifierPct = Math.max(0, keepZero(cfg.ozonFeeModifierPct, 0));
     /* Сбор «Доставка отправления до СЦ»: отдельная услуга с 01.12.2026.
        v12.9.201: тариф привязан к весу отправления («до 3 кг плюс 1 ₽ за кг
        свыше»), а не к объёмному весу: 1 кг при 60×40×40 см — это 7 ₽, а не
@@ -21280,7 +21346,12 @@ function calcMarketplacesEconomics(p, ov, meta) {
        Самоприёмка в СЦ и курьер — другие услуги: сбор до СЦ им не начисляется,
        даже если переключатель включён (правило из docs/ozon-commission).
        Флаг принимаем и строкой '1' (значение UI), и boolean true (старые
-       профили и облако) — молча выключать учтённый расход нельзя. */
+       профили и облако) — молча выключать учтённый расход нельзя.
+       v12.9.207: флаг отсутствует — сбор ВЫКЛЮЧЕН, как и написано в документации
+       («по умолчанию выключен»). Раньше отсутствие флага включало сбор: модель
+       начисляла расход, которого продавец не выбирал. Выдуманный расход хуже
+       пропущенного — он молча съедает маржу. Явное «учитывать» ('1', true)
+       работает как раньше. */
     const scFlagRaw = cfg.ozonScDeliveryEnabled != null ? cfg.ozonScDeliveryEnabled : cfg.ozonScDeliveryOn;
     const scSortDeliveryOn = scFlagRaw === true || scFlagRaw === 1
       || ['1', 'true', 'on', 'да', 'yes'].includes(String(scFlagRaw == null ? '' : scFlagRaw).trim().toLowerCase());
@@ -21320,7 +21391,13 @@ function calcMarketplacesEconomics(p, ov, meta) {
     const eco = {
       mp: 'OZON', name: 'Ozon', fulfillment: ozonFulfillment, isKgt, liters, effPrice, cost, sales, taxRegime,
       commissionPct: commPct, commissionRub, commissionFlatRub, commissionDeltaRub,
-      limitPrice, limitBelowSale, sellerProceedsRub: limitBelowSale ? limitPrice : effPrice,
+      /* v12.9.207: покупатель платит цену продажи, значит продавец получает
+         ровно её за вычетом вознаграждения — в обоих случаях. Было
+         `limitBelowSale ? limitPrice : effPrice`, то есть при цене выше ПЦТ
+         «на руки» показывалось как ПЦТ (4 000), хотя покупатель заплатил 5 000
+         и продавцу остаётся 1 920 ₽. Весь излишек уходит в вознаграждение —
+         это и есть «доход не изменится», а не «продавец получает ПЦТ». */
+      limitPrice, limitBelowSale, sellerProceedsRub: round(effPrice - commissionRub, 2),
       paymentTransferPct: transferPct, paymentTransferRub,
       acquiringPct: transferPct, acquiringRub: paymentTransferRub, agencyFee: 0,
       logisticsRub, middleMileRub, realFbsDeliveryRub: realFbsDelivery, dropoffRub: ozonFulfillment === 'FBS' ? processingRub : 0,
@@ -21344,7 +21421,7 @@ function calcMarketplacesEconomics(p, ov, meta) {
       routeSource, routeWeighted: round(routeWeighted, 2), routeLocalSharePct: round(localShare * 100, 1),
       details: () => ozonFulfillment === 'REALFBS'
         ? `Ozon realFBS: доставка продавца ${money(realFbsDelivery)} · возврат ${money(realFbsReturn)}${tariffIncomplete ? ' · НЕ ЗАДАНА ДОСТАВКА' : ''}`
-        : `Ozon ${ozonFulfillment}: маршрут ${money(middleMileRub)} (ручной тариф) · выдача ${money(lastMileRub)} · сдача ${money(scDeliveryRub)} (${handoverLabel})${nonStdRub > 0 ? ' · нестандарт ' + money(nonStdRub) + ' (' + nonStdPct + ' % ≤ ' + money(nonStdCap) + ')' : ''}${shipDiscountPp > 0 ? ' · скидка за отгрузку до слота ' + shipDiscountPp + ' п.п.' : ''}${lateShipRub > 0 ? ' · штраф за позднюю отгрузку ' + money(lateShipRub) : ''}${returnStorageRub > 0 ? ' · хранение возврата ' + money(returnStorageRub) : ''} · обработка ${money(processingRub)}${commissionUnconfirmed ? ' · ставка вознаграждения не подтверждена в кабинете' : ''}${limitPrice > 0 ? ` · плата от ПЦТ ${money(limitPrice)}${Math.abs(commissionDeltaRub) >= 0.5 ? ` (по формуле ${money(commissionRub)} вместо ${money(commissionFlatRub)} по ставке)` : ''}` : ' · ПЦТ не задана: плата от цены продажи'}${limitBelowSale ? ' · ВНИМАНИЕ: цена продажи выше ПЦТ — разницу забирает площадка, продавец получает ' + money(limitPrice) : ''}${scSortDeliveryRub > 0 ? ' · до СЦ ' + money(scSortDeliveryRub) : ''}${tariffIncomplete ? ' · НЕ ЗАДАНА ЛОГИСТИКА ПО МАРШРУТУ' : ''}`
+        : `Ozon ${ozonFulfillment}: маршрут ${money(middleMileRub)} (ручной тариф) · выдача ${money(lastMileRub)} · сдача ${money(scDeliveryRub)} (${handoverLabel})${nonStdRub > 0 ? ' · нестандарт ' + money(nonStdRub) + ' (' + nonStdPct + ' % ≤ ' + money(nonStdCap) + ')' : ''}${shipDiscountPp > 0 ? ' · скидка за отгрузку до слота ' + shipDiscountPp + ' п.п.' : ''}${lateShipRub > 0 ? ' · штраф за позднюю отгрузку ' + money(lateShipRub) : ''}${returnStorageRub > 0 ? ' · хранение возврата ' + money(returnStorageRub) : ''} · обработка ${money(processingRub)}${commissionUnconfirmed ? ' · ставка вознаграждения не подтверждена в кабинете' : ''}${limitPrice > 0 ? ` · плата от ПЦТ ${money(limitPrice)}${Math.abs(commissionDeltaRub) >= 0.5 ? ` (по формуле ${money(commissionRub)} вместо ${money(commissionFlatRub)} по ставке)` : ''}` : ' · ПЦТ не задана: плата от цены продажи'}${limitBelowSale ? ' · ВНИМАНИЕ: цена продажи выше ПЦТ — разницу забирает площадка, продавцу остаётся ' + money(round(effPrice - commissionRub, 2)) + ' при цене ' + money(effPrice) : ''}${scSortDeliveryRub > 0 ? ' · до СЦ ' + money(scSortDeliveryRub) : ''}${tariffIncomplete ? ' · НЕ ЗАДАНА ЛОГИСТИКА ПО МАРШРУТУ' : ''}`
     };
     // Обработка FBS/FBO входит в logisticsRub; отдельное поле — только сбор realFBS.
     return finalizeMarketplaceEco(eco, fixedTotal, solverOnly, invalidByMp.OZON);
@@ -22011,11 +22088,21 @@ function computeEconomicsInner(p, ov) {
   if (p.priceBreakEvenUnavailable) p.priceModelUnavailable = true;
   if (p.priceModelUnavailable || p.priceInputsIncomplete) { p.priceToSet = 0; p.markupRaisedToBe = 0; }
   p.status = skuStatus(p); p.priceForApi = (p.priceModelUnavailable || p.priceInputsIncomplete) ? 0 : calcApiPrice(p);
-  p.recommendation = p.priceModelUnavailable ? 'Цена не найдена в диапазоне модели: проверьте расходы и целевую маржу' : recommend(p);
+  /* Причина «не найдена» должна попадать в рекомендацию и тогда, когда модель
+     помечена недоступной: иначе самое частое объяснение (ПЦТ зафиксировала
+     доход) не показывается вообще. */
+  p.recommendation = recommend(p);
   return p;
 }
 
 function recommend(p) {
+  /* v12.9.207: при заданной ПЦТ поднимать цену бессмысленно — доход продавца
+     от неё не растёт: всё сверх ПЦТ уходит в вознаграждение. Решатель честно
+     возвращает «не найдена», но без причины это читается как ошибка данных.
+     Говорим, какой рычаг на самом деле есть. */
+  if (num(p.limitPrice) > 0 && (p.breakEvenPriceUnavailable || p.tgtPriceUnavailable || p.priceModelUnavailable))
+    return 'Цена не поможет: при заданной ПЦТ ' + fmt(num(p.limitPrice)) +
+      ' ₽ рост цены не увеличивает доход — всё сверх ПЦТ уходит в вознаграждение Ozon, а налог и эквайринг считаются от цены и растут, то есть прибыль только падает. Увеличьте ПЦТ в кабинете, снизьте расходы или примите маржу как есть';
   if (p.dimensionAnomalyBlocked) return 'Аномальные габариты: исправьте значения или подтвердите вручную в разделе «Аномалии»';
   if (p.modelReviewRequired) return 'Расчёт приостановлен: выберите FBS или FBO';
   if (p.missingTariffBlocked) return 'Расчёт цены приостановлен: ' + p.missingTariffBlocked;
@@ -22456,7 +22543,10 @@ function runPipeline(full, options) {
     const anomalyBlocked = typeof AnomalyDetector !== 'undefined' ? AnomalyDetector.blockedRows() : [];
     if (!savedOk) Toast.warn('Результат только в памяти', 'Сохранение в IndexedDB не завершилось. Экспортируйте данные, не закрывая вкладку.');
     else if (econErr) Toast.warn('Пайплайн завершён с ошибками', `экономика не рассчиталась у ${fmt(econErr)} SKU (${firstErr.slice(0, 100)}) — остальные пересчитаны за ${elapsedMs} мс`);
-    else if (anomalyBlocked.length) Toast.err('Обязательная проверка габаритов', `${fmt(anomalyBlocked.length)} SKU заблокировано для расчётов и выгрузок: ` + anomalyBlocked.slice(0, 6).map(p => p.article).join(', ') + (anomalyBlocked.length > 6 ? '…' : '') + '. Исправьте значения или подтвердите их в разделе «Аномалии».');
+    /* v12.9.205: то же число, что и «Карантин аномальных габаритов» перед
+       выгрузкой, — второе сообщение про 292 SKU не повторяется. Причина и
+       список артикулов остаются доступны в разделе «Аномалии». */
+    else if (anomalyBlocked.length && quarantineEpisodeFresh(anomalyBlocked.length)) Toast.err('Обязательная проверка габаритов', `${fmt(anomalyBlocked.length)} SKU заблокировано для расчётов и выгрузок: ` + anomalyBlocked.slice(0, 6).map(p => p.article).join(', ') + (anomalyBlocked.length > 6 ? '…' : '') + '. Исправьте значения или подтвердите их в разделе «Аномалии».', 'anomaly');
     else if (options.suppressSummaryToast) { /* частичный досчёт для экспорта — без сводного тоста */ }
     else if (skipEcon) Toast.ok('Лёгкий импорт завершён', `${fmt(total)} SKU загружено и обогащено за ${elapsedMs} мс. Юнит-экономика не считалась — она посчитается при первом экспорте или входе в расчётные разделы.`);
     else Toast.ok('Пересчёт завершён', `⚡ ${fmt(total)} SKU за ${elapsedMs} мс (${fmt(speedSkuSec)} SKU/сек) · Все 5 маркетплейсов`);
@@ -23116,8 +23206,6 @@ function econQualityText(p) {
   const notes = [];
   if (p._stdDimsApplied && p._stdDimsApplied.estimated) notes.push('габариты — МЕДИАНА ПО КАТЕГОРИИ, не измерено: ' + (p._stdDimsApplied.source || 'категория'));
   else if (p._stdDimsCalc) notes.push('габариты для расчёта — СТАНДАРТНЫЕ (не измерены): ' + (p._stdDimsCalc.source || 'справочник'));
-  if (ozonTariffReminderDue() && ['OZON','ALL'].includes(S.settings.activeMarketplace || 'ALL'))
-    notes.push('Ozon: с 01.12.2026 сверьте новые тарифы; новая формула в этой версии не реализована');
   /* Закупка есть, цена продажи ещё не задана — это нормальный сценарий:
      приложение считает цену безубыточности и цену под целевую маржу. */
   if (num(p.cost) > 0 && num(p.price) <= 0 && num(p.tgtPrice) > 0) {
@@ -24155,17 +24243,38 @@ async function ensureCatalogSafeBeforeExport() {
     !S._cacheAuxError&&!S._hvcPersistError&&!S.settings.lastPersistError;
 }
 let _exportUnsafeWarned = false;
+/* v12.9.205 (проверка): ключ эпизода карантина. Раньше глушился только тост
+   «Карантин аномальных габаритов» перед выгрузкой. Но первым обычно приходит
+   тост пересчёта «Обязательная проверка габаритов» — он не проходил через этот
+   счётчик, и одно и то же число 292 дублировалось другими словами. Теперь оба
+   сообщения берут отметку из одного места: пока число аномальных SKU не
+   изменилось, в журнале остаётся одна запись. */
+const _quarantineEpisode = { n: 0, at: 0 };
+function quarantineEpisodeFresh(count) {
+  const now = Date.now();
+  if (_quarantineEpisode.n === count && now - _quarantineEpisode.at < 60000) return false;
+  _quarantineEpisode.n = count; _quarantineEpisode.at = now;
+  return true;
+}
 /* v12.9.95: заблокированные по аномалиям SKU молча отсекаются Exp.rows() и
    комплектом повторной загрузки — раньше пользователь мог не заметить потерю
    позиций из «круга». Предупреждаем ДО выгрузки, с количеством и примерами. */
 function warnQuarantinedBeforeExport() {
+  /* v12.9.205: одно и то же предупреждение приходило ДВАЖДЫ (журнал 06.12:
+     19:25:58 «Обязательная проверка габаритов» и 19:26:00 «Карантин аномальных
+     габаритов» — про одни и те же 292 SKU, через две секунды). Это не новая
+     информация, а шум, из-за которого предупреждениям перестают верить.
+     Теперь: в журнале остаётся одна запись на эпизод, а повтор с тем же числом
+     SKU в течение минуты молчит. Новое число (или новые аномалии) — снова
+     говорим. */
   try {
     const blocked = (S.rows || []).filter(x => x && x.dimensionAnomalyBlocked);
-    if (!blocked.length) return 0;
+    if (!blocked.length) { quarantineEpisodeFresh(0); return 0; }
+    if (!quarantineEpisodeFresh(blocked.length)) return blocked.length;
     Toast.warn('Карантин аномальных габаритов',
       fmt(blocked.length) + ' SKU заблокировано и НЕ попадёт в выгрузку: ' +
       blocked.slice(0, 6).map(x => x.article).join(', ') + (blocked.length > 6 ? '…' : '') +
-      '. Исправьте или подтвердите их в разделе «Аномалии», если они нужны в файле.');
+      '. Исправьте или подтвердите их в разделе «Аномалии», если они нужны в файле.', 'anomaly');
     return blocked.length;
   } catch (e) { return 0; }
 }
@@ -28404,7 +28513,7 @@ const UI = {
     }
     /* v12.9.12: карточка наценок по брендам живёт в разделе «Управление товарами» */
     if (v === 'goods' && typeof BrandMarkupUI !== 'undefined') setTimeout(() => { try { BrandMarkupUI.render(); } catch (e) {} }, 60);
-    if (v === 'unit' && !S.tariffs.loaded) Toast.warn('Проверьте тарифы', 'Встроенные параметры являются допущениями; фактические тарифы Ozon сверяйте в кабинете.');
+    if (v === 'unit' && !S.tariffs.loaded) Toast.warn('Проверьте тарифы', 'Встроенные параметры являются допущениями; фактические тарифы Ozon сверяйте в кабинете.', 'finance');
   },
   selInfo() {
     const el = $('#selInfo'); el.style.display = S.sel.size ? 'inline-flex' : 'none';
@@ -29997,7 +30106,7 @@ const PyEngine = {
           const total=cutCells.reduce((a,c)=>a+(Number(c.cells)||0),0);
           Toast.warn('Excel: сокращено '+fmt(total)+' ячеек',
             cutCells.slice(0,3).map(c=>'«'+(c.column||'колонка')+'»'+(Number(c.cells)>1?' — '+fmt(c.cells)+' шт.':'')+', до '+fmt(c.max_len||0)+' знаков').join('; ')+
-            '. Excel не принимает ячейку длиннее '+fmt(XLSX_CELL_MAX)+' символов, в файле стоит пометка «сокращено до '+fmt(XLSX_CELL_MAX)+'». Полный текст сохранит CSV той же выгрузкой. Каталог не изменён.');
+            '. Excel не принимает ячейку длиннее '+fmt(XLSX_CELL_MAX)+' символов, в файле стоит пометка «сокращено до '+fmt(XLSX_CELL_MAX)+'». Полный текст сохранит CSV той же выгрузкой. Каталог не изменён.', 'export');
         }
         const skipped=warnings?.skipped_formulas;
         if(Array.isArray(skipped) && skipped.length){
@@ -40574,9 +40683,9 @@ const OzonExport = {
           const target = Number(eco && eco.tgtPrice);
           if (eco && !eco.inputUnavailable && !eco.tariffIncomplete && eco.commissionRateConfirmed !== false && Number.isFinite(target) && target > 0 && target < 10000000 && !eco.returnRateInvalid) {
             price = target;
-            priceModelNote = 'Цена Ozon — ориентир модели; после изменения цены проверьте комиссию, маршрут, все расходы и налоги' +
-              (ozonTariffReminderDue() ? '; с 01.12.2026 сверьте ПЦТ и ставку Ozon: без ПЦТ расчёт идёт по прежней плоской ставке' : '');
-          } else priceModelError = (eco && (eco.inputUnavailable || eco.tariffIncomplete || eco.commissionRateConfirmed === false)) ? 'Не рассчитана цена Ozon: тариф или условия доставки не подтверждены' : 'Цена Ozon для целевой маржи не найдена в диапазоне модели';
+            priceModelNote = 'Цена Ozon — ориентир модели; после изменения цены проверьте комиссию, маршрут, все расходы и налоги';
+          } else if (eco && num(eco.limitPrice) > 0) priceModelError = 'Цена Ozon для целевой маржи не найдена: при заданной ПЦТ ' + fmt(num(eco.limitPrice)) + ' ₽ рост цены не увеличивает доход: всё сверх ПЦТ уходит в вознаграждение, а налог и эквайринг растут от цены — увеличьте ПЦТ в кабинете или снизьте расходы';
+          else priceModelError = (eco && (eco.inputUnavailable || eco.tariffIncomplete || eco.commissionRateConfirmed === false)) ? 'Не рассчитана цена Ozon: тариф или условия доставки не подтверждены' : 'Цена Ozon для целевой маржи не найдена в диапазоне модели';
         } catch (e) { priceModelError = 'Не удалось рассчитать цену Ozon: проверьте исходные данные'; }
       }
     }
@@ -47266,19 +47375,62 @@ const DataOnlyExport = {
     const v=c.custom?(p.custom||{})[c.key]:p[c.key];
     return v==null?'':typeof v==='object'?JSON.stringify(v):v;
   },
-  xlsxCell(column,row,value){
+  /* v12.9.205: длинная ячейка не отменяет файл и не режется молча — она
+     сокращается с тем же видимым маркером, что и в основной выгрузке.
+     Счёт ведётся ПО ХОДУ записи, без отдельного прохода по каталогу: на 123 646
+     строках лишний скан стоил бы секунды ради одного числа в тосте. */
+  _cutStart(){ this._cut={cells:0,columns:new Map()}; },
+  _cutNote(c,name,maxLen){
+    if(!this._cut)return;
+    const seen=this._cut.columns.get(c)||{name,key:c,cells:0,maxLen:0};
+    seen.cells++;seen.maxLen=Math.max(seen.maxLen,maxLen);
+    this._cut.columns.set(c,seen);this._cut.cells++;
+  },
+  _cutReport(){
+    const cut=this._cut;this._cut=null;
+    if(!cut||!cut.cells)return null;
+    return {cells:cut.cells,columns:[...cut.columns.values()]};
+  },
+  /* Тост о сокращении: один раз, после сборки, с настоящим числом ячеек. */
+  reportXlsxCuts(){
+    const cut=this._cutReport();
+    if(!cut)return null;
+    const total=cut.cells;
+    const cellsWord=(total%10===1&&total%100!==11)?'ячейка':((total%10>=2&&total%10<=4&&(total%100<10||total%100>=20))?'ячейки':'ячеек');
+    Toast.warn('Excel: сокращено '+fmt(total)+' '+cellsWord,
+      cut.columns.slice(0,3).map(c=>'«'+c.name+'»'+(c.cells>1?' — '+fmt(c.cells)+' шт.':'')+', до '+fmt(c.maxLen)+' знаков').join('; ')+
+      (cut.columns.length>3?' и ещё '+fmt(cut.columns.length-3):'')+
+      '. Excel не принимает ячейку длиннее '+fmt(XLSX_CELL_MAX)+' символов, поэтому в файле стоит пометка «сокращено до '+fmt(XLSX_CELL_MAX)+'». '+
+      'Полный текст сохранит CSV — кнопка «Скачать CSV». Каталог не изменён.', 'export');
+    return cut;
+  },
+  xlsxCell(column,row,value,name){
     const ref=COL_LET(column)+row;
     if(typeof value==='boolean')return `<c r="${ref}" t="b"><v>${value?1:0}</v></c>`;
     if(typeof value==='number')return Number.isFinite(value)?`<c r="${ref}"><v>${value}</v></c>`:`<c r="${ref}" t="e"><v>${Number.isNaN(value)?'#NUM!':'#DIV/0!'}</v></c>`;
     // Inline strings are not formulas. Do not apply the CSV apostrophe policy
     // to values-only XLSX, which must retain original text values.
-    const text=String(value??'').replace(/_x[0-9a-f]{4}_/gi,token=>'_x005F_'+token.slice(1)).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g,ch=>'_x'+ch.charCodeAt(0).toString(16).padStart(4,'0')+'_');
+    const raw=String(value??'');
+    /* Длину меряем по сырой строке: очистка управляющих символов заменяет их
+       пробелом и длину не меняет, а экранирование токенов _xHHHH_ Excel читает
+       обратно как один символ — на лимит в 32 767 оно не влияет. */
+    if(raw.length>XLSX_CELL_MAX)this._cutNote(column,String(name||'колонка '+(column+1)),raw.length);
+    /* v12.9.207: порядок «экранируем, потом обрезаем» — не наоборот.
+       truncateCellText чистит управляющие символы через xCtrlClean и заменяет
+       их ПРОБЕЛОМ; пока экранирование шло после чистки, ветка _xHHHH_ не
+       срабатывала никогда и данные терялись молча (в файле пробел). Теперь
+       литерал _x0041_ и управляющие символы попадают в XML как
+       _x005F_x0041_ / _x0001_ — так их пишет сам Excel — и читаются обратно
+       теми же символами, что были в каталоге. Обрезка работает по уже
+       экранированной строке, где запрещённых для XML символов нет. */
+    const escaped=raw.replace(/_x[0-9a-f]{4}_/gi,token=>'_x005F_'+token.slice(1)).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g,ch=>'_x'+ch.charCodeAt(0).toString(16).padStart(4,'0')+'_');
+    const text=truncateCellText(escaped,XLSX_CELL_MAX);
     return `<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${Exp._xE(text)}</t></is></c>`;
   },
   async run() {
     if(typeof Import!=='undefined')Import.cancelPick();
     const button=$('#dataExportRun');if(button.disabled)return;button.disabled=true;
-    let handle=null,sink=null,directTarget=null,needsCsv=false;
+    let handle=null,sink=null,directTarget=null;
     try{
       let format=$('#dataExportFormat').value==='csv'?'csv':'xlsx';
       // Request the destination while the click still has user activation.
@@ -47312,21 +47464,15 @@ const DataOnlyExport = {
         const present=new Set();for(const p of rows)for(const c of specs)if((c.custom?(p.custom||{})[c.key]:p[c.key])!==undefined)present.add(c);
         const cols=specs.filter(c=>c.custom||present.has(c));
         const headers=cols.map(c=>c.name+(c.custom?' [пользовательская: '+c.key+']':''));
-        if(format==='xlsx'){
-          let overflow='';
-          for(let i=0;i<rows.length&&!overflow;i++){
-            for(const c of cols){const value=this.value(rows[i],c);if(typeof value==='string'&&value.length>32767){overflow='Колонка «'+c.name+'», строка '+(i+2)+': '+value.length+' символов.';break;}}
-            if(i%1000===999){if(typeof UCCancel!=='undefined')UCCancel.check();await new Promise(resolve=>setTimeout(resolve,0));validate();}
-          }
-          if(overflow){
-            if(directTarget){
-              await directTarget.abort();directTarget=null;needsCsv=true;
-              Toast.warn('Для длинного текста нужен CSV',overflow+' Нажмите «Скачать CSV» и выберите файл .csv — все данные будут сохранены без обрезки.');return;
-            }
-            if(!await askConfirm('Лимит ячейки Excel',overflow+' Сохранить все данные в CSV UTF-8 без обрезки?','Сохранить CSV'))return;
-            format='csv';
-          }
-        }
+        /* v12.9.205: как и основная выгрузка, этот путь больше не отменяет
+           файл из-за ячейки длиннее лимита Excel. Раньше здесь оставалась
+           старая политика: sink закрывался, и пользователь видел «Для длинного
+           текста нужен CSV» без файла. Теперь значение сокращается с видимым
+           маркером (см. xlsxTruncationMarker), а CSV забирает текст целиком. */
+        /* v12.9.205: длина ячеек проверяется ПО ХОДУ записи (см. xlsxCell),
+           отдельного прохода по каталогу нет: на 123 646 строках он стоил бы
+           секунды ради одного числа в тосте. */
+
         if(format==='csv'){
           const quote=v=>'"'+safeCsvText(v).replace(/"/g,'""')+'"';
           let spool=directTarget;
@@ -47354,11 +47500,12 @@ const DataOnlyExport = {
             const file=archive.sheet('xl/worksheets/sheet1.xml');
             file.w(Exp._sheetOpen(false)+'<sheetData>');
             file.w('<row r="1">'+headers.map((v,j)=>this.xlsxCell(j,1,v)).join('')+'</row>');
+            this._cutStart();
             for(let i=0;i<rows.length;i+=100){
               for(let j=i;j<Math.min(i+100,rows.length);j++){
                 const n=j+2;
                 file.w(`<row r="${n}">`);
-                for(let k=0;k<cols.length;k++){file.w(this.xlsxCell(k,n,this.value(rows[j],cols[k])));if(archive.needsFlush)await archive.flush();}
+                for(let k=0;k<cols.length;k++){file.w(this.xlsxCell(k,n,this.value(rows[j],cols[k]),cols[k].name));if(archive.needsFlush)await archive.flush();}
                 file.w('</row>');
               }
               await archive.flush();
@@ -47373,10 +47520,10 @@ const DataOnlyExport = {
             await archive.add('xl/styles.xml',Exp._stylesXml([]));
             blob=await archive.finish();
           }catch(e){await archive.abort();throw e;}
+          this.reportXlsxCuts();
 
         }
       }
-      if(needsCsv)return;
       if(directTarget){Toast.ok('Файл сохранён на диск','UC_data_without_calculations.'+format+' — место в браузере при этом не потрачено');return;}
       if(handle){sink=await handle.createWritable();await sink.write(blob);await sink.close();sink=null;return;}
       Exp.download(blob,'UC_data_without_calculations.'+format);
@@ -55950,41 +56097,14 @@ const BrandMarkupUI = {
   }
 };
 
-/* Напоминание не перехватывает клики, не пересчитывает каталог и не
-   блокирует экспорт. В открытой вкладке проверяем дату также при фокусе. */
+/* v12.9.207: плашки и тоста-напоминания больше нет. Раньше здесь жил
+   OzonDeadlineGuard: календарный таймер, который показывал плашку при входе,
+   а затем тост «Проверьте тарифы Ozon». Тарифы сверены — значит, повторять
+   нечего. Оставлен пустой совместимый объект: вызовы start()/check() есть в
+   коде старта и в тестах, и молчаливый no-op честнее, чем удалённый метод. */
 const OzonDeadlineGuard = {
-  armed:false, dismissed:false, shown:false, timer:0,
-  start() {
-    if (this.armed) return;
-    this.armed=true;
-    const open=document.getElementById('ozonTariffReminderSettings');
-    const registry=document.getElementById('ozonTariffReminderRegistry');
-    const dismiss=document.getElementById('ozonTariffReminderDismiss');
-    if (open) open.onclick=()=>OzonAdvisor.openSettings('ozon');
-    if (registry) registry.onclick=()=>{ UI.go('unit'); setTimeout(()=>document.getElementById('tarFromFile')?.scrollIntoView({behavior:'smooth',block:'center'}),100); };
-    if (dismiss) dismiss.onclick=()=>{ this.dismissed=true; this.check(); };
-    document.addEventListener('visibilitychange',()=>{ if (!document.hidden) this.check(); });
-    window.addEventListener('focus',()=>this.check());
-    this.check();
-  },
-  schedule() {
-    clearTimeout(this.timer);
-    if (!this.armed || ozonTariffReminderDue()) return;
-    const ms=Math.max(0, ozonTariffReminderAt()-Date.now());
-    this.timer=setTimeout(()=>this.check(),Math.min(86400000,ms)+50);
-  },
-  check() {
-    if (!this.armed) return false;
-    const due=ozonTariffReminderDue(), box=document.getElementById('ozonTariffReminder');
-    if (box) box.style.display=due && !this.dismissed ? 'flex' : 'none';
-    if (!due) { this.shown=false; this.schedule(); return false; }
-    clearTimeout(this.timer);
-    if (!this.shown && !this.dismissed) {
-      this.shown=true;
-      Toast.warn('Проверьте тарифы Ozon', 'С 01.12.2026 загрузите и сверьте актуальные условия; новая формула не реализована, расчёт остаётся ориентировочным.');
-    }
-    return true;
-  }
+  armed:false, dismissed:true, shown:false, timer:0,
+  start(){ return false; }, schedule(){}, check(){ return false; }, stop(){}
 };
 
 /* ================================ 28. СТАРТ ============================== */

@@ -30,11 +30,23 @@ const {chromium:pw}=require('playwright-core'),ch=require('@sparticuz/chromium')
   assert.equal(readback.count,n+1);assert(readback.allArticles);assert.equal(readback.first,'00000000');assert.equal(readback.last,String(n-1).padStart(8,'0'));
   await page.waitForFunction(()=>!document.querySelector('#expRun').disabled);
   // Long normalized OE: actual confirmation dialog and CSV download.
-  const expected=await page.evaluate(()=>{const long=Array.from({length:9000},(_,i)=>'LONG'+String(i).padStart(5,'0')).join(' / ');S.rows[0].oe_numbers=long;return normalizedOeForExport(S.rows[0])});assert(expected.length>32767);
+  const expected=await page.evaluate(()=>{const long=Array.from({length:9000},(_,i)=>'LONG'+String(i).padStart(5,'0')).join(' / ');
+   S.rows[0].oe_numbers=long;bumpVersion(); /* путь реальной правки: версия каталога растёт, кэш предупреждения пересчитывается */
+   return normalizedOeForExport(S.rows[0])});assert(expected.length>32767);
   await open('xlsx');const longCsv=await download(()=>page.click('#expRunCsv'));assert(longCsv.name.endsWith('.csv'));assert(longCsv.bytes.toString('utf8').includes(expected));
   await page.waitForFunction(()=>!document.querySelector('#expRun').disabled);
-  await open('xlsx');await page.click('#expRun');await page.waitForSelector('#mGen.on');assert(await page.locator('#mgBody').innerText().then(t=>t.includes('32767')));
-  const fallback=await download(()=>page.click('#mgApply'));assert(fallback.name.endsWith('.csv'));assert(fallback.bytes.toString('utf8').includes(expected));
+  /* v12.9.205: длинная ячейка больше не отменяет XLSX и не спрашивает
+     подтверждения через mGen. Предупреждение стоит в самом окне выгрузки
+     (с кнопкой CSV), а XLSX собирается с видимой пометкой «сокращено». */
+  await open('xlsx');
+  await page.waitForFunction(()=>{const b=document.querySelector('#expLongTextNotice');return b&&!b.hidden&&b.innerText.includes('32767')});
+  /* Ужатый файл не скачиваем: 1000 строк × сокращённый OE — лишние секунды.
+     Достаточно, что диалога нет и пометка о сокращении видна в самом окне.
+     Содержимое сокращённой ячейки проверяет клиентский
+     export-xlsx-long-text-client.js — там это стоит миллисекунды. */
+  assert(!await page.locator('#mGen').evaluate(el=>el.classList.contains('on')),'диалог подтверждения больше не открывается');
+  await page.waitForFunction(()=>!document.querySelector('#expRun').disabled);
+  const fallback=await download(()=>page.click('#expLongTextToCsv'));assert(fallback.name.endsWith('.csv'));assert(fallback.bytes.toString('utf8').includes(expected));
   await page.waitForFunction(()=>!document.querySelector('#expRun').disabled);
   // Automatic click might be blocked by browser policy: ready URL still works
   // after the old 800ms lifetime and lets the user click a real visible link.
@@ -42,26 +54,41 @@ const {chromium:pw}=require('playwright-core'),ch=require('@sparticuz/chromium')
   // v12.9.187: original OE columns need the same protection as the normalized
   // export-only list. Real OZON.csv had 41,066 characters in oe_numbers/oe_norm.
   await page.evaluate(()=>{Exp.pick=Object.fromEntries(exportCatalog().map(c=>[c.k,['article','oe_numbers','oe_norm'].includes(c.k)]))});
-  await open('xlsx');await page.click('#expRun');await page.waitForSelector('#mGen.on');
-  assert(await page.locator('#mgBody').innerText().then(t=>t.includes('OE-номера')&&t.includes('32767')));
-  const originalFallback=await download(()=>page.click('#mgApply'));assert(originalFallback.name.endsWith('.csv'));assert(originalFallback.bytes.toString('utf8').includes(expected));
+  await open('xlsx');
+  await page.waitForFunction(()=>{const b=document.querySelector('#expLongTextNotice');return b&&!b.hidden&&b.innerText.includes('32767')&&b.innerText.includes('OE-номера')});
+  const originalFallback=await download(()=>page.click('#expLongTextToCsv'));assert(originalFallback.name.endsWith('.csv'));assert(originalFallback.bytes.toString('utf8').includes(expected));
   await page.waitForFunction(()=>!document.querySelector('#expRun').disabled);
-  // Declining keeps the export dialog open and publishes no new file.
+  /* Закрытие окна выгрузки по-прежнему ничего не публикует: файла нет,
+     каталог не изменился. Раньше здесь отменялся диалог mGen — его больше нет. */
   let unexpected=0;const observe=()=>unexpected++;page.on('download',observe);
-  await open('xlsx');await page.click('#expRun');await page.waitForSelector('#mGen.on');await page.locator('#mGen [data-close]').first().click();
-  await page.waitForFunction(()=>!document.querySelector('#expRun').disabled);assert(await page.locator('#mExport').evaluate(el=>el.classList.contains('on')));assert.equal(unexpected,0);page.off('download',observe);
+  await open('xlsx');await page.locator('#mExport [data-close]').first().click();
+  await page.waitForFunction(()=>!document.querySelector('#mExport').classList.contains('on'));assert.equal(unexpected,0);page.off('download',observe);
   // Failure also keeps modal open, restores the button and does not clear data.
   await page.evaluate(()=>{window.savedCsv=Exp.csvAsync;Exp.csvAsync=async()=>{throw Error('injected export failure')}});
-  await open('xlsx');await page.click('#expRunCsv');await page.waitForFunction(()=>!document.querySelector('#expRun').disabled);
+  await open('csv');await page.click('#expRunCsv');await page.waitForFunction(()=>!document.querySelector('#expRun').disabled);
   assert(await page.locator('#mExport').evaluate(el=>el.classList.contains('on')));assert.equal(await page.evaluate(()=>S.rows.length),n);
   await page.evaluate(()=>{Exp.csvAsync=window.savedCsv});
   // Values-only XLSX has the same Excel limit; do not silently truncate it.
   await page.evaluate(()=>{document.querySelector('#mExport').classList.remove('on');UI.go('export');document.querySelector('#exportPanelData').style.display='block';document.querySelector('#dataExportFormat').value='xlsx'});
-  await page.click('#dataExportRun');await page.waitForSelector('#mGen.on');const values=await download(()=>page.click('#mgApply'));assert(values.name.endsWith('.csv'));assert(values.bytes.toString('utf8').includes('LONG08999'));
+  /* v12.9.205: и здесь нет диалога mGen — XLSX собирается, длинная ячейка
+     сокращается с пометкой, а полный список забирает CSV. */
+  const values=await download(()=>page.click('#dataExportRun'));assert(values.name.endsWith('.xlsx'));
+  /* Считаем по всем ячейкам листа: важно, что длинный OE не потерялся молча,
+     а несёт видимую пометку. Привязка к номеру строки хрупкая — SheetJS
+     нумерует строки листа с нуля, а у нас есть шапка. */
+  const valuesCut=await page.evaluate(bytes=>{const wb=XLSX.read(new Uint8Array(bytes),{type:'array'});
+   const rows=XLSX.utils.sheet_to_json(wb.Sheets['Данные'],{header:1,raw:true,defval:''});
+   let n=0;for(const r of rows)for(const v of r)if(typeof v==='string'&&v.includes('сокращено до'))n++;
+   return n},Array.from(values.bytes));
+  assert.equal(valuesCut,1,'в листе «Данные» ровно одна сокращённая ячейка с пометкой');
+  await page.waitForFunction(()=>!document.querySelector('#dataExportRun').disabled);
+  /* Полный текст забирает CSV-кнопка выгрузки «без расчётов». */
+  const valuesCsv=await download(()=>page.click('#dataExportRunCsv'));assert(valuesCsv.name.endsWith('.csv'));assert(valuesCsv.bytes.toString('utf8').includes('LONG08999'));
+  await page.waitForFunction(()=>!document.querySelector('#dataExportRunCsv').disabled);
   // v12.9.181: a real UI click chooses the destination BEFORE preparation.
   // OPFS is poisoned: success proves both formats never touch browser quota.
   await page.evaluate(()=>{
-   S.rows[0].oe_numbers='OE0';
+   S.rows[0].oe_numbers='OE0';bumpVersion();
    window.__direct={current:null,opfs:0,pickers:0,order:[]};
    BrowserExportSpool.create=async()=>{window.__direct.opfs++;throw new DOMException('injected quota','QuotaExceededError')};
    const guard=exportGuard;exportGuard=async(...args)=>{window.__direct.order.push('guard');return guard(...args)};

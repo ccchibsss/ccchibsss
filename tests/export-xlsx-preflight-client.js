@@ -97,6 +97,21 @@ ctx.Exp.pick = { article: true, oe_numbers: true, applicability: true };
   assert.strictEqual(ctx.Exp._preflight, '');
   assert.strictEqual(notice.hidden, true, 'предупреждение исчезает без OE-колонок');
 
+  /* 4a. v12.9.207: кэш обязан следовать за данными. Ключ кэша — версия
+     каталога + число строк + набор колонок; правка ячейки поднимает версию
+     (bumpVersion) и вердикт пересчитывается. Проверяем в обе стороны: если
+     тест забудет поднять версию, предупреждение застрянет на прошлом наборе. */
+  catalog = COLS;
+  ctx.Exp.pick = { article: true, oe_numbers: true, applicability: true };
+  rows[1].oe_numbers = 'OE' + 'Y'.repeat(41000);
+  ctx.S.catalogVersion += 1;
+  await ctx.Exp.preflightXlsx();
+  assert.strictEqual(ctx.Exp._preflightCells, 2, 'новая длинная ячейка видна сразу');
+  rows[1].oe_numbers = 'OE1';
+  ctx.S.catalogVersion += 1;
+  await ctx.Exp.preflightXlsx();
+  assert.strictEqual(ctx.Exp._preflightCells, 1, 'удаление длинного значения тоже видно сразу');
+
   // 5. Plural forms stay correct for the real report counts.
   const plural = n => {
     ctx.Exp._preflightCells = n;

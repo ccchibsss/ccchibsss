@@ -94,12 +94,13 @@ const {chromium:pw}=require('playwright-core'),ch=require('@sparticuz/chromium')
   assert.equal(valuesRead.count,n+1);assert.equal(valuesRead.last,String(n-1).padStart(8,'0'));assert.equal(valuesRead.econPending,false);
   await page.evaluate(()=>{document.querySelector('#dataExportFormat').value='csv'});
   const valuesCsv=await waitFile(()=>page.click('#dataExportRunCsv'),'values-only CSV');assert(valuesCsv.name.endsWith('.csv'));
-  // Oversized direct XLSX must stop after abort, not fall through to a bogus download.
+  // v12.9.205: an oversized cell no longer cancels the file — the same contract
+  // as the main export. The workbook is published and the toast reports the cut.
   await page.evaluate(()=>{S.rows[0].custom.extra='x'.repeat(32768);document.querySelector('#dataExportFormat').value='xlsx';document.querySelector('#toasts').replaceChildren()});
   await page.click('#dataExportRun');
-  await page.waitForFunction(()=>document.querySelector('#toasts').innerText.includes('Для длинного текста нужен CSV')&&!document.querySelector('#dataExportRun').disabled,null,{timeout:30000});
-  const overflow=await page.evaluate(()=>{const d=window.__exports,r=d.current;return{closed:r.closed,aborts:r.aborts,file:!!r.file,opfs:d.opfs,downloads:d.downloads,rows:S.rows.length,text:S.rows[0].custom.extra.length}});
-  assert.deepEqual(overflow,{closed:0,aborts:1,file:false,opfs:0,downloads:0,rows:n,text:32768});
+  await page.waitForFunction(()=>/сокращено 1 ячейка/.test(document.querySelector('#toasts').innerText)&&!document.querySelector('#dataExportRun').disabled,null,{timeout:30000});
+  const overflow=await page.evaluate(async()=>{const d=window.__exports,r=d.current;const wb=XLSX.read(new Uint8Array(await r.file.arrayBuffer()),{type:'array'});const rows=XLSX.utils.sheet_to_json(wb.Sheets['Данные'],{header:1,raw:true});const idx=rows[0].findIndex(h=>String(h).startsWith('Своя')),cell=String(idx>=0?rows[1][idx]:'');return{closed:r.closed,aborts:r.aborts,file:!!r.file,opfs:d.opfs,downloads:d.downloads,rows:S.rows.length,text:S.rows[0].custom.extra.length,cut:cell.length<=32767&&cell.includes('сокращено до 32767')}});
+  assert.deepEqual(overflow,{closed:1,aborts:0,file:true,opfs:0,downloads:0,rows:n,text:32768,cut:true});
   await page.evaluate(()=>{S.rows[0].custom.extra='raw 0'});
   // Grouped files use the same full panel and the same disk sink contract.
   await waitFile(()=>runOzon('csv_utf8','cat'),'Ozon grouped CSV');
