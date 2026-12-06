@@ -90,7 +90,16 @@ const {chromium:pw}=require('playwright-core'),ch=require('@sparticuz/chromium')
    if(!downloaded)throw Error('values-only download missing: '+document.querySelector('#toasts').textContent+' / activation='+String(navigator.userActivation?.isActive));
    const dw=XLSX.read(await downloaded.arrayBuffer(),{type:'array'}),actual=XLSX.utils.sheet_to_json(dw.Sheets['Данные'],{header:1,raw:true,defval:''});
    const specs=DataOnlyExport.specs(),present=specs.filter(c=>c.custom||rows.some(p=>p[c.key]!==undefined));
-   const expected=rows.map(p=>present.map(c=>DataOnlyExport.value(p,c)));
+   /* v12.9.207: сравнивать с value(p,c) как есть нельзя. XLSX не может хранить
+      управляющий символ  и литерал _x0041_ — писатель экранирует их в
+      _x0001_ / _x005F_x0041_ (иначе Excel прочитает их как спецпоследовательность).
+      Значит ожидание — value() ПОСЛЕ того же экранирования; так проверка
+      сравнивает содержимое файла, а не представимость текста в XLSX.
+      Прежняя версия падала здесь всегда на неизменном приложении. */
+   const xlsxSafe=v=>String(v==null?'':v)
+     .replace(/_x[0-9a-f]{4}_/gi,t=>'_x005F_'+t.slice(1))
+     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g,ch=>'_x'+ch.charCodeAt(0).toString(16).padStart(4,'0')+'_');
+   const expected=rows.map(p=>present.map(c=>{const v=DataOnlyExport.value(p,c);return typeof v==='string'?xlsxSafe(v):v;}));
    if(JSON.stringify(actual.slice(1))!==JSON.stringify(expected)){const k=expected.findIndex((r,i)=>JSON.stringify(r)!==JSON.stringify(actual[i+1]));throw Error('values-only row '+k+' '+JSON.stringify({actual:actual[k+1],expected:expected[k],cols:present.map(c=>c.key)}));}if(!S._econPending)throw Error('values-only calculated economics');
    // Quota and cancellation must abort partial ZIPs, with no published file.
    let diskWrites=0;BrowserExportSpool.create=async()=>({disk:true,write:async()=>{if(++diskWrites===2)throw Error('injected quota')},finish:async()=>{throw Error('partial file published')},abort:async()=>{aborts++}});
