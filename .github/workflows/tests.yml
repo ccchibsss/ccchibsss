@@ -43,6 +43,7 @@ jobs:
           node tests/ozon-audit-fixes-client.js
           node tests/error-log-client.js
           node tests/export-xlsx-long-text-client.js
+          node tests/export-two-sheets-client.js
           node tests/export-default-set-client.js
           node tests/embedded-fonts-client.js
           node tests/volatile-storage-client.js

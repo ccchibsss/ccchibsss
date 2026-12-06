@@ -182,16 +182,16 @@ const toBytes = b64 => Array.from(Buffer.from(b64, 'base64'));
       assert.strictEqual(Number(cell), want, `характеристика «${header}» в выгрузке: ` + String(cell));
     }
 
-    /* «Вводы и ставки»: вес/габариты A-DATE — исходные числа, а не дата и не 0. */
+    /* v12.9.204: габариты живут на листе «Товары» — исходные числа, а не дата и не 0. */
     const DIMS = ['Вес, кг', 'Длина, см', 'Ширина, см', 'Высота, см'];
     const inputs = sheets.find(s => hasAll(s, DIMS));
-    assert(inputs, 'лист «Вводы и ставки» с габаритами не найден');
+    assert(inputs, 'лист с габаритами не найден');
     for (const [header, want] of [['Вес, кг', 41014], ['Длина, см', 8.5], ['Ширина, см', 1.25], ['Высота, см', 23.5]]) {
       assert.strictEqual(findCell(inputs, header), want, `${header} A-DATE в выгрузке`);
     }
     /* Контрольная строка с обычными числами не должна измениться. */
     const plainRow = inputs.rows.find(r => r[0] === 'A-PLAIN');
-    assert(plainRow, 'строка A-PLAIN на листе «Вводы и ставки»');
+    assert(plainRow, 'строка A-PLAIN на листе с габаритами');
     for (const [header, want] of [['Вес, кг', 1.25], ['Длина, см', 10], ['Ширина, см', 20], ['Высота, см', 30]]) {
       assert.strictEqual(plainRow[inputs.rows[0].indexOf(header)], want, `контрольный ${header} A-PLAIN`);
     }

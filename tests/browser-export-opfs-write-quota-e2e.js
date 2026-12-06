@@ -98,7 +98,7 @@ const ch = require('@sparticuz/chromium');
         const sheet = XLSX.utils.sheet_to_json(wb.Sheets['Юнит-экономика'], { header: 1, raw: true });
         return {
           csv: { completed: csv.completed, requests: csv.requests, writes: csv.writes, aborts: csv.aborts, finishes: csv.finishes, downloads: csv.downloads, name: csv.name, rows: csvText.split(/\r?\n/).filter(Boolean).length - 1, last: csvText.includes('00000039') },
-          xlsx: { completed: xlsx.completed, requests: xlsx.requests, writes: xlsx.writes, aborts: xlsx.aborts, finishes: xlsx.finishes, downloads: xlsx.downloads, name: xlsx.name, signature: xlsx.bytes[0] + xlsx.bytes[1] * 256, rows: sheet.length - 1, last: sheet[sheet.length - 1][0] },
+          xlsx: { completed: xlsx.completed, requests: xlsx.requests, writes: xlsx.writes, aborts: xlsx.aborts, finishes: xlsx.finishes, downloads: xlsx.downloads, name: xlsx.name, signature: xlsx.bytes[0] + xlsx.bytes[1] * 256, rows: sheet.length - 1, units: XLSX.utils.sheet_to_json(wb.Sheets['Товары'], { header: 1, raw: true }).length - 1, last: sheet[sheet.length - 1][0] },
           notices: document.querySelector('#toasts').innerText
         };
       } finally {
@@ -122,6 +122,7 @@ const ch = require('@sparticuz/chromium');
     assert.strictEqual(result.csv.last, true);
     assert.strictEqual(result.xlsx.signature, 0x4b50);
     assert.strictEqual(result.xlsx.last, '00000039');
+    assert.strictEqual(result.xlsx.units, 40, 'xlsx: лист «Товары» со всеми строками');
     assert(result.csv.name.endsWith('.csv') && result.xlsx.name.endsWith('.xlsx'));
     assert(result.notices.includes('Повторяю формирование файла в памяти'), 'fallback notice missing');
     assert.strictEqual(errors.length, 0, errors.join('\n'));

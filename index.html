@@ -9425,11 +9425,11 @@ try {
         <div><label class="f">Разделитель</label><select id="expDelim" style="min-width:130px"><option value=";">точка с запятой</option><option value=",">запятая</option><option value="&#9;">табуляция</option></select></div>
         <div><label class="f">Кодировка</label><select id="expEnc" style="min-width:130px"><option value="utf8">UTF-8 + BOM</option><option value="cp1251">Windows-1251</option></select></div>
       </div>
-      <div><label class="f">Листы</label><select id="expSheetsSel" multiple size="6" style="min-width:170px;max-height:120px" title="Ctrl+клик — несколько листов; «Юнит-экономика» включён всегда"><option selected>Юнит-экономика</option><option selected>Вводы и ставки</option><option selected>Категории</option><option>Тарифы</option><option>Сводка</option></select></div>
+      <div><label class="f">Листы</label><select id="expSheetsSel" multiple size="6" style="min-width:170px;max-height:120px" title="Ctrl+клик — несколько листов; «Товары» и «Юнит-экономика» включены всегда"><option selected>Товары</option><option selected>Юнит-экономика</option><option>Категории</option><option>Тарифы</option><option>Сводка</option></select></div>
       <div><label class="f">Объём</label><select id="expScope" style="min-width:150px"><option value="filter">текущий фильтр</option><option value="all">весь каталог</option><option value="sel">выделенные</option></select></div>
       <div><label class="f" for="expChzFilter">ЧЗ по списку</label><select id="expChzFilter" style="min-width:155px"><option value="all">Все</option><option value="yes">Да — совпало</option><option value="no">Нет — не совпало</option><option value="unknown">Проверить</option></select> <button type="button" class="btn sm gh" id="expChzSettings">Список…</button></div>
       <div style="flex:1 1 300px;min-width:240px"><label class="f" for="expCategories">Категории (через |)</label><input id="expCategories" type="text" list="expCategorySuggestions" placeholder="Все категории" autocomplete="off" style="width:100%" aria-describedby="expCategoryHint"><datalist id="expCategorySuggestions"></datalist><div class="hint" id="expCategoryHint" style="margin-top:5px">Пусто — все категории. Например: Подвеска | Тормозная система</div></div>
-      <div><label class="f">Формулы Excel</label><div class="sw on" id="expFormulas" style="margin-top:3px" title="Формулы пересчитывают суммы по сохранённым удельным расходам. Смена цены в Excel не обновляет ставки, налоги, доставку и тарифные пороги — заново пересчитайте в Unit-control."></div></div>
+      <div><label class="f">Формулы Excel</label><div class="sw on" id="expFormulas" style="margin-top:3px" title="Лист «Юнит-экономика» считает формулами от своих же входов: правите цену, себестоимость, комиссию, логистику, прочие расходы или налог — ЧП, маржа и цена безубыточности пересчитываются сразу. Ставки и тарифы в процентах Excel заново не запрашивает: после смены тарифов пересчитайте в Unit-control."></div></div>
       <div id="econReady" style="flex:1 1 100%;margin-top:2px"></div>
       <div><label class="f">Защита ячеек</label><div class="sw on" id="expProtect" style="margin-top:3px"></div></div>
       <div><label class="f">Исключения слов</label><div class="sw on" id="expExclSw" style="margin-top:3px" title="Каталог V: не выгружать товары со словами-исключениями в названии"></div></div>
@@ -13660,7 +13660,7 @@ const ROWH = 34, PAGE = 60;
 /* ================== ЕДИНЫЙ РЕЕСТР ЛИМИТОВ (без магических чисел) ==================
    Все пороги производительности/квот собраны здесь; меняются в одном месте. */
 /* v10.4: единая версия приложения (зеркало APP_VERSION в GAS-бэкенде) */
-const APP_VERSION = '12.9.203-xlsx-long-text';
+const APP_VERSION = '12.9.204-two-sheets-unit-econ';
 const CONST = {
   WORKER_THRESHOLD: 20000,    // с этого размера filter/sort уходят в Web Worker
   GAS_SYNC_MAX: 20000,        // клиентский предел синхронизации в GAS (лимит 6 мин)
@@ -30030,13 +30030,11 @@ const PyEngine = {
       const requested=articles ? new Set(articles.map(p=>JSON.stringify([p.article,p.brand || '']))) : null;
       const exportRows=S.rows.filter(p=>!requested || requested.has(JSON.stringify([p.article,p.brand || ''])));
       const useFormulas=isXlsx && (!$('#expFormulas') || $('#expFormulas').classList.contains('on'));
-      const inputKeys=exportInputSheetKeys();
-      const mainCols=selectedColumns.map((c,i)=>({c,i})).filter(x=>!inputKeys.has(x.c.k));
-      const inputCols=selectedColumns.map((c,i)=>({c,i})).filter(x=>inputKeys.has(x.c.k));
-      const articleIndex=selectedColumns.findIndex(c=>c.k==='article');
-      if(articleIndex>=0 && !inputCols.some(x=>x.c.k==='article')) inputCols.unshift({c:selectedColumns[articleIndex],i:articleIndex});
-      const sheets=isXlsx ? [{name:'Юнит-экономика',indices:mainCols.map(x=>x.i)},
-        {name:'Вводы и ставки',indices:inputCols.map(x=>x.i)}] : null;
+      /* v12.9.204: движок собирает те же два листа, что и браузер, — «Товары»
+         со всеми выбранными колонками и короткую «Юнит-экономику» по схеме
+         UnitEconSheet (движок сам добавляет её колонки и формулы). */
+      const sheets=isXlsx ? [{name:'Товары',indices:selectedColumns.map((c,i)=>i)},
+        {name:'Юнит-экономика',indices:selectedColumns.map((c,i)=>i)}] : null;
       // Shared presentation semantics: src/custom, unavailable values, text codes and numeric formats.
       const cells=exportRows.map((p,rowIndex)=>({article:p.article,brand:p.brand || '',
         custom:p.custom || {},
@@ -46896,10 +46894,6 @@ function normalizedOeForExport(p) {
  * v10.4 ИНВАРИАНТ: формулы xl сведены с computeEconomics (JS). Если пользователь снял колонку,
  * на которую ссылается формула, ссылка даёт 'undefined' и райтер пишет JS-значение вместо
  * формулы — расхождений нет ни в одном сочетании колонок. */
-function exportInputSheetKeys() { return new Set(['weight','length','width','height','stock','minStock',
-      'commPct','acqPct','agencyFeePerSku','boostPct','taxPct','cofinPct','promoCofin','cheapFbsApplied','cheapFbsRate','cheapFbsBaseRate','cheapFbsVolumeRounded','cheapFbsReason','cheapFbsAmount','cheapFbsFlag','tariffLastMileP','buyerDeliveryUnit','uLog','uSc','uPack','uTransitPack','uRet','storageUnit','returnStorageUnit','nonStdUnit','lateShipUnit','taxUnit','listingUnit','lastMileP','returnPct','noBuyPct','returnLogK','returnPerKg','returnFixed','returnStorageDays','returnStoragePerDay','slaPenaltyPerUnit','lgKg','stL','prUnit','days',
-      'visible','visibleReason','excluded','deletePending','markRequired','markCompliant','multUsed','multiplicity','stdDimsExport','autoFillNote',
-      'commWB','logWB','retWB','ozonScheme','ozonIsKgt','ozonLiters','commOzon','dropoffOzon','midMileOzon','lastMileOzon','logOzon','realFbsServiceOzon','retOzon','handOverOzon','nonStdOzon','ozonRateConf','lateShipOzon','shipDiscOzon','retStoreOzon','nonStdWhyOzon','commYM','logYM','retYM','commMM','logMM','retMM','commAvito','logAvito','retAvito']); }
 
 function exportCatalogCellValue(c, p) {
       let v = c.src ? c.src(p) : c.custom ? (p.custom || {})[c.custom] : (p[c.k] ?? '');
@@ -47445,6 +47439,154 @@ const EXPORT_PRESETS = [
       'profitMM', 'marginMM', 'profitAvito', 'marginAvito']
   }
 ];
+/* v12.9.204: схема листа «Юнит-экономика» — короткий расчётный лист, который
+   действительно считает.
+   Повторяет лист «Юнит-экономика ОСНОВНАЯ» из образца «Юнитка OZON 7.10.25»
+   в упрощённом виде: там входы стоят рядом с результатом, а не спрятаны на
+   отдельном листе.
+
+   Правило точности: входы листа 2 — те же числа, по которым приложение уже
+   посчитало ЧП, а «прочие расходы» — остаток (все затраты минус названные
+   статьи). Поэтому ЧП листа 2 в исходном состоянии совпадает с ЧП приложения
+   до копейки, а после любой правки пересчитывается той же формулой. Иначе
+   файл показывал бы одно, а после первой же правки — другое.
+
+   Колонок пятнадцать: артикул и бренд (обязательны, ссылками на лист 1),
+   шесть входов, которые правят руками, и результаты формулами. */
+const UnitEconSheet = {
+  /* Входы листа 2: числа, которые пользователь меняет прямо в файле. */
+  inputKeys() {
+    return ['price', 'cost', 'commission', 'logisticsTotal', 'otherCosts', 'tax'];
+  },
+  /* Колонки листа 2: ключ, заголовок, ширина, формат и роль. */
+  columns() {
+    const inp = (k, n, w, f) => ({ k, n, w, f: f || '#,##0.00', role: 'input' });
+    const calc = (k, n, w, f) => ({ k, n, w, f: f || '#,##0.00', role: 'calc' });
+    return [
+      { k: 'article', n: 'Артикул', w: 18, f: '@', role: 'ref' },
+      { k: 'brand', n: 'Бренд', w: 14, f: '@', role: 'ref' },
+      { k: 'name', n: 'Название', w: 34, f: '@', role: 'ref' },
+      inp('price', 'Цена продажи, ₽', 13),
+      inp('cost', 'Себестоимость, ₽', 14),
+      inp('commission', 'Комиссия площадки, ₽', 15),
+      inp('logisticsTotal', 'Логистика, ₽/ед.', 14),
+      inp('otherCosts', 'Прочие расходы, ₽/ед.', 15),
+      inp('tax', 'Налог, ₽/ед.', 12),
+      calc('revenue', 'Выручка, ₽/ед.', 13),
+      calc('totalCosts', 'Всего расходов, ₽/ед.', 16),
+      calc('netProfit', 'ЧП на 1 ед., ₽', 15, '#,##0.00;[Red]-#,##0.00'),
+      calc('margin', 'Маржа, %', 11, '0.0'),
+      calc('markup', 'Наценка к закупке, %', 15, '0.0;[Red]-0.0'),
+      calc('breakEven', 'Цена безубыточности, ₽', 18)
+    ];
+  },
+  /* «Все затраты на единицу» так, как их считает приложение: цена минус ЧП.
+     Если экономика строки недоступна, затрат нет — не выдумываем ноль вместо
+     честной пустой ячейки. */
+  totalCosts(p) {
+    if (genericEconExportUnavailable(p) || exportCellUnavailable(p, 'netProfit', 'calc')) return null;
+    const price = num(p.effPrice), net = num(p.netProfit);
+    if (!(price > 0)) return null;
+    return round(price - net, 2);
+  },
+  /* Значение колонки листа 2 для строки каталога: входы — числа из расчёта
+     (их и правят в файле), результат — кэш того же числа, чтобы файл читался
+     даже без пересчёта Excel. */
+  value(c, p) {
+    const total = this.totalCosts(p);
+    switch (c.k) {
+      case 'article': return p.article == null ? '' : String(p.article);
+      case 'brand': return p.brand == null ? '' : String(p.brand);
+      case 'name': return p.name == null ? '' : String(p.name);
+      case 'price': return p.effPrice == null || p.effPrice === '' ? '' : round(num(p.effPrice), 2);
+      case 'cost': return round(num(costWithMultiplicity(p)), 2);
+      case 'commission': return round(num(p.commission), 2);
+      case 'logisticsTotal': return round(num(p.logistics) + num(p.lastMile) + num(p.scDelivery), 2);
+      case 'tax': return round(num(p.tax), 2);
+      case 'otherCosts': {
+        /* Остаток: всё, что приложение списало сверх названных статей
+           (спецтарифы, эквайринг, продвижение, хранение, возвраты, штрафы).
+           Отрицательным быть не может — вычитаем только части той же суммы. */
+        if (total === null) return '';
+        return round(Math.max(0, total - num(costWithMultiplicity(p)) - num(p.commission) -
+          (num(p.logistics) + num(p.lastMile) + num(p.scDelivery)) - num(p.tax)), 2);
+      }
+      /* Результаты без расчёта остаются пустыми: ноль читался бы как
+         «прибыли нет» и после первой правки стал бы настоящим нулём. */
+      case 'revenue': return total === null ? '' : round(num(p.effPrice), 2);
+      case 'netProfit': return total === null ? '' : round(num(p.netProfit), 2);
+      /* Тот же расчёт, что в формуле: делим уже округлённые кэши, иначе
+         последняя цифра после первого пересчёта в Excel разошлась бы. */
+      case 'margin': {
+        if (total === null) return '';
+        const revenue = round(num(p.effPrice), 2), net = round(num(p.netProfit), 2);
+        return revenue ? round(net / revenue * 100, 1) : '';
+      }
+      case 'markup': {
+        if (total === null) return '';
+        const revenue = round(num(p.effPrice), 2), cogs = round(num(costWithMultiplicity(p)), 2);
+        return cogs ? round((revenue - cogs) / cogs * 100, 1) : '';
+      }
+      /* Порог считается по той же формуле, что стоит в ячейке: затраты делятся
+         на долю выручки, остающуюся после налога. Кэш чужого числа (солвер
+         движка пересчитывает комиссию иначе) при первом пересчёте изменил бы
+         значение, поэтому берём ровно результат формулы. */
+      case 'breakEven': {
+        if (total === null) return '';
+        const price = num(p.effPrice), tax = num(p.tax);
+        if (!(price > 0) || tax >= price) return '';
+        return round(total / (1 - tax / price), 2);
+      }
+      case 'totalCosts': return total === null ? '' : total;
+      default: return '';
+    }
+  },
+  /* Формула Excel для колонки листа 2. R — номер строки, econCol — карта букв
+     локальных колонок, prodCol — буквы колонок листа «Товары».
+     Ссылки на входы идут только на этот же лист: меняешь вход — результат
+     пересчитывается, и файл остаётся самодостаточным. Наружу, на лист 1,
+     смотрят только идентификация (артикул, бренд, название), чтобы строки двух
+     листов не разъехались. */
+  formula(c, R, econCol, prodCol) {
+    const cell = k => (econCol[k] ? `${econCol[k].L}${R}` : null);
+    const L = k => cell(k) || null;
+    const fromGoods = k => (prodCol && prodCol[k] ? `='Товары'!${prodCol[k]}${R}` : null);
+    switch (c.k) {
+      case 'article': case 'brand': case 'name': return fromGoods(c.k);
+      case 'revenue': {
+        const price = L('price');
+        return price ? `=IFERROR(ROUND(${price},2),0)` : null;
+      }
+      case 'totalCosts': {
+        const parts = ['cost', 'commission', 'logisticsTotal', 'otherCosts', 'tax'].map(L);
+        if (!parts[0] || !parts[1]) return null;
+        return `=ROUND(${parts.filter(Boolean).join('+')},2)`;
+      }
+      case 'netProfit': {
+        const rev = L('revenue'), total = L('totalCosts');
+        return rev && total ? `=ROUND(${rev}-${total},2)` : null;
+      }
+      case 'margin': {
+        const rev = L('revenue'), net = L('netProfit');
+        return rev && net ? `=IFERROR(ROUND(${net}/${rev}*100,1),0)` : null;
+      }
+      case 'markup': {
+        /* Наценка к закупке — это превышение цены над закупкой, а не ЧП/закупка. */
+        const rev = L('revenue'), cogs = L('cost');
+        return rev && cogs ? `=IFERROR(ROUND((${rev}-${cogs})/${cogs}*100,1),0)` : null;
+      }
+      case 'breakEven': {
+        /* Порог: затраты возвращаются из цены, из которой ещё удержан налог.
+           Доля налога в выручке берётся фактическая (налог / цена), поэтому
+           не нужно отдельного «налог, %». */
+        const total = L('totalCosts'), tax = L('tax'), rev = L('revenue');
+        if (!total || !tax || !rev) return null;
+        return `=IFERROR(ROUND(${total}/(1-${tax}/${rev}),2),"")`;
+      }
+      default: return null;
+    }
+  }
+};
 const Exp = {
   pick: null,
   mps: null,
@@ -48243,36 +48385,72 @@ const Exp = {
     if (!window.fflate) throw new Error('Библиотека fflate не загрузилась (нет сети?) — экспорт XLSX недоступен, используйте CSV');
     const useF = $('#expFormulas') ? $('#expFormulas').classList.contains('on') : true;
     const protect = $('#expProtect') ? $('#expProtect').classList.contains('on') : true;
-    const allSheetNames = ['Юнит-экономика', 'Вводы и ставки', 'Категории', 'Тарифы', 'PnL', 'Поставщики', 'Сводка'];
+    /* v12.9.204: два главных листа — «Товары» (характеристики и информация
+       по товару, как в каталоге) и «Юнит-экономика» (входы редактируются
+       прямо здесь, результат пересчитывается формулами). Сводные листы
+       остаются по галочке в окне выгрузки. */
+    const allSheetNames = ['Товары', 'Юнит-экономика', 'Вводы и ставки', 'Категории', 'Тарифы', 'PnL', 'Поставщики', 'Сводка'];
     const sheetSelector = document.getElementById('expSheetsSel');
     const selectedSheets = new Set(sheetSelector ? Array.from(sheetSelector.selectedOptions).map(o => o.textContent.trim()) : allSheetNames);
     /* Главный лист обязателен: формулы сводных листов ссылаются на него.
        v12.9.79: месячные PnL и планирование закупок (Поставщики) из выгрузки убраны. */
     selectedSheets.delete('PnL'); selectedSheets.delete('Поставщики');
+    selectedSheets.add('Товары');
+    /* v12.9.204: лист юнит-экономики обязателен — он и есть «чтобы просчитать»:
+       меняешь цену/себестоимость/комиссию/логистику, ЧП и маржа пересчитываются.
+       Лист «Вводы и ставки» больше не нужен: входы живут на листе 2. */
     selectedSheets.add('Юнит-экономика');
-    /* v12.9.82: лист вводов обязателен — формулы главного листа ссылаются на него. */
-    selectedSheets.add('Вводы и ставки');
+    selectedSheets.delete('Вводы и ставки');
     const sheetNames = allSheetNames.filter(name => selectedSheets.has(name));
     const x = Exp._xE, cx = Exp._cx, sty = Exp._sty;
-    /* v12.9.82: как в калькуляторе Ozon — главный лист компактный (идентификация,
-       цена/закупка и результаты по всем маркетплейсам), а детальные вводы
-       (габариты, ставки %, расходы ₽/ед и разбивка по площадкам) живут на листе
-       «Вводы и ставки». Формулы главного листа ссылаются на него через ref. */
-    const INPUT_SHEET_KEYS = exportInputSheetKeys();
-    const mainCat = [], inCat = [];
-    cat.forEach(c => { (INPUT_SHEET_KEYS.has(c.k) ? inCat : mainCat).push(c); });
-    /* На листе вводов первая колонка — артикул, чтобы строки читались без главного листа. */
-    const artCol = cat.find(c => c.k === 'article');
-    if (artCol && !inCat.some(c => c.k === 'article')) inCat.unshift(artCol);
+    const mainCat = cat.slice();
+    const productSheet = 'Товары', econSheet = 'Юнит-экономика';
+    /* v12.9.204: две главные роли листов.
+       «Товары» — выбранные колонки как есть (характеристики и информация по
+       товару из каталога). «Юнит-экономика» — короткий расчётный лист: артикул и
+       бренд ссылками на лист 1, входы рядом и редактируются прямо здесь,
+       результат — формулами. */
+    const PS = productSheet.replace(/'/g, "''"), ES = econSheet.replace(/'/g, "''");
+    const prodRef = {};
+    /* Имя листа в кавычках: ссылка 'Товары'!A2 работает в Excel и LibreOffice
+       независимо от кириллицы и любых будущих переименований. */
+    mainCat.forEach((c, i) => { c.L = COL_LET(i); prodRef[c.k] = `'${PS}'!${c.L}`; });
+    /* Буквы колонок листа «Товары» по ключам: на них ссылается идентификация
+       листа 2, какой бы порядок колонок ни выбрал профиль выгрузки. */
+    const prodCol = Object.create(null);
+    mainCat.forEach(c => { prodCol[c.k] = c.L; });
+    const ECON_COLS = UnitEconSheet.columns();
+    const econCols = ECON_COLS.map(c => Object.assign({}, c));
+    const econCol = Object.create(null);
+    econCols.forEach((c, i) => { c.L = COL_LET(i); econCol[c.k] = c; });
+    /* Экономика считает по тем же ключам, что и раньше: цены, ставки и расходы
+       читаются с листа 1, если пользователь оставил эти колонки в профиле, а
+       входные блоки юнит-экономики (цена, себестоимость, комиссия, логистика)
+       становятся локальными ячейками листа 2, чтобы их можно было править. */
     const ref = {}, mainRef = {};
-    mainCat.forEach((c, i) => { c.L = COL_LET(i); ref[c.k] = c.L; mainRef[c.k] = c.L; });
-    inCat.forEach((c, i) => { if (c.k === 'article' && mainCat.includes(c)) return; c.Lin = COL_LET(i); ref[c.k] = `'Вводы и ставки'!${c.Lin}`; });
-    if (artCol && mainCat.includes(artCol)) artCol.Lin = 'A';
+    mainCat.forEach(c => { mainRef[c.k] = c.L; });
+    mainCat.forEach(c => { ref[c.k] = prodRef[c.k]; });
+    /* mainRef — буквы листа 1: по ним строятся условные форматы листа 1,
+       поэтому локальные колонки листа 2 сюда не попадают. Ссылки сводных листов
+       строит econRef (см. ниже): результаты живут на листе 2. */
+    /* Входы листа 2 (цена, себестоимость, комиссия, логистика, прочие, налог)
+       становятся локальными ячейками: в файле их правят руками. Артикул, бренд
+       и название остаются ссылками на лист 1, чтобы строки не разъехались. */
+    UnitEconSheet.inputKeys().forEach(k => {
+      if (!econCol[k]) return;
+      ref[k] = `${ES}!${econCol[k].L}`;
+    });
+    const last = rows.length + 1;
+    /* v12.9.204: ссылки сводных листов. Результаты экономики живут на листе 2,
+       характеристики и остальные статьи — на листе 1, и буквы у листов разные:
+       поэтому квалифицируем имя листа и берём букву именно того листа. */
+    const econRef = k => (econCol[k] ? { s: ES, l: econCol[k].L } : (prodCol[k] ? { s: PS, l: prodCol[k] } : null));
+    const rangeRef = k => { const r = econRef(k); return r ? `'${r.s}'!$${r.l}$2:$${r.l}$${last}` : null; };
+    const cellRef = (k, row) => { const r = econRef(k); return r ? `'${r.s}'!$${r.l}$${row}` : null; };
     /* Колонки ЯМ, которые не попадают в выгрузку другой площадки, в формулах
        считаются нулём: для выбранной площадки эти статьи не начисляются.
        Шаблон спрашивает __ymAbsent(k) вместо обращения к отсутствующей колонке. */
     ref.__ymAbsent = k => YM_ONLY_EXPORT_FIELDS.has(k) && !Object.prototype.hasOwnProperty.call(ref, k);
-    const last = rows.length + 1;
     /* v10.8.7 (критич #3): строгая карта колонок для шаблонов формул.
        Обращение к колонке, которой нет в выгрузке, БРОСАЕТ исключение вместо
        тихой подстановки «undefinedB5» (раньше такие формулы ловились
@@ -48411,19 +48589,18 @@ const Exp = {
     const archive=await BrowserExportZip.create(prog,target);
     try{
     const addStr=(name,str)=>archive.add(name,str),sheetW=name=>archive.sheet(name);
-    /* ---- лист 1: Юнит-экономика (потоково, чанками строк) ---- */
-    const s1 = sheetW('xl/worksheets/sheet1.xml');
-    s1.w(Exp._sheetOpen(true));
-    s1.w('<cols>' + mainCat.map((c, i) => `<col min="${i + 1}" max="${i + 1}" width="${c.w || 12}" customWidth="1"/>`).join('') + '</cols>');
-    s1.w('<sheetData>');
-    s1.w('<row r="1" ht="24">' + mainCat.map((c, i) => cx(COL_LET(i), 1, 1, c.n)).join('') + '</row>');
-    /* Лист вводов: габариты — свёрнутая группа (outlineLevel), как в калькуляторе Ozon. */
+    /* ---- лист 1: «Товары» — характеристики и информация по товару ---- */
     const CH = 100, nC = mainCat.length;
     /* v12.9.203: ячейки, которые пришлось сократить до лимита Excel. Ключ —
        колонка; считаем ячейки и максимальную исходную длину для отчёта. */
     const truncated = Object.create(null);
-    /* Одна ячейка любого из двух листов: значение/формула считаются один раз,
-       буква колонки зависит от листа (у вводов — межлистовая ссылка в ref). */
+    const s1 = sheetW('xl/worksheets/sheet' + (sheetNames.indexOf(productSheet) + 1) + '.xml');
+    s1.w(Exp._sheetOpen(true));
+    s1.w('<cols>' + mainCat.map((c, i) => `<col min="${i + 1}" max="${i + 1}" width="${c.w || 12}" customWidth="1"/>`).join('') + '</cols>');
+    s1.w('<sheetData>');
+    s1.w('<row r="1" ht="24">' + mainCat.map((c, i) => cx(COL_LET(i), 1, 1, c.n)).join('') + '</row>');
+    /* Одна ячейка: значение/формула считаются один раз, буква колонки зависит
+       от листа (ссылки на другой лист — в ref). */
     const cellFor = (p, R, c, letter) => {
       let v = c.src ? c.src(p) : c.custom ? (p.custom || {})[c.custom] : p[c.k];
       const unavailable = exportCellUnavailable(p, c.k, c.g);
@@ -48457,12 +48634,12 @@ const Exp = {
       for (let j = i; j < end; j++) {
         const p = rows[j], R = j + 2;
         s1.w(`<row r="${R}">`);
-        for(const c of mainCat){s1.w(cellFor(p,R,c,c.L));if(archive.needsFlush)await archive.flush();}
+        for (const c of mainCat) { s1.w(cellFor(p, R, c, c.L)); if (archive.needsFlush) await archive.flush(); }
         s1.w('</row>');
       }
       await archive.flush();
-      if (prog) prog(`Юнит-экономика: строки ${fmt(end)} из ${fmt(rows.length)}`);
-      Prog.step(6 + (end / rows.length) * 62);
+      if (prog) prog(`Товары: строки ${fmt(end)} из ${fmt(rows.length)}`);
+      Prog.step(6 + (end / rows.length) * 46);
       await Exp._yield();
     }
     s1.w('</sheetData>');
@@ -48472,27 +48649,66 @@ const Exp = {
     s1.w(`<autoFilter ref="A1:${COL_LET(nC - 1)}${last}"/>`);
     cfs.forEach(cf => s1.w(`<conditionalFormatting sqref="${cf.sqref}">` + cf.rules.join('') + '</conditionalFormatting>'));
     s1.w('</worksheet>'); await s1.end();
-    const s2 = sheetW('xl/worksheets/sheet' + (sheetNames.indexOf('Вводы и ставки') + 1) + '.xml');
-    const dimIdx = ['weight','length','width','height'].map(k => inCat.findIndex(c => c.k === k)).filter(i => i >= 0);
-    const dimGroup = dimIdx.length > 1 && Math.max(...dimIdx) - Math.min(...dimIdx) === dimIdx.length - 1 ? { from: Math.min(...dimIdx), to: Math.max(...dimIdx) } : null;
-    s2.w(Exp._sheetOpen(true).replace('<sheetViews>', '<sheetPr><outlinePr summaryBelow="0"/></sheetPr><sheetViews>'));
-    s2.w('<cols>' + inCat.map((c, i) => `<col min="${i + 1}" max="${i + 1}" width="${c.w || 12}" customWidth="1"${dimGroup && i >= dimGroup.from && i <= dimGroup.to ? ' outlineLevel="1" hidden="1"' : ''}/>`).join('') + '</cols>');
+
+    /* ---- лист 2: «Юнит-экономика» — входы правим здесь, результат ниже ---- */
+    const s2 = sheetW('xl/worksheets/sheet' + (sheetNames.indexOf(econSheet) + 1) + '.xml');
+    const econLast = COL_LET(econCols.length - 1);
+    /* Входы и результат разделены визуально: шапку красит стиль листа, а
+       ниже работает тот же цветовой язык, что и на листе 1. */
+    const econCf = [];
+    const econRange = key => (econCol[key] ? `${econCol[key].L}2:${econCol[key].L}${last}` : '');
+    const econRule = (key, rule) => { if (econRange(key)) econCf.push({ sqref: econRange(key), rules: [rule] }); };
+    /* Тот же цветовой язык, что и на листе 1: прибыль зелёная/красная,
+       маржа по шкале. */
+    econRule('netProfit', `<cfRule type="cellIs" dxfId="${dG}" priority="${prio++}" operator="greaterThan"><formula>0</formula></cfRule>`);
+    econRule('netProfit', `<cfRule type="cellIs" dxfId="${dR}" priority="${prio++}" operator="lessThan"><formula>0</formula></cfRule>`);
+    econRule('netProfit', `<cfRule type="dataBar" priority="${prio++}"><dataBar showValue="1"><cfvo type="min"/><cfvo type="max"/><color rgb="FF2FD6A3"/></dataBar></cfRule>`);
+    econRule('margin', `<cfRule type="colorScale" priority="${prio++}"><colorScale><cfvo type="num" val="0"/><cfvo type="num" val="15"/><cfvo type="num" val="30"/><color rgb="FFFF6B6B"/><color rgb="FFFFD166"/><color rgb="FF5FF0A6"/></colorScale></cfRule>`);
+    /* Входы, которые правят руками, подсвечены жёлтым, если остались пустыми:
+       иначе расчёт молча считает ноль. */
+    UnitEconSheet.inputKeys().forEach(k => {
+      const L = econCol[k] && econCol[k].L; if (!L) return;
+      econRule(k, `<cfRule type="expression" dxfId="${dY}" priority="${prio++}"><formula>LEN(TRIM($${L}2))=0</formula></cfRule>`);
+    });
+    s2.w(Exp._sheetOpen(true));
+    s2.w('<cols>' + econCols.map((c, i) => `<col min="${i + 1}" max="${i + 1}" width="${c.w || 12}" customWidth="1"/>`).join('') + '</cols>');
     s2.w('<sheetData>');
-    s2.w('<row r="1" ht="24">' + inCat.map((c, i) => cx(COL_LET(i), 1, 1, c.n)).join('') + '</row>');
-    for(let i=0;i<rows.length;i+=CH){
-      const end=Math.min(i+CH,rows.length);
-      for(let j=i;j<end;j++){
-        const p=rows[j],R=j+2;
+    s2.w('<row r="1" ht="32">' + econCols.map((c, i) => cx(COL_LET(i), 1, 1, c.n)).join('') + '</row>');
+    for (let i = 0; i < rows.length; i += CH) {
+      const end = Math.min(i + CH, rows.length);
+      for (let j = i; j < end; j++) {
+        const p = rows[j], R = j + 2;
         s2.w(`<row r="${R}">`);
-        for(const c of inCat){s2.w(cellFor(p,R,c,c.Lin||c.L));if(archive.needsFlush)await archive.flush();}
+        for (const c of econCols) {
+          let v = UnitEconSheet.value(c, p);
+          const asText = c.f === '@';
+          if (asText) v = v == null ? '' : String(v);
+          else if (typeof v !== 'number' || !isFinite(v)) v = (v === '' || v == null) ? '' : num(v);
+          if (typeof v === 'string' && v.length > XLSX_CELL_MAX) {
+            if (!(c.k in truncated)) truncated[c.k] = { col: c, cells: 0, maxLen: 0 };
+            truncated[c.k].cells++;
+            truncated[c.k].maxLen = Math.max(truncated[c.k].maxLen, v.length);
+          }
+          let fml = null;
+          if (useF) {
+            const fs = UnitEconSheet.formula(c, R, econCol, prodCol);
+            if (fs) fml = Exp._sanitizeFormula(fs);
+            if (fml && typeof v === 'number' && isFinite(v) && !/^IFERROR\(/i.test(fml)) fml = `IFERROR(${fml},"")`;
+          }
+          s2.w(cx(c.L, R, c.f === '@' ? 8 : sty(c.f), v, fml));
+          if (archive.needsFlush) await archive.flush();
+        }
         s2.w('</row>');
       }
       await archive.flush();
-      if(prog)prog(`Вводы и ставки: строки ${fmt(end)} из ${fmt(rows.length)}`);
+      if (prog) prog(`Юнит-экономика: строки ${fmt(end)} из ${fmt(rows.length)}`);
+      Prog.step(52 + (end / rows.length) * 16);
       await Exp._yield();
     }
     s2.w('</sheetData>');
-    if (inCat.length) s2.w(`<autoFilter ref="A1:${COL_LET(inCat.length - 1)}${last}"/>`);
+    if (protect) s2.w('<sheetProtection sheet="1" objects="1" scenarios="1" formatColumns="0" insertRows="0" deleteRows="0" sort="1" autoFilter="1"/>');
+    s2.w(`<autoFilter ref="A1:${econLast}${last}"/>`);
+    econCf.forEach(cf => s2.w(`<conditionalFormatting sqref="${cf.sqref}">` + cf.rules.join('') + '</conditionalFormatting>'));
     s2.w('</worksheet>'); await s2.end();
     /* Отчёт о сокращении возвращается в Exp._runImpl: тост после «Файл готов»
        объясняет, что именно потеряло хвост и где взять полный текст. */
@@ -48555,10 +48771,10 @@ const Exp = {
       const totNet = Object.values(byCat).reduce((s2, g) => s2 + g.net, 0);
       let R = 2;
       /* Формулы SUMIF/COUNTIF возможны только если пользователь не исключил эти колонки из выгрузки */
-      const hasRefs = ref.category && ref.netProfit && ref.revenue;
-      const qr = hasRefs ? `'Юнит-экономика'!$${ref.category}$2:$${ref.category}$${last}` : '';
-      const pr = hasRefs ? `'Юнит-экономика'!$${ref.netProfit}$2:$${ref.netProfit}$${last}` : '';
-      const rr = hasRefs ? `'Юнит-экономика'!$${ref.revenue}$2:$${ref.revenue}$${last}` : '';
+      const hasRefs = rangeRef('category') && rangeRef('netProfit') && rangeRef('revenue');
+      const qr = hasRefs ? rangeRef('category') : '';
+      const pr = hasRefs ? rangeRef('netProfit') : '';
+      const rr = hasRefs ? rangeRef('revenue') : '';
       Object.entries(byCat).sort((a, b) => b[1].net - a[1].net).forEach(([n2, g]) => {
         if (g.unavailable) {
           add(R, [[n2, null, 8], [g.n, null, 3], ['нет расчёта'], ['нет расчёта'], ['нет расчёта'], ['нет расчёта']]); R++; return;
@@ -48724,15 +48940,14 @@ const Exp = {
       const reportableRows = [];
       rows.forEach((p, i) => { if (!genericEconExportUnavailable(p)) reportableRows.push({p, excelRow:i + 2}); });
       const incomplete = reportableRows.length !== rows.length;
-      sums.forEach(s2 => { const L = ref[s2[0]]; add(R, [[s2[1]], incomplete ? ['нет расчёта'] : L ? [{ f: `SUM('Юнит-экономика'!$${L}$2:$${L}$${last})`, v: round(rows.reduce((q, p) => q + (p[s2[0]] || 0), 0)) }, null, 3] : [round(rows.reduce((q, p) => q + (p[s2[0]] || 0), 0)), null, 3]]); R++; });
+      sums.forEach(s2 => { const RANGE = rangeRef(s2[0]); add(R, [[s2[1]], incomplete ? ['нет расчёта'] : RANGE ? [{ f: `SUM(${RANGE})`, v: round(rows.reduce((q, p) => q + (p[s2[0]] || 0), 0)) }, null, 3] : [round(rows.reduce((q, p) => q + (p[s2[0]] || 0), 0)), null, 3]]); R++; });
       R++;
       add(R, [[incomplete ? 'Топ-10 SKU: только с расчётом' : 'Топ-10 SKU по прибыли']]); R++;
       [...reportableRows].sort((a2, b2) => num(b2.p.netProfit) - num(a2.p.netProfit)).slice(0, 10).forEach(({p, excelRow}) => {
         /* Stable row references work even when article is not the first selected
            column or two suppliers use the same article. Do not lookup by article. */
         const vl = (col, fallback, st) => {
-          const L = mainRef[col]; if (!L) return [fallback, null, st];
-          const target = `'Юнит-экономика'!$${L}$${excelRow}`;
+          const target = cellRef(col, excelRow); if (!target) return [fallback, null, st];
           return [{ f: `IF(ISBLANK(${target}),"",${target})`, v: exportCellUnavailable(p, col) ? '' : fallback }, null, st];
         };
         add(R, [[p.article], vl('price', num(p.price), 3), vl('category', p.category || '', 0), vl('breakEvenPrice', num(p.breakEvenPrice), 3), vl('margin', num(p.margin), 4)]);
@@ -49093,7 +49308,9 @@ const Exp = {
     }
     const cat = exportCatalog(), g = { in: 0, custom: 0, calc: 0, ana: 0 };
     cat.forEach(c => g[c.g]++);
-    $('#expSheets').innerHTML = [['Юнит-экономика', 'главный лист · результаты по всем маркетплейсам'], ['Вводы и ставки', 'габариты, ставки и расходы ₽/ед · формулы главного листа ссылаются сюда'], ['Категории', 'CF выручки/прибыли/маржи'], ['Тарифы', S.tariffs.list.length + ' ставок · CF ставок и возвратов'], ['PnL', S.pnl.length + ' периодов · Δ + CF'], ['Поставщики', S.sups.length + ' · заказы ' + S.orders.length + ' · CF рейтинга'], ['Сводка', 'SUM/VLOOKUP · топ-10 + CF']]
+    /* v12.9.204: два обязательных листа — «Товары» (характеристики как есть) и
+       «Юнит-экономика» (15 колонок, входы правятся прямо в файле). */
+    $('#expSheets').innerHTML = [['Товары', 'все выбранные характеристики и информация по товару'], ['Юнит-экономика', 'артикул и бренд ссылками, шесть входов и расчёт формулами'], ['Категории', 'CF выручки/прибыли/маржи'], ['Тарифы', S.tariffs.list.length + ' ставок · CF ставок и возвратов'], ['PnL', S.pnl.length + ' периодов · Δ + CF'], ['Поставщики', S.sups.length + ' · заказы ' + S.orders.length + ' · CF рейтинга'], ['Сводка', 'SUM/VLOOKUP · топ-10 + CF']]
       .map(s => `<div class="kv"><span><i class="fa-solid fa-table" style="color:var(--blue);margin-right:6px"></i>${s[0]}</span><b style="font-weight:400;color:var(--mut);font-size:10.5px">${s[1]}</b></div>`).join('') +
       `<div class="sep"></div><div class="hint">Всего колонок: входные <b>${g.in}</b> · пользовательские <b>${g.custom}</b> · расчётные <b>${g.calc}</b> · аналитика <b>${g.ana}</b> = <b style="color:var(--amber)">${cat.length}</b></div>`;
     $('#expCols').innerHTML = cat.map(c => `<div class="kv" style="padding:3px 0"><span>${esc(c.n)}</span><b style="color:${c.g === 'calc' ? 'var(--teal)' : c.g === 'custom' ? 'var(--amber)' : 'var(--mut2)'};font-weight:400;font-size:10px">${c.g}</b></div>`).join('');

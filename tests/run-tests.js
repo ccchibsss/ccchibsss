@@ -11,7 +11,7 @@ const app = scripts[scripts.length - 1];
 // v12.9.171: единственная строгая проверка версии. Раньше каждая проверка
 // перечисляла «или старая, или новая» строку — такая проверка проходит и на
 // необновлённой сборке, то есть ничего не гарантирует.
-const VERSION_OK = /const APP_VERSION = '12\.9\.203-xlsx-long-text';/.test(app);
+const VERSION_OK = /const APP_VERSION = '12\.9\.204-two-sheets-unit-econ';/.test(app);
 /* v12.9.201: аудит расчётов комиссии Ozon с 01.12.2026.
    Каждый тест закрывает конкретный дефект, найденный аудитом, и падает
    на прежней сборке. */
@@ -126,8 +126,23 @@ assert(app.includes("['otherPct','Остальные %, от цены — вво
 assert(app.includes("'Вводы и ставки'"), 'калькулятор: лист вводов и ставок');
 assert(app.includes('colGroups:[{ from:1, to:4, hidden:true }]'), 'калькулятор: свёрнутая группа габаритов');
 assert(app.includes('outlineLevel="1"'), 'патч XLSX: группировка колонок');
-assert(app.includes("INPUT_SHEET_KEYS"), 'общий экспорт: лист вводов и ставок по всем МП');
-assert(app.includes("'Вводы и ставки'!${c.Lin}"), 'общий экспорт: межлистовые ссылки формул');
+/* v12.9.204: экспорт стал двухлистовым — «Товары» + «Юнит-экономика».
+   Лист вводов больше не создаётся, а юнит-экономика ссылается на лист данных. */
+assert(app.includes("const productSheet = 'Товары', econSheet = 'Юнит-экономика'"),
+  'общий экспорт: лист товаров и лист юнит-экономики');
+assert(!app.includes("'Вводы и ставки'!${c.Lin}"), 'лист вводов больше не собирается');
+assert(app.includes('const UnitEconSheet = {'), 'схема колонок юнит-экономики');
+assert(app.includes("return [\n      { k: 'article', n: 'Артикул', w: 18, f: '@', role: 'ref' },"),
+  'юнит-экономика: короткая схема начинается с артикула');
+assert(app.includes("calc('breakEven', 'Цена безубыточности, ₽', 18)") && app.includes("columns() {"),
+  'юнит-экономика: результаты идут после входов, последняя колонка — цена безубыточности');
+assert(app.includes("const econRef = k =>") && app.includes("const cellRef = (k, row) =>"),
+  'сводные листы берут лист и колонку из одной карты ссылок');
+assert(app.includes("inputKeys() {") && app.includes("'price', 'cost', 'commission', 'logisticsTotal', 'otherCosts', 'tax'"),
+  'юнит-экономика: цена, себестоимость, комиссия и логистика правятся на листе 2');
+assert(app.includes('totalCosts(p) {') && app.includes('round(price - net, 2)'),
+  'юнит-экономика: «прочие расходы» — остаток, чтобы ЧП файла совпадал с расчётом');
+assert(app.includes("prodRef[c.k] = `'${PS}'!${c.L}`"), 'юнит-экономика ссылается на лист товаров, имя листа в кавычках');
 assert(app.includes('const enrichOnlyRef = (enrichOnlyOn || !isPriceFile) && S.rows.length > 0;'), 'импорт: обогащение только по текущему прайсу');
 assert(html.includes('id="impLightMode"'), 'лёгкий импорт: переключатель в панели импорта');
 assert(html.includes('id="expReimportKit"'), 'повторная загрузка: кнопка комплекта в экспорте');

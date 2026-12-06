@@ -5715,16 +5715,20 @@ def _export_styles(meta):
     return ET.tostring(root,encoding='utf-8',xml_declaration=True)
 
 
-def _format_export_sheet(xml,sheet,meta,protect):
+def _format_export_sheet(xml,sheet,meta,protect,cols_for=None,meta_for=None):
     import xml.etree.ElementTree as ET
     ns='http://schemas.openxmlformats.org/spreadsheetml/2006/main'
     q=lambda s:'{'+ns+'}'+s
     root=ET.fromstring(xml); indices=sheet['indices']
+    # cols_for — индексы колонок профиля, реально стоящих на этом листе;
+    # meta_for — колонки из того же списка meta, но в порядке листа.
+    columns_on_sheet=list(cols_for if cols_for is not None else indices)
+    columns_in_meta=list(meta_for if meta_for is not None else indices)
     views=ET.Element(q('sheetViews')); view=ET.SubElement(views,q('sheetView'),workbookViewId='0')
     ET.SubElement(view,q('pane'),ySplit='1',topLeftCell='A2',activePane='bottomLeft',state='frozen')
     root.insert(0,views)
     cols=ET.Element(q('cols'))
-    for ci,index in enumerate(indices,1):
+    for ci,index in enumerate(columns_in_meta,1):
         width=float(meta[index].get('width',14))
         if not 0<width<=255: raise ValueError('Неверная ширина колонки')
         ET.SubElement(cols,q('col'),min=str(ci),max=str(ci),width=str(width),customWidth='1')
@@ -5733,10 +5737,11 @@ def _format_export_sheet(xml,sheet,meta,protect):
         for cell in row:
             letters=re.match('[A-Z]+',cell.get('r')).group(); ci=0
             for letter in letters: ci=ci*26+ord(letter)-64
-            cell.set('s','1' if row.get('r')=='1' else str(indices[ci-1]+2))
+            own=columns_on_sheet[ci-1] if ci-1<len(columns_on_sheet) else columns_in_meta[ci-1]
+            cell.set('s','1' if row.get('r')=='1' else str(own+2))
     if protect: ET.SubElement(root,q('sheetProtection'),sheet='1',objects='1',scenarios='1',formatColumns='0',insertRows='0',deleteRows='0',sort='1',autoFilter='1')
     if indices:
-        n=len(indices); last=''
+        n=len(columns_on_sheet); last=''
         while n: n,r=divmod(n-1,26); last=chr(65+r)+last
         ET.SubElement(root,q('autoFilter'),ref=f'A1:{last}{len(sheet["rows"])+1}')
     # Browser financial rules: same thresholds/colors, resolved against this sheet's columns.
@@ -5748,7 +5753,7 @@ def _format_export_sheet(xml,sheet,meta,protect):
     profit_keys={'netProfit','perUnitNet','fcProfit'}
     priority=0
     if sheet['rows']:
-        for ci,index in enumerate(indices,1):
+        for ci,index in enumerate(columns_in_meta,1):
             key=meta[index].get('key'); n=ci; letter=''
             while n: n,r=divmod(n-1,26); letter=chr(65+r)+letter
             if key not in scales and key not in bars and key not in profit_keys: continue
@@ -5771,7 +5776,7 @@ def _format_export_sheet(xml,sheet,meta,protect):
     return ET.tostring(root,encoding='utf-8',xml_declaration=True)
 
 
-def _xlsx_workbook(sheets, column_meta=None, protect=False, cell_notes=None):
+def _xlsx_workbook(sheets, column_meta=None, protect=False, cell_notes=None, sheet_meta=None):
     """Package worksheets produced by the common serializer into one workbook."""
     import xml.etree.ElementTree as ET
     main='http://schemas.openxmlformats.org/spreadsheetml/2006/main'
@@ -5785,7 +5790,10 @@ def _xlsx_workbook(sheets, column_meta=None, protect=False, cell_notes=None):
             if not parts: parts={n:archive.read(n) for n in archive.namelist()}
             xml=archive.read('xl/worksheets/sheet1.xml')
             if column_meta is not None:
-                xml=_format_export_sheet(xml,sheet,column_meta,protect and i==1)
+                # sheet_meta — (индексы колонок своего листа, индексы колонок,
+                # которые собирает схема юнит-экономики) для разнородных листов.
+                cols_for, meta_for = (sheet_meta[i-1] if sheet_meta else (sheet.get('indices'), sheet.get('indices')))
+                xml=_format_export_sheet(xml,sheet,column_meta,protect and i==1,cols_for,meta_for)
             sheet_xml.append(xml)
     if column_meta is not None:
         parts['xl/styles.xml']=_export_styles(column_meta)
@@ -5895,6 +5903,107 @@ def export_data_only(conn,columns,fmt):
     # Compatibility helper for direct callers/tests. HTTP uses the file path.
     with export_data_only_file(conn,columns,fmt) as output:return output.read()
 
+# ---------------- лист «Юнит-экономика» (v12.9.204) ----------------
+# Та же схема, что в браузере (UnitEconSheet): артикул и бренд ссылками на
+# лист «Товары», шесть входов числами, результат — формулами этого же листа.
+# «Прочие расходы» — остаток, поэтому исходный ЧП файла совпадает с расчётом
+# движка, а после правки любого входа пересчитывается той же формулой.
+ECON_SHEET = 'Юнит-экономика'
+PRODUCT_SHEET = 'Товары'
+ECON_COLUMNS = [
+    ('article','Артикул','@'),('brand','Бренд','@'),('name','Название','@'),
+    ('price','Цена продажи, ₽','#,##0.00'),('cost','Себестоимость, ₽','#,##0.00'),
+    ('commission','Комиссия площадки, ₽','#,##0.00'),('logisticsTotal','Логистика, ₽/ед.','#,##0.00'),
+    ('otherCosts','Прочие расходы, ₽/ед.','#,##0.00'),('tax','Налог, ₽/ед.','#,##0.00'),
+    ('revenue','Выручка, ₽/ед.','#,##0.00'),('totalCosts','Всего расходов, ₽/ед.','#,##0.00'),
+    ('netProfit','ЧП на 1 ед., ₽','#,##0.00;[Red]-#,##0.00'),('margin','Маржа, %','0.0'),
+    ('markup','Наценка к закупке, %','0.0;[Red]-0.0'),('breakEven','Цена безубыточности, ₽','#,##0.00')]
+
+
+def econ_letter(key):
+    from export_formulas import column_letter
+    return column_letter([c[0] for c in ECON_COLUMNS].index(key))
+
+
+def econ_pct(a, b, digits=1):
+    """a / b * 100 с округлением как в Excel (половина — вверх)."""
+    from decimal import Decimal, ROUND_HALF_UP
+    if not b:
+        return ''
+    value = Decimal(repr(float(a))) / Decimal(repr(float(b))) * 100
+    return float(value.quantize(Decimal(1).scaleb(-digits), rounding=ROUND_HALF_UP))
+
+
+def econ_break_even(total, tax, price):
+    """Цена безубыточности из формулы листа: затраты / (1 − налог / цена)."""
+    from decimal import Decimal, ROUND_HALF_UP
+    if not price:
+        return ''
+    share = Decimal(repr(float(tax))) / Decimal(repr(float(price)))
+    if share >= 1:
+        return ''          # формула ушла бы в #DIV/0! — пишем пусто
+    value = Decimal(repr(float(total))) / (Decimal(1) - share)
+    return float(value.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
+
+
+def econ_row(row):
+    """Значения строки листа 2: входы из расчёта, результат — кэш тех же чисел.
+
+    Источник ЧП — eco_results.profit (та же величина, что в каталоге), поэтому
+    «прочие расходы» = остаток и сумма входов ровно равна цене минус ЧП. Маржа и
+    ROI считаются от этих же чисел: после правки любого входа формула листа даёт
+    то же, что приложение.
+    """
+    from enrichment_formula import truth
+    blocked = any(truth(row.get(k)) for k in ('dimensionAnomalyBlocked','noBuyInconsistent','modelReviewRequired','missingTariffBlocked'))
+    price = rnd(num(row.get('effPrice')))
+    net = rnd(num(row.get('profit')))
+    total = None if blocked or price <= 0 else rnd(price - net)
+    cost = rnd(num(row.get('cost')) * (num(row.get('multUsed')) or 1))
+    commission = rnd(num(row.get('commission')))
+    logistics = rnd(num(row.get('logistics')) + num(row.get('lastMile')) + num(row.get('scDelivery')))
+    tax = rnd(num(row.get('tax')))
+    other = '' if total is None else rnd(max(0.0, total - cost - commission - logistics - tax))
+    values = {
+        'article': '' if row.get('article') is None else str(row.get('article')),
+        'brand': '' if row.get('brand') is None else str(row.get('brand')),
+        'name': '' if row.get('name') is None else str(row.get('name')),
+        'price': '' if blocked or price <= 0 else price,
+        'cost': cost, 'commission': commission, 'logisticsTotal': logistics,
+        'tax': tax, 'otherCosts': other,
+        'totalCosts': '' if total is None else total,
+        'revenue': '' if total is None else price,
+        'netProfit': '' if total is None else net,
+        # Кэш результатов считается по формулам этого же листа (десятичное
+        # деление как в Excel), иначе после первого пересчёта числа сдвинулись бы.
+        'margin': '' if total is None else econ_pct(net, price, 1),
+        'markup': '' if total is None else econ_pct(price - cost, cost, 1),
+        # Кэш порога — то же число, что даст формула листа: иначе при открытии
+        # файла Excel пересчитал бы ячейку и «цена безубыточности» изменилась бы.
+        'breakEven': '' if total is None else econ_break_even(total, tax, price),
+    }
+    return [values[k] for k,_,_ in ECON_COLUMNS]
+
+
+def econ_formulas(row_index):
+    """Формулы строки листа 2: R — номер строки в файле (шапка = 1)."""
+    R = row_index + 2
+    c = {k: econ_letter(k) + str(R) for k,_,_ in ECON_COLUMNS}
+    total = '+'.join(c[k] for k in ('cost','commission','logisticsTotal','otherCosts','tax'))
+    return [
+        "='%s'!A%d" % (PRODUCT_SHEET, R),
+        "='%s'!B%d" % (PRODUCT_SHEET, R),
+        "='%s'!C%d" % (PRODUCT_SHEET, R),
+        None, None, None, None, None, None,
+        'IFERROR(ROUND(%s,2),0)' % c['price'],
+        'ROUND(%s,2)' % total,
+        'ROUND(%s-%s,2)' % (c['revenue'], c['totalCosts']),
+        'IFERROR(ROUND(%s/%s*100,1),0)' % (c['netProfit'], c['revenue']),
+        'IFERROR(ROUND((%s-%s)/%s*100,1),0)' % (c['revenue'], c['cost'], c['cost']),
+        'IFERROR(ROUND(%s/(1-%s/%s),2),"")' % (c['totalCosts'], c['tax'], c['revenue']),
+    ]
+
+
 def export_catalog_xlsx_bytes(conn, keys=None, columns=None, sheets=None, column_meta=None, protect=False, cell_notes=None):
     cols=columns if columns is not None else EXPORT_COLS
     rows=export_catalog_records(conn,keys)
@@ -5914,6 +6023,31 @@ def export_catalog_xlsx_bytes(conn, keys=None, columns=None, sheets=None, column
                 'formulas':{(ri,ci):formulas[(ri,i)] for ri in range(len(rows)) for ci,i in enumerate(indices) if (ri,i) in formulas}})
         if column_meta is not None and (not isinstance(column_meta,list) or len(column_meta)!=len(cols) or any(not isinstance(c,dict) for c in column_meta)):
             raise ValueError('Неверные форматы колонок')
+        # v12.9.204: если клиент выбрал оба главных листа, второй собирается по
+        # схеме юнит-экономики: короткий расчётный лист со ссылками на «Товары».
+        econ=[b for b in book if b['name']==ECON_SHEET]
+        if econ and book[0]['name']==PRODUCT_SHEET:
+            product_keys={cols[i][0] for i in book[0]['indices']}
+            # Первые три колонки листа 2 — ссылки на лист «Товары». Если такой
+            # колонки в профиле нет, формулу не пишем: иначе Excel покажет #REF!.
+            refs={0:'article',1:'brand',2:'name'}
+            keep={ci for ci,k in refs.items() if k in product_keys}
+            body=[econ_row(r) for r in rows]
+            forms={}
+            for ri in range(len(rows)):
+                for ci,f in enumerate(econ_formulas(ri)):
+                    if f and (ci>2 or ci in keep): forms[(ri,ci)]=f
+            econ[0].update({'indices':list(range(len(ECON_COLUMNS))),
+                'headers':[c[1] for c in ECON_COLUMNS],'rows':body,'formulas':forms})
+            # Форматы колонок: сначала профиль, за ним столбцы юнит-экономики.
+            # sheet_meta говорит, какие индексы meta относятся к какому листу и
+            # какие из них стоят на этом листе (для автофильтра и закрепления).
+            econ_meta=[{'key':c[0],'group':'calc','width':18 if c[2]=='@' else 14,'format':c[2]} for c in ECON_COLUMNS]
+            meta=list(column_meta)+econ_meta
+            econ_indices=list(range(len(cols),len(cols)+len(ECON_COLUMNS)))
+            return _xlsx_workbook(book,meta,protect,cell_notes=cell_notes,
+                sheet_meta=[(econ_indices,econ_indices) if b['name']==ECON_SHEET
+                            else (b['indices'],b['indices']) for b in book])
         return _xlsx_workbook(book,column_meta,protect,cell_notes=cell_notes)
     return _xlsx_from_rows([h for _,h in cols],[[r.get(k) for k,_ in cols] for r in rows],'Каталог',formulas=formulas,cell_notes=cell_notes)
 
