@@ -63,7 +63,7 @@ const {chromium:pw}=require('playwright-core'),ch=require('@sparticuz/chromium')
   await page.waitForFunction(()=>!document.querySelector('#mExport').classList.contains('on'));assert.equal(unexpected,0);page.off('download',observe);
   // Failure also keeps modal open, restores the button and does not clear data.
   await page.evaluate(()=>{window.savedCsv=Exp.csvAsync;Exp.csvAsync=async()=>{throw Error('injected export failure')}});
-  await open('xlsx');await page.click('#expRunCsv');await page.waitForFunction(()=>!document.querySelector('#expRun').disabled);
+  await open('csv');await page.click('#expRunCsv');await page.waitForFunction(()=>!document.querySelector('#expRun').disabled);
   assert(await page.locator('#mExport').evaluate(el=>el.classList.contains('on')));assert.equal(await page.evaluate(()=>S.rows.length),n);
   await page.evaluate(()=>{Exp.csvAsync=window.savedCsv});
   // Values-only XLSX has the same Excel limit; do not silently truncate it.
