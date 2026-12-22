@@ -18,4 +18,11 @@ npm run build
 
 ## Required next validation before production data
 
-Run the embedded page directly from `file://` in supported browsers and test IndexedDB availability, first open, reload persistence, Unicode/quoted/multiline CSV, failed import rollback, quota exhaustion, concurrent tabs, and interrupted writes. Then benchmark 100k / 500k wide rows and measure memory/quota. The sandbox used for this implementation has no installed Chromium/Chrome, so browser/`file://` acceptance has not been established here. Exact enrichment/economics parity must be differential-tested before those actions can be enabled.
+Run the embedded page directly from `file://` in supported browsers and test IndexedDB availability, first open, reload persistence, Unicode/quoted/multiline CSV, failed import rollback, quota exhaustion, concurrent tabs, and interrupted writes. Then benchmark 100k / 500k wide rows and measure memory/quota. The embedded runtime has been exercised in real Chromium from `file://` with normal web security enabled: Blob Worker startup, IndexedDB VFS, UTF-8 quoted/multiline CSV, semicolon and comma delimiters, a 450-row multi-batch import, SQL paging, reload persistence and rollback of a rejected replacement all pass. This does not establish behavior in Firefox/Safari, storage quota exhaustion, abrupt browser/process termination, or 100k/500k-row performance. Exact enrichment/economics parity must be differential-tested before those actions can be enabled.
+
+Optional Chromium end-to-end test (test dependencies remain outside the tracked tree):
+
+```sh
+npm install --prefix .arena/browser-tests playwright-core@1.58.2 @sparticuz/chromium@143.0.4 --no-save
+NODE_PATH=.arena/browser-tests/node_modules node tests/browser-large-catalog-file-e2e.js
+```

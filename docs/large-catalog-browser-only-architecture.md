@@ -1,6 +1,6 @@
 # Large Catalog mode — browser-only architecture (file://)
 
-Status: browser-only prototype integrated into the monolithic UI (CSV replace import, IndexedDB-backed SQLite storage, paged review). It remains isolated from `S.rows`; enrichment, exact calculations, export and publication are not implemented. `file://` IndexedDB/Worker behavior is not yet browser-verified. The existing Python/HTTP SQL route is not the target for this mode.
+Status: browser-only prototype integrated into the monolithic UI (CSV replace import, IndexedDB-backed SQLite storage, paged review). Chromium has verified the Blob Worker + IndexedDB VFS directly from `file://`, including reload persistence and rollback after a rejected replacement. It remains isolated from `S.rows`; enrichment, exact calculations, export and publication are not implemented. Firefox/Safari, quota exhaustion, crash recovery and 100k/500k performance remain unverified. The existing Python/HTTP SQL route is not the target for this mode.
 
 ## Locked requirements
 
@@ -38,7 +38,7 @@ The exact computation implementation should reuse/transpile the existing JS calc
 
 ## Migration stages
 
-1. **Runtime proof:** vendor and license one SQLite-WASM build; Blob Worker; IndexedDB VFS; run under Chromium `file://`; reopen persistence; test interrupted transaction, cancellation and quota errors. Benchmark 100k / 500k wide rows. Do not touch production catalog route until this passes.
+1. **Runtime proof:** vendor and license one SQLite-WASM build; Blob Worker; IndexedDB VFS; Chromium `file://` startup, CSV import, reload persistence and rejected-import rollback are verified (`tests/browser-large-catalog-file-e2e.js`). Remaining gates: interrupted-process recovery, cancellation, quota errors, other supported browsers and 100k / 500k wide-row benchmarks. Do not route production catalog data until these pass.
 2. **Large Catalog data store:** revisioned staged import, validated atomic publish, paged queries, bounded memory protocol and diagnostics. Retain existing browser mode unchanged.
 3. **Focused UI workflow:** explicit Large Catalog mode with virtualized table and only the agreed core workflow. Do not let existing screens accidentally call `S.rows` as if it were complete; gate unsupported sections explicitly.
 4. **Exact enrichment:** port all existing enrichment rules and source/review metadata with differential tests; only then enable the button.

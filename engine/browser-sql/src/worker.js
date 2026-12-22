@@ -6,7 +6,7 @@ let sqlite3, db, ready;
 const DB_NAME = 'UC_LargeCatalog_v1';
 function quote(value) { return "'" + String(value).replace(/'/g, "''") + "'"; }
 async function initialize(wasmBinary) {
-  const module = await SQLiteESMFactory({ wasmBinary });
+  const module = await SQLiteESMFactory({ wasmBinary, locateFile: () => 'data:application/octet-stream;base64,' });
   sqlite3 = SQLite.Factory(module);
   const vfs = new IDBBatchAtomicVFS(DB_NAME);
   await sqlite3.vfs_register(vfs, true);

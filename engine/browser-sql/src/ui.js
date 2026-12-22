@@ -18,7 +18,13 @@
   async function parseCSV(file,onRecord){
     const reader=file.stream().getReader(),decoder=new TextDecoder('utf-8',{fatal:true});let field='',record=[],quoted=false,afterQuote=false,firstLine=true,delimiter=';',done=false,carry='',rowUnits=0;
     const consume=async text=>{for(let i=0;i<text.length;i++){const c=text[i];
-      if(firstLine&&(c==='\n'||c==='\r')){const counts={',':0,';':0,'\t':0};let q=false;for(const ch of record.join('')+field){if(ch==='"')q=!q;else if(!q&&Object.hasOwn(counts,ch))counts[ch]++;}delimiter=Object.entries(counts).sort((a,b)=>b[1]-a[1])[0][0];firstLine=false;}
+      if(firstLine&&!quoted&&(c==='\n'||c==='\r')){
+        const raw=record.length?record.join(delimiter)+delimiter+field:field,counts={',':0,';':0,'\t':0};let inQuotes=false;
+        for(const ch of raw){if(ch==='"')inQuotes=!inQuotes;else if(!inQuotes&&Object.hasOwn(counts,ch))counts[ch]++;}
+        delimiter=Object.entries(counts).sort((a,b)=>b[1]-a[1])[0][0];const header=[];let value='',inside=false;
+        for(let j=0;j<raw.length;j++){const ch=raw[j];if(inside){if(ch==='"'&&raw[j+1]==='"'){value+='"';j++;}else if(ch==='"')inside=false;else value+=ch;}else if(ch==='"'&&value==='')inside=true;else if(ch===delimiter){header.push(value);value='';}else value+=ch;}
+        if(inside)throw new Error('В заголовке CSV незакрытая кавычка');header.push(value);field='';record=[];quoted=false;afterQuote=false;rowUnits=0;firstLine=false;if(c==='\r'&&text[i+1]==='\n')i++;await onRecord(header);continue;
+      }
       if(quoted){if(c==='"'&&text[i+1]==='"'){field+='"';rowUnits++;i++;}else if(c==='"'){quoted=false;afterQuote=true;}else{field+=c;rowUnits++;}if(rowUnits>16384)throw new Error('Строка CSV превышает лимит размера');continue;}
       if(c==='"'&&field===''&&!afterQuote){quoted=true;continue;}
       if(c===delimiter){record.push(field);field='';afterQuote=false;continue;}
@@ -29,7 +35,7 @@
       const tail=carry+decoder.decode();if(tail)await consume(tail);if(quoted)throw new Error('CSV содержит незакрытую кавычку');if(field!==''||record.length){record.push(field);if(record.some(v=>v!==''))await onRecord(record);}
     }catch(e){try{await reader.cancel();}catch{}throw e;}
   }
-  function render(rows){const thead=$('largeCatalogTable').tHead,tbody=$('largeCatalogTable').tBodies[0];thead.replaceChildren();tbody.replaceChildren();const cols=headers.slice(0,30),tr=document.createElement('tr');for(const h of cols){const th=document.createElement('th');th.textContent=h;tr.append(th);}thead.append(tr);for(const item of rows){const obj=JSON.parse(item.payload),row=document.createElement('tr');for(const h of cols){const td=document.createElement('td');td.textContent=String(obj[h]??'').slice(0,250);row.append(td);}tbody.append(row);}}
+  function render(rows){const thead=$('largeCatalogTable').tHead,tbody=$('largeCatalogTable').tBodies[0];thead.replaceChildren();tbody.replaceChildren();if(!headers.length&&rows.length)headers=Object.keys(JSON.parse(rows[0].payload));const cols=headers.slice(0,30),tr=document.createElement('tr');for(const h of cols){const th=document.createElement('th');th.textContent=h;tr.append(th);}thead.append(tr);for(const item of rows){const obj=JSON.parse(item.payload),row=document.createElement('tr');for(const h of cols){const td=document.createElement('td');td.textContent=String(obj[h]??'').slice(0,250);row.append(td);}tbody.append(row);}}
   async function refresh(){await ensureWorker();const [c,rows]=await Promise.all([rpc('count'),rpc('page',{offset,limit:PAGE})]);render(rows);status.textContent=`${c.count.toLocaleString('ru-RU')} строк · показаны ${c.count?offset+1:0}–${Math.min(offset+PAGE,c.count)} · SQLite / IndexedDB`;$('largeCatalogPrev').disabled=offset===0;$('largeCatalogNext').disabled=offset+PAGE>=c.count;}
   $('btnLargeCatalog').addEventListener('click',()=>{panel.style.display='block';refresh().catch(e=>status.textContent='Ошибка открытия: '+e.message);});
   $('largeCatalogClose').addEventListener('click',()=>panel.style.display='none');
@@ -37,11 +43,11 @@
   $('largeCatalogNext').addEventListener('click',()=>{offset+=PAGE;refresh().catch(e=>status.textContent=e.message);});
   $('largeCatalogImport').addEventListener('click',async()=>{
     const file=$('largeCatalogFile').files[0];if(!file){status.textContent='Выберите CSV-файл';return;}if(!confirm('Полностью заменить изолированный браузерный SQL-каталог этим CSV? Обычный каталог приложения не изменится.'))return;
-    const button=$('largeCatalogImport');button.disabled=true;headers=[];offset=0;let batch=[],batchBytes=0,seenHeader=false,count=0;
+    const button=$('largeCatalogImport');button.disabled=true;status.textContent='Подготовка SQLite…';headers=[];offset=0;let batch=[],batchBytes=0,seenHeader=false,count=0;
     try{await ensureWorker();await rpc('replace');
       await parseCSV(file,async record=>{
         if(!seenHeader){headers=record.map((v,i)=>(v.trim()||`column_${i+1}`).slice(0,128));if(headers.length>200)throw new Error('Слишком много колонок (лимит 200)');if(new Set(headers).size!==headers.length)throw new Error('В заголовке повторяются названия колонок');seenHeader=true;return;}
-        if(record.length>headers.length)throw new Error('В строке больше значений, чем колонок в заголовке');
+        if(record.length>headers.length)throw new Error('В строке больше значений, чем колонок в заголовке ('+record.length+' > '+headers.length+')');
         const obj={};headers.forEach((h,i)=>obj[h]=String(record[i]??''));const json=JSON.stringify(obj),bytes=new TextEncoder().encode(json).length;
         if(bytes>MAX_ROW_BYTES)throw new Error('Одна строка превышает лимит 64 КБ');
         if(batch.length&&(batch.length>=BATCH||batchBytes+bytes>MAX_BATCH_BYTES)){await rpc('append',{rows:batch});batch=[];batchBytes=0;status.textContent=`Импортировано ${count.toLocaleString('ru-RU')} строк…`;}
