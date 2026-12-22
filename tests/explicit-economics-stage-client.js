@@ -1,0 +1,17 @@
+'use strict';
+const fs=require('fs');
+const assert=require('assert');
+const html=fs.readFileSync(__dirname+'/../index.html','utf8');
+assert(html.includes("const APP_VERSION = '12.9.209-explicit-economics-stage';"),'version');
+assert(html.includes("async () => {\n      if (!S.rows.length) return Toast.warn('Каталог пуст'"),'empty catalog rejected before calculation');
+assert(html.includes('Рассчитать юнит-экономику</button>'),'explicit calculation action label');
+const nav=html.slice(html.indexOf('  go(v, options = {}) {'),html.indexOf('  selInfo() {',html.indexOf('  go(v, options = {}) {')));
+assert(nav.includes('if (S._econPending && needsEconomics)'), 'navigation checks pending state');
+assert(!nav.includes('ensureEconomics('), 'navigation cannot trigger hidden calculation');
+assert(nav.includes("return UI.go('data', { restore:true });"), 'pending catalog redirects away from stale calculation screens');
+const exp=html.slice(html.indexOf('const needsEconomics=cat.some'),html.indexOf('const fmtChoice',html.indexOf('const needsEconomics=cat.some')));
+assert(exp.includes("requireCalculatedEconomics('Экспорт')"),'regular export requires explicit calculation');
+assert(html.includes("requireCalculatedEconomics('Экспорт на движке')"),'SQL export requires explicit calculation');
+assert(html.includes("requireCalculatedEconomics('Калькулятор Ozon')"),'Ozon calculator requires explicit calculation');
+assert(html.includes('await runPipeline(true, { onProgress:prog });'),'explicit button invokes full pipeline');
+console.log('OK: calculation is an explicit stage; navigation and exports do not start hidden economics');

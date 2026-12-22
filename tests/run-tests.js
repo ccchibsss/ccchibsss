@@ -11,7 +11,7 @@ const app = scripts[scripts.length - 1];
 // v12.9.171: единственная строгая проверка версии. Раньше каждая проверка
 // перечисляла «или старая, или новая» строку — такая проверка проходит и на
 // необновлённой сборке, то есть ничего не гарантирует.
-const VERSION_OK = /const APP_VERSION = '12\.9\.208-enrich-separate';/.test(app);
+const VERSION_OK = /const APP_VERSION = '12\.9\.209-explicit-economics-stage';/.test(app);
 /* v12.9.201: аудит расчётов комиссии Ozon с 01.12.2026.
    Каждый тест закрывает конкретный дефект, найденный аудитом, и падает
    на прежней сборке. */
@@ -181,10 +181,10 @@ assert(app.includes('skipEconomics: true'), 'импорт: экономика в
 assert(app.includes('const skipEcon = options.skipEconomics === true;'), 'лёгкий импорт: флаг пропуска экономики в пайплайне');
 assert(app.includes('if (skipEcon) { internRowStrings(old); continue; }'), 'лёгкий импорт: расчётные массивы строк не выделяются');
 assert(app.includes('async function ensureEconomics()'), 'лёгкий импорт: ленивый досчёт экономики');
-assert(app.includes('if (S._econPending) { await ensureEconomicsFor(rows); rows = refreshRowRefs(rows); }'), 'лёгкий импорт: экспорт досчитывает экономику своих строк');
+assert(app.includes("if (S._econPending&&needsEconomics) return requireCalculatedEconomics('Экспорт');"), 'лёгкий импорт: экспорт требует явного расчёта');
 assert(app.includes("if (!skipEcon && !changedRows) { S._econPending = false; persistEconPending(); }"), 'лёгкий импорт: флаг ожидания снимает только полный расчёт');
 assert(app.includes('async function ensureEconomicsFor(rows)'), 'лёгкий экспорт: досчёт только строк выгрузки');
-assert(app.includes('changedRows: allRows?null:new WeakSet(rows), changedList: allRows?undefined:rows'), 'лёгкий экспорт: дельта-проход по строкам выгрузки');
+assert(app.includes('changedRows: allRows?null:new WeakSet(rows), changedList: allRows?undefined:rows'), 'совместимость: дельта-расчёт выбранных строк');
 assert(app.includes('function refreshRowRefs(rows)'), 'лёгкий экспорт: обновление ссылок после упаковки строк');
 assert(app.includes('async function releaseEconomics()'), 'лёгкий экспорт: сброс расчётных данных после выгрузки');
 assert(app.includes('_releaseAfterExport()'), 'лёгкий экспорт: точка сброса в экспорте');

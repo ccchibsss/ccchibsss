@@ -1,4 +1,8 @@
 <!--
+  v12.9.209 — РАСЧЁТ ЭКОНОМИКИ ТОЛЬКО ПО ЯВНОЙ КОМАНДЕ.
+  Экономика больше не запускается автоматически при переходе в расчётный раздел
+  или при экспорте. Кнопка «Рассчитать юнит-экономику» — отдельная граница этапов.
+  Выгрузка расчётных полей до этого этапа объясняет, как запустить расчёт.
   v12.9.208 — ОБОГАЩЕНИЕ ОТДЕЛЬНОЙ ЗАДАЧЕЙ, БЕЗ ПЕРЕСЧЁТА ЭКОНОМИКИ.
   Раньше кнопки «Обогатить сейчас», «Заполнить всё найденное», «Применить ко всем SKU»
   и «Обогащение в браузере» после обогащения запускали полный пайплайн с computeEconomics
@@ -7187,7 +7191,7 @@ html { -webkit-text-size-adjust: 100%; }
   <button type="button" class="btn sm ok" id="btnTopOzon" style="font-weight:600;padding:4px 10px" title="Экспорт каталога по шаблону OZON (Запчасти для легковых автомобилей)"><i class="fa-solid fa-cloud-arrow-down"></i> Шаблон OZON</button>
   <button type="button" class="btn sm gh" id="btnTopOzonCats" style="font-weight:600;padding:4px 10px;color:#60a5fa" title="Категории и типы OZON: автоматическая разметка всего каталога"><i class="fa-solid fa-cube"></i> Категории OZON</button>
   <div id="modeBadge" class="pill" style="border-color:#2f5f9c;color:#9ac6ff;background:#0f1c33" title="Режим тарифов"><i class="fa-solid fa-calculator"></i> Мульти-МП</div>
-  <button type="button" class="btn gh sm" id="btnRecalcAll" title="Пересчитать весь контур: фильтры → категоризация → правила → экономика"><i class="fa-solid fa-rotate"></i> Пересчёт</button>
+  <button type="button" class="btn gh sm" id="btnRecalcAll" title="Отдельно рассчитать юнит-экономику для подготовленного каталога"><i class="fa-solid fa-calculator"></i> Рассчитать юнит-экономику</button>
   <button type="button" class="btn gh sm" id="btnSaveCloud"><i class="fa-solid fa-cloud-arrow-up"></i> В облако</button>
   <div class="pill" style="gap:6px"><i class="fa-regular fa-building" style="color:var(--blue)"></i><span class="mono" id="companyLbl">—</span></div>
 </header>
@@ -13667,7 +13671,7 @@ const ROWH = 34, PAGE = 60;
 /* ================== ЕДИНЫЙ РЕЕСТР ЛИМИТОВ (без магических чисел) ==================
    Все пороги производительности/квот собраны здесь; меняются в одном месте. */
 /* v10.4: единая версия приложения (зеркало APP_VERSION в GAS-бэкенде) */
-const APP_VERSION = '12.9.208-enrich-separate';
+const APP_VERSION = '12.9.209-explicit-economics-stage';
 const CONST = {
   WORKER_THRESHOLD: 20000,    // с этого размера filter/sort уходят в Web Worker
   GAS_SYNC_MAX: 20000,        // клиентский предел синхронизации в GAS (лимит 6 мин)
@@ -22589,6 +22593,15 @@ function runPipeline(full, options) {
 /* v12.9.88: флаг «экономика не посчитана» переживает перезагрузку страницы:
    лёгкий каталог не пересчитывается при старте без нужды. */
 function persistEconPending() { try { lsSet('uc.econPending', S._econPending ? '1' : '0'); } catch (e) { } }
+/* Расчёт — явный этап. Импорт и обогащение сохраняют подготовленный каталог;
+   пользователь запускает расчёт отдельной кнопкой. Экспорт не должен незаметно
+   начинать тяжёлую операцию и создавать второй пик памяти. */
+function requireCalculatedEconomics(action) {
+  if (!S._econPending) return true;
+  Toast.warn('Сначала рассчитайте юнит-экономику',
+    (action ? action + ': ' : '') + 'подготовленный каталог сохранён. Нажмите «Рассчитать юнит-экономику» в верхней панели.');
+  return false;
+}
 
 let _econEnsureJob = null;
 async function ensureEconomics() {
@@ -28503,6 +28516,13 @@ const CompetitorIntel = {
 const UI = {
   current() { return location.hash.slice(1) || 'dashboard'; },
   go(v, options = {}) {
+    /* Разделы не копируют каталог. При уходе из таблицы освобождаем её derived view
+       и FWorker, который может держать собственную копию большого набора строк. */
+    const previousView = UI.current();
+    if (previousView === 'data' && v !== 'data') {
+      try { S.view = []; S.viewVer = -1; } catch(e) { }
+      try { if (typeof FWorker !== 'undefined' && FWorker.release) FWorker.release(); } catch(e) { }
+    }
     document.body.classList.remove('nav-open'); // v10.4: закрываем мобильное меню при переходе
     $$('#nav .navitem').forEach(n => n.classList.toggle('on', n.dataset.v === v));
     $$('#mobileQuickNav [data-v]').forEach(n => {
@@ -28518,13 +28538,13 @@ const UI = {
        экономику, иначе таблица/дашборд показали бы пустые прибыли. */
     if (fn) {
       const needsEconomics=['dashboard','unit','pl','supply','whatif','lifecycle','ozon-advisor','price-limiter'].includes(v);
-      if(options.restore&&S._econPending&&needsEconomics){
-        Toast.info('Каталог открыт без расчёта','Показаны исходные данные. Расчёт доступен при явном переходе в расчётный раздел.');
-        return UI.go('data',{restore:true});
-      }else if (!options.restore && S._econPending && needsEconomics) {
-        Toast.info('Считаю юнит-экономику', 'Каталог был загружен в лёгком режиме — выполняю отложенный расчёт…');
-        ensureEconomics().then(() => setTimeout(fn, 30)).catch(() => setTimeout(fn, 30));
-      } else setTimeout(fn, 30);
+      if (S._econPending && needsEconomics) {
+        Toast.info('Каталог подготовлен, расчёт не запущен',
+          'Этот раздел требует юнит-экономику. Запустите её отдельной кнопкой в верхней панели; данные каталога уже сохранены.');
+        /* Не оставляем видимым старый экран с расчётами до обогащения. */
+        return UI.go('data', { restore:true });
+      }
+      setTimeout(fn, 30);
     }
     /* v12.9.12: карточка наценок по брендам живёт в разделе «Управление товарами» */
     if (v === 'goods' && typeof BrandMarkupUI !== 'undefined') setTimeout(() => { try { BrandMarkupUI.render(); } catch (e) {} }, 60);
@@ -28658,7 +28678,18 @@ const UI = {
     };
     $$('#nav .navitem').forEach(n => n.onclick = () => UI.go(n.dataset.v));
     $$('#mobileQuickNav [data-v]').forEach(n => n.onclick = () => UI.go(n.dataset.v));
-    $$('#modeBadge,#btnRecalcAll').forEach(b => b.onclick = b.id === 'btnRecalcAll' ? async () => { await runPipeline(true); Dash.render(); UE.render(); if (!AnomalyDetector.blockedRows().length) Toast.ok('Пересчёт выполнен', 'фильтры → категории → правила → экономика → ABC/XYZ') } : () => UI.go('unit'));
+    $$('#modeBadge,#btnRecalcAll').forEach(b => b.onclick = b.id === 'btnRecalcAll' ? async () => {
+      if (!S.rows.length) return Toast.warn('Каталог пуст', 'Сначала загрузите и при необходимости обогатите файл.');
+      const button=$('#btnRecalcAll'); if(button)button.disabled=true;
+      try {
+        await withProgress('Расчёт юнит-экономики', 'Подготовленный каталог · отдельный этап', async prog => {
+          await runPipeline(true, { onProgress:prog });
+        });
+        applyFilter(); Table.paint(); Dash.render(); UE.render();
+        if (!AnomalyDetector.blockedRows().length) Toast.ok('Расчёт завершён', 'Юнит-экономика рассчитана. Теперь можно выгружать файл.');
+      } catch(e) { Toast.err('Расчёт не завершён', String(e && e.message || e)); }
+      finally { if(button)button.disabled=false; }
+    } : () => UI.go('unit'));
     $('#globalSearch').oninput = debounce(e => { S.filter.q = e.target.value; $('#fSearch').value = e.target.value; applyFilter(); }, 200);
     $('#fSearch').oninput = debounce(e => { S.filter.q = e.target.value; $('#globalSearch').value = e.target.value; applyFilter(); }, 200);
     [['#fCat', 'cat'], ['#fBrand', 'brand'], ['#fStatus', 'status'], ['#fTariff', 'tariff']].forEach(([s, k]) => $(s).onchange = e => { S.filter[k] = e.target.value; applyFilter(); });
@@ -30140,7 +30171,7 @@ const PyEngine = {
   },
   async exportCatalogFormat(format, articles) {
     if (!await this.health()) { Toast.warn('Python-движок не запущен', 'Экспорт на движке недоступен — используйте обычный экспорт приложения.'); return false; }
-    await ensureEconomics();
+    if (S._econPending && !requireCalculatedEconomics('Экспорт на движке')) return false;
     const selectedColumns=exportCatalog().filter(c=>Exp.pick && Exp.pick[c.k] && !exportColumnExcluded(c,Exp.activeMps()));
     if(!selectedColumns.length) throw new Error('Колонки не выбраны');
     const isXlsx = format !== 'csv';
@@ -41432,7 +41463,7 @@ const OzonExport = {
       if (!rows.length) return Toast.warn('Нет строк для калькулятора', OzonExport.emptyReason(pick.stats));
       const now = new Date(), pad = n => String(n).padStart(2, '0');
       const fn = `Ozon_калькулятор_${pad(now.getDate())}.${pad(now.getMonth()+1)}.${now.getFullYear()}.xlsx`;
-      if (S._econPending) { await ensureEconomicsFor(rows); rows = refreshRowRefs(rows); }
+      if (!requireCalculatedEconomics('Калькулятор Ozon')) return;
       await exportGuard('Ozon — калькулятор юнит-экономики', () => withProgress('Ozon — калькулятор юнит-экономики', `${fmt(rows.length)} SKU · числовые исходные данные и формулы Excel…`, async prog => {
         const blob = await OzonExport.generateEconomicsXlsx(rows, opts, prog);
         Exp.download(blob, fn);
@@ -48388,19 +48419,9 @@ const Exp = {
     if (fallbackReason) Toast.warn('Фильтр не дал строк — выгружен весь каталог', fallbackReason + ` Строк в файле: ${fmt(rows.length)}.`);
     if (beforeQuarantine !== rows.length) Toast.warn('Карантин аномальных габаритов', `${fmt(beforeQuarantine - rows.length)} SKU не попали в выгрузку. Исправьте или подтвердите их в разделе «Аномалии».`);
     if (!rows.length) return Toast.warn('Нет данных', OzonExport.emptyReason(catalogSelectionStats('all')));
-    /* v12.9.87: лёгкий режим — экономика считается только для строк этой
-       выгрузки, а не для всего каталога; ссылки обновляем после упаковки. */
+    /* Экспорт не запускает расчёт скрытно. Кнопка расчёта — явная граница этапов. */
     const needsEconomics=cat.some(c=>c.g==='calc'||c.g==='ana'||c.xl);
-    if (S._econPending&&needsEconomics) {
-      await ensureEconomicsFor(rows); rows = refreshRowRefs(rows);
-      /* Первый расчёт может поставить строки в карантин уже ПОСЛЕ исходной
-         выборки. Повторно применяем тот же фильтр, иначе первый XLSX содержит
-         заблокированные SKU, а следующий CSV/XLSX — уже нет. */
-      const beforeDeferredQuarantine = rows.length;
-      rows = rows.filter(p => !p.dimensionAnomalyBlocked);
-      if (beforeDeferredQuarantine !== rows.length) Toast.warn('Карантин аномальных габаритов', `${fmt(beforeDeferredQuarantine - rows.length)} SKU не попали в выгрузку. Исправьте или подтвердите их в разделе «Аномалии».`);
-      if (!rows.length) return Toast.warn('Нет данных', 'Все выбранные SKU после расчёта оказались в карантине аномальных габаритов. Исправьте или подтвердите их в разделе «Аномалии».');
-    }
+    if (S._econPending&&needsEconomics) return requireCalculatedEconomics('Экспорт');
         const fmtChoice = $('#expFmt').value;
     /* v12.9.203: длинная ячейка больше НЕ повод отказаться от выгрузки.
        Excel не принимает строку длиннее 32 767 символов, поэтому такие
