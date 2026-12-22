@@ -1,6 +1,6 @@
 # Large Catalog mode — browser-only architecture (file://)
 
-Status: approved direction from product discussion; implementation is a multi-stage migration. The existing Python/HTTP SQL route is not the target for this mode.
+Status: browser-only prototype integrated into the monolithic UI (CSV replace import, IndexedDB-backed SQLite storage, paged review). It remains isolated from `S.rows`; enrichment, exact calculations, export and publication are not implemented. `file://` IndexedDB/Worker behavior is not yet browser-verified. The existing Python/HTTP SQL route is not the target for this mode.
 
 ## Locked requirements
 
