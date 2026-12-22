@@ -2,7 +2,7 @@
 const fs=require('fs');
 const assert=require('assert');
 const html=fs.readFileSync(__dirname+'/../index.html','utf8');
-assert(html.includes("const APP_VERSION = '12.9.209-explicit-economics-stage';"),'version');
+assert(html.includes("const APP_VERSION = '12.9.210-sql-batched-responsive';"),'version');
 assert(html.includes("async () => {\n      if (!S.rows.length) return Toast.warn('Каталог пуст'"),'empty catalog rejected before calculation');
 assert(html.includes('Рассчитать юнит-экономику</button>'),'explicit calculation action label');
 const nav=html.slice(html.indexOf('  go(v, options = {}) {'),html.indexOf('  selInfo() {',html.indexOf('  go(v, options = {}) {')));
@@ -14,4 +14,9 @@ assert(exp.includes("requireCalculatedEconomics('Экспорт')"),'regular exp
 assert(html.includes("requireCalculatedEconomics('Экспорт на движке')"),'SQL export requires explicit calculation');
 assert(html.includes("requireCalculatedEconomics('Калькулятор Ozon')"),'Ozon calculator requires explicit calculation');
 assert(html.includes('await runPipeline(true, { onProgress:prog });'),'explicit button invokes full pipeline');
-console.log('OK: calculation is an explicit stage; navigation and exports do not start hidden economics');
+assert(html.includes("'/catalog/results/by-keys'"),'SQL results are fetched only for bounded visible application chunks');
+assert(html.includes('await Exp._yield();'),'client yields between SQL result batches');
+const engine=fs.readFileSync(__dirname+'/../engine/uc_engine.py','utf8');
+assert(engine.includes('source = cursor.fetchmany(batch_size)'),'SQL recalc reads products in bounded batches');
+assert(engine.includes("self.path == '/catalog/results/by-keys'"),'SQL exposes bounded result lookup');
+console.log('OK: explicit calculation stage and SQL processing stay asynchronous/batched');

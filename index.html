@@ -1,4 +1,9 @@
 <!--
+  v12.9.210 — SQL-ПЕРЕСЧЁТ ПО ОГРАНИЧЕННЫМ ПОРЦИЯМ И БЕЗ БОЛЬШОЙ КОПИИ ВКЛАДКИ.
+  Движок считает строки fetchmany(2000), результаты применяются из SQLite к
+  браузерному каталогу батчами по 5000 через by-keys; между батчами вкладка уступает
+  event loop. Eco-results не материализуются целиком в Map. Тяжёлый расчёт выполняется
+  отдельным Python-процессом, интерфейс остаётся отзывчивым.
   v12.9.209 — РАСЧЁТ ЭКОНОМИКИ ТОЛЬКО ПО ЯВНОЙ КОМАНДЕ.
   Экономика больше не запускается автоматически при переходе в расчётный раздел
   или при экспорте. Кнопка «Рассчитать юнит-экономику» — отдельная граница этапов.
@@ -13671,7 +13676,7 @@ const ROWH = 34, PAGE = 60;
 /* ================== ЕДИНЫЙ РЕЕСТР ЛИМИТОВ (без магических чисел) ==================
    Все пороги производительности/квот собраны здесь; меняются в одном месте. */
 /* v10.4: единая версия приложения (зеркало APP_VERSION в GAS-бэкенде) */
-const APP_VERSION = '12.9.209-explicit-economics-stage';
+const APP_VERSION = '12.9.210-sql-batched-responsive';
 const CONST = {
   WORKER_THRESHOLD: 20000,    // с этого размера filter/sort уходят в Web Worker
   GAS_SYNC_MAX: 20000,        // клиентский предел синхронизации в GAS (лимит 6 мин)
@@ -29907,30 +29912,33 @@ const PyEngine = {
       const _scope = String((S.settings && S.settings.activeMarketplace) || 'OZON').toUpperCase();
       if (!['OZON', 'WB', 'YM', 'MM', 'AVITO', 'ALL'].includes(_scope)) return { applied: 0, recalculated: 0, unsupported: _scope };
       const CH = 5000;
-      /* A6 (аудит v12.9.133): единая полная синхронизация (~30 полей, как у
-         экспортов), а не узкий набор — иначе движок считал по устаревшим
-         атрибутам Ozon/категориям. */
+      /* A6 (аудит v12.9.133): полная синхронизация перед запуском SQL. */
       await this._syncCatalog('app-recalc');
+      const catalogRef=S.rows, catalogVersion=S.catalogVersion, settingsSnapshot=JSON.stringify(S.settings);
       if (prog) prog('каталог синхронизирован в SQLite: ' + fmt(S.rows.length) + ' SKU');
       const st = this._settingsSnapshot(overrides);
       const rec = await this._fetch('/catalog/recalc', { method: 'POST', timeout: 600000, body: JSON.stringify({ settings: st }) });
-      if (prog) prog('применение результата: ' + fmt(rec.recalculated || 0) + ' SKU посчитано на движке' +
-        (rec.skipped ? ', ' + fmt(rec.skipped) + ' без изменений (инкрементальный пересчёт)' : ''));
+      if (prog) prog('экономика посчитана движком: ' + fmt(rec.recalculated || 0) + ' SKU' +
+        (rec.skipped ? ', инкрементальный пересчёт: ' + fmt(rec.skipped) + ' SKU без изменений' : ''));
       let applied = 0;
-      const byKey = new Map();
-      for (let off = 0; ; off += CH) {
-        const page = await this._fetch('/catalog/results?offset=' + off + '&limit=' + CH, { timeout: 120000 });
-        for (const r of page.rows || []) byKey.set(normArticle(r.article) + '|' + normArticle(r.brand), r);
-        if (!page.rows || !page.rows.length || off + CH >= (page.total || 0)) break;
-      }
-      for (const p of S.rows) {
-        const r = byKey.get(normArticle(p.article) + '|' + normArticle(p.brand || ''));
-        if (!r) continue;
-        if (r.fields_json) Object.assign(p, typeof r.fields_json === 'string' ? JSON.parse(r.fields_json) : r.fields_json);
-        p.netProfit = num(r.profit); p.margin = num(r.margin); p.roi = num(r.roi);
-        p.breakEvenPrice = num(r.break_even); p.tgtPrice = num(r.target);
-        p.pyEngineCalc = '12.9.156';
-        applied++;
+      /* Не загружаем eco_results целиком в Map. Результаты запрашиваются и
+         применяются к каталогу небольшими порциями; между порциями отдаём
+         event loop браузера для отрисовки/отмены. */
+      for(let off=0;off<catalogRef.length;off+=CH){
+        if(S.rows!==catalogRef||S.catalogVersion!==catalogVersion||JSON.stringify(S.settings)!==settingsSnapshot)
+          throw new Error('Каталог или настройки изменились во время применения SQL-расчёта');
+        const batch=catalogRef.slice(off,Math.min(off+CH,catalogRef.length));
+        const keys=batch.map(p=>[String(p.article||''),String(p.brand||'')]);
+        const page=await this._fetch('/catalog/results/by-keys',{method:'POST',timeout:120000,body:JSON.stringify({keys})});
+        const byKey=new Map((page.rows||[]).map(r=>[normArticle(r.article)+'|'+normArticle(r.brand),r]));
+        for(const p of batch){
+          const r=byKey.get(normArticle(p.article)+'|'+normArticle(p.brand||''));if(!r)continue;
+          if(r.fields_json)Object.assign(p,typeof r.fields_json==='string'?JSON.parse(r.fields_json):r.fields_json);
+          p.netProfit=num(r.profit);p.margin=num(r.margin);p.roi=num(r.roi);
+          p.breakEvenPrice=num(r.break_even);p.tgtPrice=num(r.target);p.pyEngineCalc='12.9.210';applied++;
+        }
+        if(prog)prog('применение SQL-результатов: '+fmt(Math.min(off+batch.length,catalogRef.length))+' из '+fmt(catalogRef.length));
+        await Exp._yield();
       }
       bumpVersion();
       try { Table.paint(); } catch (e) { }
