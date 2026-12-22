@@ -14,13 +14,17 @@ Status: approved direction from product discussion; implementation is a multi-st
 
 ## GitHub research and selected engine
 
-The best fit found is [`rhashimoto/wa-sqlite`](https://github.com/rhashimoto/wa-sqlite): a real SQLite WASM build with an async SQLite API and pluggable JS VFS. Its [`IDBBatchAtomicVFS`](https://github.com/rhashimoto/wa-sqlite/tree/master/src/examples) stores database pages in IndexedDB, supports Window/Worker contexts, and does not require OPFS, COOP/COEP headers or a local server. This matches direct `file://` better than SQLite's OPFS synchronous VFS. Upstream labels its VFS implementations as examples/proof-of-concept, so crash/quota/reopen tests are a release gate.
+Star counts checked from the GitHub repository API during this review (they change over time):
 
-Alternatives reviewed:
+| Project | Stars | What it does | Fit for `file://` large catalog |
+|---|---:|---|---|
+| [`sql-js/sql.js`](https://github.com/sql-js/sql.js) | ~13.7k | Full SQLite compiled to WASM; default DB lives in memory, persistence exports/imports a whole database image. | High adoption, but wrong default persistence/memory model for this workload. |
+| [`jlongster/absurd-sql`](https://github.com/jlongster/absurd-sql) | ~4.3k | IndexedDB-backed SQLite VFS, reads/writes blocks rather than the whole image. | Closest high-star precedent, but its documented main path requires Worker + SharedArrayBuffer/COOP/COEP; `file://` cannot set response headers. Fallback mode exists but has concurrency constraints. |
+| [`phiresky/sql.js-httpvfs`](https://github.com/phiresky/sql.js-httpvfs) | ~3.7k | HTTP range-backed access to static SQLite databases. | Read-only/static-hosting design; cannot own live import/enrichment/calculation writes. |
+| [`rhashimoto/wa-sqlite`](https://github.com/rhashimoto/wa-sqlite) | ~1.4k | SQLite WASM with async API and pluggable VFS. `IDBBatchAtomicVFS` stores DB pages in IndexedDB. | Best technical fit: IDB VFS works in Window/Worker and does not require OPFS or COOP/COEP. It has fewer stars than the alternatives; its IDB VFS is still labeled example/proof-of-concept, so reliability testing is mandatory. |
+| [`sqlite/sqlite-wasm`](https://github.com/sqlite/sqlite-wasm) | ~1.1k | Official SQLite WASM package; OPFS and worker demos. | Official and actively maintained, but the OPFS worker path requires isolation headers; the alternative KVVFS is for small key-value storage, not a large catalog. |
 
-- [`sqlite/sqlite-wasm`](https://github.com/sqlite/sqlite-wasm): official SQLite WASM, but its high-performance OPFS Worker route requires cross-origin isolation headers and is not the right direct `file://` storage path.
-- [`sql.js`](https://github.com/sql-js/sql.js): full SQLite, but the normal persistence path exports/imports a memory-resident database image; unsuitable as the large-catalog default.
-- [`jlongster/absurd-sql`](https://github.com/jlongster/absurd-sql): useful IndexedDB VFS prior art, but wa-sqlite's IDB VFS is the better direct fit for a new integration.
+The highest-star options are not automatically the right architecture: sql.js materializes its DB in memory, absurd-sql has an origin-isolation requirement in its main path, and sql.js-httpvfs is read-only. The best fit found is wa-sqlite with IndexedDB VFS, subject to validating its example-quality VFS for durability.
 
 Selected design: bundle `wa-sqlite` locally and initialize its async build + IDBBatchAtomicVFS inside a Blob Dedicated Worker. Worker source and WASM bytes must be embedded/generated into the monolithic HTML so direct `file://` does not fetch a separate worker/module/WASM asset. No CDN or runtime install. IndexedDB stores SQLite pages instead of a single serialized database image. The Worker owns the only SQL connection; inputs are staged in a revisioned table and published after validation, with results keyed to the catalog revision and settings fingerprint.
 
