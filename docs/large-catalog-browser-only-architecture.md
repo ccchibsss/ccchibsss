@@ -12,9 +12,17 @@ Status: approved direction from product discussion; implementation is a multi-st
 - The browser UI must never receive the whole catalog or all calculation results as one message. Main-thread messages are bounded batches and yield between batches.
 - Existing business behavior is the source of truth. No approximate Python formulas and no silent formula substitutions.
 
-## Proposed engine
+## GitHub research and selected engine
 
-SQLite-WASM with an IndexedDB-backed asynchronous VFS, initialized inside a Blob Dedicated Worker so the user can still open the single HTML file directly. The VFS and SQLite runtime are bundled locally in the HTML; no CDN or runtime install. Worker owns the only SQL connection. Inputs are staged in a revisioned SQL table and published atomically after validation. Results are persisted with the same catalog revision and input/settings fingerprint.
+The best fit found is [`rhashimoto/wa-sqlite`](https://github.com/rhashimoto/wa-sqlite): a real SQLite WASM build with an async SQLite API and pluggable JS VFS. Its [`IDBBatchAtomicVFS`](https://github.com/rhashimoto/wa-sqlite/tree/master/src/examples) stores database pages in IndexedDB, supports Window/Worker contexts, and does not require OPFS, COOP/COEP headers or a local server. This matches direct `file://` better than SQLite's OPFS synchronous VFS. Upstream labels its VFS implementations as examples/proof-of-concept, so crash/quota/reopen tests are a release gate.
+
+Alternatives reviewed:
+
+- [`sqlite/sqlite-wasm`](https://github.com/sqlite/sqlite-wasm): official SQLite WASM, but its high-performance OPFS Worker route requires cross-origin isolation headers and is not the right direct `file://` storage path.
+- [`sql.js`](https://github.com/sql-js/sql.js): full SQLite, but the normal persistence path exports/imports a memory-resident database image; unsuitable as the large-catalog default.
+- [`jlongster/absurd-sql`](https://github.com/jlongster/absurd-sql): useful IndexedDB VFS prior art, but wa-sqlite's IDB VFS is the better direct fit for a new integration.
+
+Selected design: bundle `wa-sqlite` locally and initialize its async build + IDBBatchAtomicVFS inside a Blob Dedicated Worker. Worker source and WASM bytes must be embedded/generated into the monolithic HTML so direct `file://` does not fetch a separate worker/module/WASM asset. No CDN or runtime install. IndexedDB stores SQLite pages instead of a single serialized database image. The Worker owns the only SQL connection; inputs are staged in a revisioned table and published after validation, with results keyed to the catalog revision and settings fingerprint.
 
 A Worker command protocol provides `open`, `beginImport`, `writeBatch`, `commitImport`, `abort`, `enrich`, `calculate`, `page`, `count`, `exportStream`, `cancel`, and `diagnostics`. Requests have monotonically increasing job IDs, revision checks, progress messages and cancellation. Each command has explicit row/byte caps. Main-thread UI only requests pages and aggregates.
 
