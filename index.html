@@ -1,4 +1,15 @@
 <!--
+  v12.9.208 — ОБОГАЩЕНИЕ ОТДЕЛЬНОЙ ЗАДАЧЕЙ, БЕЗ ПЕРЕСЧЁТА ЭКОНОМИКИ.
+  Раньше кнопки «Обогатить сейчас», «Заполнить всё найденное», «Применить ко всем SKU»
+  и «Обогащение в браузере» после обогащения запускали полный пайплайн с computeEconomics
+  по всему каталогу: обогащение + стандартные ОВХ + экономика — три полных прохода
+  в главном потоке, пик heap на больших каталогах упирался в лимиты браузера.
+  Теперь обогащение — отдельная лёгкая задача (skipEconomics): категории/ТН ВЭД/карантин
+  пересчитываются, экономика помечается _econPending и досчитывается лениво при экспорте
+  или входе в расчётный раздел (ensureEconomics). OE-кэши обогащения сбрасываются
+  по завершении прогона. Импорт и раньше шёл лёгким режимом — поведение унифицировано.
+  Для каталогов, не влезающих в heap браузера, остаётся SQL-режим: обогащение и расчёт
+  выполняются Python-движком отдельным процессом, браузер шлёт порции по 1000 строк.
   v12.9.192 — ЖИЗНЕННЫЙ ЦИКЛ ФАЙЛОВЫХ ДИАЛОГОВ И ПЕРВЫЙ ЭКСПОРТ.
   Ожидающий выбор источника больше не оставляет безвладельный input/onchange:
   новый импорт, cancel и любая выгрузка отзывают только ещё не выбранный файл.
@@ -13656,7 +13667,7 @@ const ROWH = 34, PAGE = 60;
 /* ================== ЕДИНЫЙ РЕЕСТР ЛИМИТОВ (без магических чисел) ==================
    Все пороги производительности/квот собраны здесь; меняются в одном месте. */
 /* v10.4: единая версия приложения (зеркало APP_VERSION в GAS-бэкенде) */
-const APP_VERSION = '12.9.207-tariffs-settled';
+const APP_VERSION = '12.9.208-enrich-separate';
 const CONST = {
   WORKER_THRESHOLD: 20000,    // с этого размера filter/sort уходят в Web Worker
   GAS_SYNC_MAX: 20000,        // клиентский предел синхронизации в GAS (лимит 6 мин)
@@ -26761,6 +26772,10 @@ const HVC = {
     } finally {
       HVC._kCache = null;
       HVC._prof = null;
+      /* v12.9.208: OE-агрегаты прогона (до 4000 записей) больше не нужны —
+         сброс освобождает heap на больших каталогах; пересоберутся по требованию. */
+      HVC._oeAggCache = null;
+      HVC._oeSetCache = null;
     }
     try {
       const ms = Math.round(HVC._now() - _t0);
@@ -29600,11 +29615,14 @@ const PyEngine = {
     Toast.info('Режим обработки изменён', next === 'sql' ? 'Каталог — SQLite. Расчёт и обогащение — серверный движок; при его недоступности операция останавливается.' : 'Расчёт, импорт и экспорт — браузер.');
   },
   async enrichBrowser(mode) {
-    return withProgress('Обогащение в браузере', 'Каталог V', async prog => {
+    return withProgress('Обогащение в браузере', 'Каталог V · без пересчёта экономики', async prog => {
       await HVC.enrichAsync(S.rows, prog, mode);
       bumpVersion();
-      await runPipeline(true);
+      /* v12.9.208: обогащение — отдельная лёгкая задача, экономика досчитывается
+         лениво при экспорте/входе в расчётный раздел (ensureEconomics). */
+      await runPipeline(true, { skipEconomics: true });
       try { Table.paint(); } catch (e) { }
+      Toast.ok('Обогащение выполнено', 'Юнит-экономика не считалась — досчитается при экспорте или входе в расчётный раздел.');
     });
   },
   async processingAvailable() {
@@ -46820,7 +46838,7 @@ const BulkAutoApply = {
     const ok = await askConfirm('Применить настройки ко всем SKU?',
       `Операция для <b>${fmt(rows.length)} SKU</b>:<br>1) обогащение <b>OE → SKU+бренд</b> только в пустые поля;<br>` +
       `2) точные стандартные весогабариты только в пустые/неположительные поля;<br>` +
-      `3) пересчёт категорий, видов, ТН ВЭД и экономики;<br>4) подтверждение только однозначных актуальных черновиков.` +
+      `3) пересчёт категорий, видов, ТН ВЭД и карантина (экономика досчитается отдельно при экспорте);<br>4) подтверждение только однозначных актуальных черновиков.` +
       (pendingCount ? `<br><br>Сначала будет применён загруженный SKU+бренд-словарь: <b>${fmt(pendingCount)}</b> строк.` : '') +
       `<br><br>Существующие положительные значения не перезаписываются. Конфликты и неоднозначные варианты останутся на ручной проверке. Это одно подтверждение для всей операции.`,
       'Применить ко всем SKU');
@@ -46847,12 +46865,14 @@ const BulkAutoApply = {
           } catch (e) { console.warn('[BulkAutoApply] весогабариты:', p && p.article, e); }
           if ((i + 1) % 4000 === 0) { prog(`Весогабариты: ${fmt(i + 1)} из ${fmt(S.rows.length)}`); await _pipelineYield(); }
         }
-        prog('Пересчёт категорий, ТН ВЭД и экономики…');
-        await runPipeline(true, { onProgress:prog });
+        prog('Пересчёт категорий, ТН ВЭД и карантина (без экономики)…');
+        /* v12.9.208: массовое применение — отдельная лёгкая задача; экономика
+           досчитывается лениво, дашборд/юнит не перерисовываем со stale-цифрами. */
+        await runPipeline(true, { onProgress:prog, skipEconomics: true });
         const confirmedRows = await NameCategoryUI.confirmCurrentDrafts();
         confirmed = confirmedRows.length;
         if (confirmedRows.length) { bumpVersion(); await persistNow(confirmedRows); }
-        applyFilter(); Table.paint(); Dash.render(); UE.render(); Cats.render(); NameCategoryUI.render();
+        applyFilter(); Table.paint(); if (!S._econPending) { Dash.render(); UE.render(); } Cats.render(); NameCategoryUI.render();
       });
       const review = S.rows.filter(p => NameCategoryUI._why(p).length).length;
       Toast.ok('Настройки применены ко всем SKU',
@@ -55149,9 +55169,10 @@ function bindAll() {
             } catch (e) { console.warn('[UC] StdDims:', p && p.article, e); }
           }
         }
-        await runPipeline(true, { onProgress: prog });
+        /* v12.9.208: заполнение — отдельная лёгкая задача без экономики. */
+        await runPipeline(true, { onProgress: prog, skipEconomics: true });
       });
-      Toast.ok('Заполнение выполнено', `строк изменено: ${fmt(rowsChanged)}${stdRows ? ' · стандартные ОВХ: ' + fmt(stdRows) : ''}`);
+      Toast.ok('Заполнение выполнено', `строк изменено: ${fmt(rowsChanged)}${stdRows ? ' · стандартные ОВХ: ' + fmt(stdRows) : ''} · экономика досчитается при экспорте`);
     } catch (e) {
       console.error('[UC] audit fill:', e);
       Toast.err('Заполнение не выполнено', String(e && e.message || e));
@@ -55159,7 +55180,7 @@ function bindAll() {
       if (keepCols === undefined) delete S.settings.enrichCols;
       else S.settings.enrichCols = keepCols;
       auditFill.disabled = false;
-      try { syncEnSw(); renderEnrichCoverage(); Table.paint(); Dash.render(); } catch (e) { }
+      try { syncEnSw(); renderEnrichCoverage(); Table.paint(); if (!S._econPending) Dash.render(); } catch (e) { }
     }
     try { await runAudit(true); } catch (e) { }
   };
@@ -55286,12 +55307,12 @@ function bindAll() {
           } catch (e) { console.warn('[UC] StdDims:', p && p.article, e); }
         }
       }
-      /* Единая граница: карантин аномалий, пересчёт экономики и запись.
-         Раньше новые ОВХ сохранялись без проверки лимитов до следующего пересчёта. */
-      await runPipeline(true, { onProgress: prog });
-      Table.paint(); Dash.render();
+      /* Единая граница: карантин аномалий и запись. v12.9.208: экономика — отдельная
+         ленивая задача (skipEconomics), а не часть обогащения. */
+      await runPipeline(true, { onProgress: prog, skipEconomics: true });
+      Table.paint(); if (!S._econPending) Dash.render();
       renderEnrichCoverage();
-      Toast.ok('Обогащение выполнено', `затронуто строк: ${fmt(n)}${stdN ? ' · стандартные ОВХ: ' + fmt(stdN) : ''} · способ: ${mode === 'oe' ? 'по OE-номеру' : mode === 'auto' ? 'OE → SKU+бренд' : 'Артикул + Бренд'}${cols.length ? ' · колонки: ' + cols.map(k => EN_LABEL[k] || k).join(', ') : ''}`);
+      Toast.ok('Обогащение выполнено', `затронуто строк: ${fmt(n)}${stdN ? ' · стандартные ОВХ: ' + fmt(stdN) : ''} · способ: ${mode === 'oe' ? 'по OE-номеру' : mode === 'auto' ? 'OE → SKU+бренд' : 'Артикул + Бренд'}${cols.length ? ' · колонки: ' + cols.map(k => EN_LABEL[k] || k).join(', ') : ''} · экономика досчитается при экспорте`);
     });
   };
   /* --- v12.9.11 · проверка шаблона Ozon (массовая загрузка) --- */
