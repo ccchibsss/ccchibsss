@@ -4054,39 +4054,60 @@ def whatif_catalog(conn, settings, scenario_settings, overrides=None, scenario_i
             'included': included, 'skipped': skipped, 'byCat': by_cat}
 
 def recalc_catalog(conn, st, force=False):
-    """Инкрементальный пересчёт (v12.9.119): строка пересчитывается только
-       если изменились её расчётные входы или настройки экономики (хэш в
-       eco_results.inputs_hash). force=True — полный пересчёт как раньше.
-       Итоги ответа считаются по всей таблице результатов, семантика та же."""
-    rows = [dict(r) for r in conn.execute('SELECT * FROM products').fetchall()]
-    rows = [r for r in rows if str(r.get('excluded', '0')).lower() not in ('1', 'true', 'да')]  # как пайплайн браузера
-    if str(st.get('mp_scope') or '').upper() in ('YM', 'ALL'):
-        # браузер: нет совместимого тарифа ЯМ — экономика строки не считается
-        rows = [r for r in rows if num(r.get('ym_found', 1)) > 0]
-    old = {(r['article'], r['brand']): r['inputs_hash'] for r in
-           conn.execute('SELECT article,brand,inputs_hash FROM eco_results')}
-    todo, hashes = [], {}
-    for row in rows:
-        h = _eco_hash(row, st)
-        hashes[(row['article'], row['brand'])] = h
-        if force or old.get((row['article'], row['brand'])) != h: todo.append(row)
-    results, parallel = _calc_all(todo, st)
-    conn.executemany('''INSERT INTO eco_results(article,brand,total,profit,margin,roi,break_even,target,computed_at,inputs_hash,fields_json)
-        VALUES(?,?,?,?,?,?,?,?,datetime("now"),?,?)
-        ON CONFLICT(article,brand) DO UPDATE SET total=excluded.total, profit=excluded.profit,
-          margin=excluded.margin, roi=excluded.roi, break_even=excluded.break_even,
-          target=excluded.target, computed_at=excluded.computed_at, inputs_hash=excluded.inputs_hash, fields_json=excluded.fields_json''',
-        [(res['article'], row['brand'], res['total'], res['profit'], res['margin'],
-          res['roi'], res['break_even'], res['target'], hashes[(row['article'], row['brand'])], json.dumps(res.get('fields', {}), ensure_ascii=False))
-         for row, res in zip(todo, results)])
-    alive = set(hashes)
-    for key in old:
-        if key not in alive: conn.execute('DELETE FROM eco_results WHERE article=? AND brand=?', key)
+    """Инкрементальный SQLite-пересчёт ограниченными порциями.
+
+    Не загружает все products, todo и результаты одновременно в память Python:
+    максимум BATCH входных строк и BATCH результатов живут в рабочем наборе.
+    Вызов выполняется отдельным процессом движка, поэтому тяжёлая часть не
+    занимает event loop вкладки; commit остаётся единым после успешного расчёта.
+    """
+    batch_size = 2000
+    scope = str(st.get('mp_scope') or '').upper()
+    cursor = conn.execute('SELECT p.*,e.inputs_hash AS _old_hash FROM products p LEFT JOIN eco_results e ON e.article=p.article AND e.brand=p.brand ORDER BY p.rowid')
+    recalculated = skipped = total = 0
+    parallel = False
+    while True:
+        source = cursor.fetchmany(batch_size)
+        if not source:
+            break
+        todo, hashes = [], {}
+        for item in source:
+            row = dict(item)
+            if str(row.get('excluded', '0')).lower() in ('1', 'true', 'да'):
+                continue
+            if scope in ('YM', 'ALL') and not num(row.get('ym_found', 1)):
+                continue
+            total += 1
+            key = (row.get('article'), row.get('brand'))
+            previous_hash = row.pop('_old_hash', None)
+            digest = _eco_hash(row, st)
+            if force or not previous_hash or previous_hash != digest:
+                todo.append(row)
+                hashes[key] = digest
+            else:
+                skipped += 1
+        if todo:
+            results, used_parallel = _calc_all(todo, st)
+            parallel = parallel or used_parallel
+            conn.executemany('''INSERT INTO eco_results(article,brand,total,profit,margin,roi,break_even,target,computed_at,inputs_hash,fields_json)
+                VALUES(?,?,?,?,?,?,?,?,datetime("now"),?,?)
+                ON CONFLICT(article,brand) DO UPDATE SET total=excluded.total, profit=excluded.profit,
+                  margin=excluded.margin, roi=excluded.roi, break_even=excluded.break_even,
+                  target=excluded.target, computed_at=excluded.computed_at, inputs_hash=excluded.inputs_hash, fields_json=excluded.fields_json''',
+                [(res['article'], row['brand'], res['total'], res['profit'], res['margin'],
+                  res['roi'], res['break_even'], res['target'], hashes[(row['article'], row['brand'])],
+                  json.dumps(res.get('fields', {}), ensure_ascii=False))
+                 for row, res in zip(todo, results)])
+            recalculated += len(todo)
+    scope_filter = " AND (? NOT IN ('YM','ALL') OR COALESCE(CAST(p.ym_found AS REAL),1)>0)"
+    conn.execute('''DELETE FROM eco_results WHERE NOT EXISTS (
+        SELECT 1 FROM products p WHERE p.article=eco_results.article AND p.brand=eco_results.brand
+          AND LOWER(CAST(COALESCE(p.excluded,'0') AS TEXT)) NOT IN ('1','true','да')'''+scope_filter+')', (scope,))
     conn.commit()
     agg = conn.execute('SELECT COUNT(*) n, SUM(CASE WHEN profit>0 THEN 1 ELSE 0 END) prof, AVG(profit) avgp FROM eco_results').fetchone()
     n = agg['n'] or 0
-    log_api(conn, 'recalcCatalog', 'sqlite', 'ok', f'{len(todo)} из {len(rows)} SKU')
-    return {'recalculated': len(todo), 'skipped': len(rows) - len(todo), 'total_sku': len(rows),
+    log_api(conn, 'recalcCatalog', 'sqlite', 'ok', f'{recalculated} из {total} SKU')
+    return {'recalculated': recalculated, 'skipped': skipped, 'total_sku': total,
             'profitable': agg['prof'] or 0,
             'avg_profit': rnd(agg['avgp'] or 0, 2) if n else 0, 'parallel': parallel}
 
@@ -6801,6 +6822,16 @@ class Handler(BaseHTTPRequestHandler):
                     body.get('scenario_settings') or {}, body.get('overrides'), body.get('scenario_inputs'))})
             if self.path == '/catalog/recalc':
                 return self._send(200, {'ok': True, **recalc_catalog(conn, body.get('settings') or {}, force=bool(body.get('force')))})
+            if self.path == '/catalog/results/by-keys':
+                keys=body.get('keys')
+                if not isinstance(keys,list) or len(keys)>5000 or any(not isinstance(k,(list,tuple)) or len(k)!=2 or not all(isinstance(v,str) for v in k) for k in keys):
+                    return self._send(400,{'ok':False,'error':'Неверный список ключей результатов (максимум 5000)'})
+                conn.execute('CREATE TEMP TABLE IF NOT EXISTS requested_eco_keys(article TEXT,brand TEXT,PRIMARY KEY(article,brand))')
+                conn.execute('DELETE FROM requested_eco_keys')
+                conn.executemany('INSERT OR IGNORE INTO requested_eco_keys(article,brand) VALUES(?,?)',keys)
+                rows=conn.execute('''SELECT e.article,e.brand,e.total,e.profit,e.margin,e.roi,e.break_even,e.target,e.fields_json
+                    FROM eco_results e JOIN requested_eco_keys k ON k.article=e.article AND k.brand=e.brand''').fetchall()
+                return self._send(200,{'ok':True,'rows':[dict(r) for r in rows]})
             if self.path.startswith('/catalog/results'):
                 from urllib.parse import urlparse, parse_qs
                 qs = parse_qs(urlparse(self.path).query)

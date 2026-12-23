@@ -1,0 +1,15 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import SQLiteESMFactory from 'wa-sqlite/dist/wa-sqlite-async.mjs';
+import * as SQLite from 'wa-sqlite';
+import { MemoryAsyncVFS } from 'wa-sqlite/src/examples/MemoryAsyncVFS.js';
+const bytes=await readFile('node_modules/wa-sqlite/dist/wa-sqlite-async.wasm');
+const module=await SQLiteESMFactory({wasmBinary:bytes});
+const sqlite=SQLite.Factory(module),vfs=new MemoryAsyncVFS();
+await sqlite.vfs_register(vfs,true);
+const db=await sqlite.open_v2('smoke.sqlite',SQLite.SQLITE_OPEN_READWRITE|SQLite.SQLITE_OPEN_CREATE,vfs.name);
+await sqlite.exec(db,"CREATE TABLE t(id INTEGER PRIMARY KEY, v TEXT); INSERT INTO t(v) VALUES ('точность'), ('large catalog');");
+const rows=[];await sqlite.exec(db,'SELECT id,v FROM t ORDER BY id',(row,cols)=>rows.push(Object.fromEntries(cols.map((c,i)=>[c,row[i]]))));
+assert.deepEqual(rows,[{id:1,v:'точность'},{id:2,v:'large catalog'}]);
+await sqlite.close(db);await vfs.close();
+console.log('wa-sqlite async WASM smoke passed:',sqlite.libversion(),rows.length,'rows');

@@ -11,7 +11,7 @@ const app = scripts[scripts.length - 1];
 // v12.9.171: единственная строгая проверка версии. Раньше каждая проверка
 // перечисляла «или старая, или новая» строку — такая проверка проходит и на
 // необновлённой сборке, то есть ничего не гарантирует.
-const VERSION_OK = /const APP_VERSION = '12\.9\.207-tariffs-settled';/.test(app);
+const VERSION_OK = /const APP_VERSION = '12\.9\.210-sql-batched-responsive';/.test(app);
 /* v12.9.201: аудит расчётов комиссии Ozon с 01.12.2026.
    Каждый тест закрывает конкретный дефект, найденный аудитом, и падает
    на прежней сборке. */
@@ -181,10 +181,10 @@ assert(app.includes('skipEconomics: true'), 'импорт: экономика в
 assert(app.includes('const skipEcon = options.skipEconomics === true;'), 'лёгкий импорт: флаг пропуска экономики в пайплайне');
 assert(app.includes('if (skipEcon) { internRowStrings(old); continue; }'), 'лёгкий импорт: расчётные массивы строк не выделяются');
 assert(app.includes('async function ensureEconomics()'), 'лёгкий импорт: ленивый досчёт экономики');
-assert(app.includes('if (S._econPending) { await ensureEconomicsFor(rows); rows = refreshRowRefs(rows); }'), 'лёгкий импорт: экспорт досчитывает экономику своих строк');
+assert(app.includes("if (S._econPending&&needsEconomics) return requireCalculatedEconomics('Экспорт');"), 'лёгкий импорт: экспорт требует явного расчёта');
 assert(app.includes("if (!skipEcon && !changedRows) { S._econPending = false; persistEconPending(); }"), 'лёгкий импорт: флаг ожидания снимает только полный расчёт');
 assert(app.includes('async function ensureEconomicsFor(rows)'), 'лёгкий экспорт: досчёт только строк выгрузки');
-assert(app.includes('changedRows: allRows?null:new WeakSet(rows), changedList: allRows?undefined:rows'), 'лёгкий экспорт: дельта-проход по строкам выгрузки');
+assert(app.includes('changedRows: allRows?null:new WeakSet(rows), changedList: allRows?undefined:rows'), 'совместимость: дельта-расчёт выбранных строк');
 assert(app.includes('function refreshRowRefs(rows)'), 'лёгкий экспорт: обновление ссылок после упаковки строк');
 assert(app.includes('async function releaseEconomics()'), 'лёгкий экспорт: сброс расчётных данных после выгрузки');
 assert(app.includes('_releaseAfterExport()'), 'лёгкий экспорт: точка сброса в экспорте');
@@ -991,14 +991,14 @@ assert((html.match(/id="ozBtnDownload"/g)||[]).length===1 && !app.includes('btnE
 
 // v12.9.132: массовый пересчёт каталога — на движке (SQL), браузер — запасной путь
 assert(app.includes('async recalcAndApply(prog, overrides)') && app.includes('await PyEngine.recalcAndApply(null)'), 'ensureEconomics сначала идёт в движок');
-assert(app.includes("p.pyEngineCalc = '12.9.156'"), 'строки помечены расчётом движка');
+assert(app.includes("p.pyEngineCalc='12.9.210'"), 'строки помечены расчётом движка');
 
 // v12.9.134 (аудит): единая синхронизация у пересчёта
 assert(app.includes("await this._syncCatalog('app-recalc')"), 'A6: recalcAndApply использует полную синхронизацию');
 
 // v12.9.136 (аудит №2): честная маркировка цифр движка
 assert(app.includes('Экономика посчитана движком (SQL)') && app.includes('по плоским ставкам движка'), 'B2: предупреждение о плоских ставках');
-assert(app.includes("p.pyEngineCalc = '12.9.156'"), 'строки помечены версией расчёта движка');
+assert(app.includes("p.pyEngineCalc='12.9.210'"), 'строки помечены версией расчёта движка');
 
 // v12.9.137 (B6): секреты площадок — в движке, не в localStorage
 assert(app.includes('SECRET_SETTING_KEYS') && app.includes("lsGet('uc.secretsInEngine')"), 'секретные поля вырезаются из сохраняемых настроек');
@@ -1075,7 +1075,7 @@ assert(app.includes('данные на месте, пуста только вы�
 // SQLite pipeline must not enter the per-row browser economics branch.
 assert(app.includes('if (!skipEcon && !sqlEconomics)'), 'pipeline skips browser economics in SQLite mode');
 assert(app.includes('if (sqlEconomics) {\n      const result = await PyEngine.recalcAndApply(prog);'), 'pipeline awaits server economics');
-assert(app.includes('if (r.fields_json) Object.assign(p,'), 'server expense fields are applied to client rows');
+assert(app.includes("if(r.fields_json)Object.assign(p,typeof r.fields_json==='string'?JSON.parse(r.fields_json):r.fields_json)"), 'server expense fields are applied to client rows in bounded key pages');
 
 assert(app.includes('if (sqlEnrichment) await PyEngine.quarantineDimensions(S.rows);'), 'SQL: карантин всех строк перед экономикой, включая неизменённые');
 

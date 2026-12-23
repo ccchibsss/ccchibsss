@@ -3,3 +3,7 @@
 
 # Downloaded source workbooks (local only).
 google_drive/
+
+# Browser SQLite build dependencies and transient bundle.
+engine/browser-sql/node_modules/
+engine/browser-sql/worker.bundle.js
