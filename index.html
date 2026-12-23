@@ -28700,7 +28700,20 @@ const UI = {
           await runPipeline(true, { onProgress:prog });
         });
         applyFilter(); Table.paint(); Dash.render(); UE.render();
-        if (!AnomalyDetector.blockedRows().length) Toast.ok('Расчёт завершён', 'Юнит-экономика рассчитана. Теперь можно выгружать файл.');
+        const blockedDims = AnomalyDetector.blockedRows().length;
+        const pricedRows = S.rows.filter(p => num(p.cost) > 0);
+        const blockedInputs = pricedRows.filter(p => p.priceInputsIncomplete || p.tariffIncomplete || p.missingTariffBlocked);
+        const unavailablePrices = pricedRows.filter(p => p.priceModelUnavailable || p.priceBreakEvenUnavailable || p.priceTargetUnavailable);
+        const unconfirmedCommission = pricedRows.filter(p => /ставк.{0,40}не подтверждена/i.test(String(p.priceInputsReason || p.tariffQuoteReasons || '')));
+        const missingLogistics = pricedRows.filter(p => p.tariffIncomplete || p.missingTariffBlocked || /логистик|обязательн.{0,30}расход/i.test(String(p.priceInputsReason || '')));
+        const calculated = pricedRows.filter(p => num(p.breakEvenPrice) > 0 || num(p.tgtPrice) > 0 || num(p.netProfit) !== 0 || num(p.margin) !== 0);
+        const details = `Себестоимость заполнена: ${fmt(pricedRows.length)} из ${fmt(S.rows.length)} SKU. ` +
+          `Расчётные цены/экономика доступны: ${fmt(calculated.length)}; неполные тарифные входы: ${fmt(blockedInputs.length)} (комиссия не подтверждена: ${fmt(unconfirmedCommission.length)}, логистика/обязательные расходы: ${fmt(missingLogistics.length)}); цена не найдена в модели: ${fmt(unavailablePrices.length)}; аномальные габариты: ${fmt(blockedDims)}.`;
+        if (blockedDims || blockedInputs.length || unavailablePrices.length || !calculated.length) {
+          Toast.warn('Расчёт завершён с ограничениями', details +
+            (blockedInputs.length ? ' Откройте настройки OZON: подтвердите ставку комиссии в кабинете и заполните логистику/расходы для выбранной схемы; до этого цены для выгрузки намеренно заблокированы.' : '') +
+            (blockedDims ? ' Проверьте список аномальных габаритов в разделе «Аномалии».' : ''));
+        } else Toast.ok('Расчёт завершён', details + ' Проверьте результаты перед выгрузкой.');
       } catch(e) { Toast.err('Расчёт не завершён', String(e && e.message || e)); }
       finally { if(button)button.disabled=false; }
     } : () => UI.go('unit'));
