@@ -67,9 +67,11 @@ class OzonCommissionFormula(unittest.TestCase):
         self.assertAlmostEqual(900 - low['commission'], 800.0, places=2)
         self.assertAlmostEqual(1100 - high['commission'], 800.0, places=2)
 
-    def test_no_limit_price_keeps_legacy_numbers(self):
-        """With ПЦТ = 0 the old 'rate × price' must be reproduced exactly."""
-        self.assertAlmostEqual(ozon_unit(1290)['commission'], 670.8, places=2)
+    def test_no_limit_price_keeps_legacy_estimate_but_marks_december_formula_unavailable(self):
+        """Legacy commission remains a diagnostic estimate, not a verified December result."""
+        result = ozon_unit(1290)
+        self.assertAlmostEqual(result['commission'], 670.8, places=2)
+        self.assertTrue(result['fee_formula_unavailable'])
 
     def test_rate_modifier_lowers_the_base(self):
         """Км (e.g. deferral discount) reduces the rate itself, not the discount share."""

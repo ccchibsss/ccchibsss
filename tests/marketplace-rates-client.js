@@ -1,6 +1,6 @@
-// Regression: marketplace commission grids must match published rates and must
-// flag when the configured rate is below the grid. Understated commission is the
-// main reason a unit economics sheet shows margin that does not exist.
+// Regression: published rate references must match the app. Exact fixed price
+// tiers can be checked directly; a broad category maximum (e.g. 47% for auto
+// goods) is context only and must not be treated as the SKU tariff or minimum.
 //
 // Sources (verified 2026-12-01):
 //   Ozon — help "Вознаграждение Ozon за продажу товаров", table from 28.08.2026:
@@ -39,7 +39,10 @@ const ozon = [
 ];
 for (const [price, cat, expected, label] of ozon) {
   const got = ctx.ozonFloor(price, cat);
-  assert.strictEqual(got ? got.pct : null, expected, 'Ozon ' + label);
+  if (price > 300) {
+    assert.strictEqual(got ? got.capPct : null, expected, 'Ozon ' + label + ' (категорийный максимум, не точный тариф)');
+    assert.strictEqual(got ? got.pct : null, null, 'категорийный максимум нельзя считать минимумом тарифа');
+  } else assert.strictEqual(got ? got.pct : null, expected, 'Ozon ' + label);
 }
 
 // --- WB: FBS = FBW + 4.5 pp ------------------------------------------------
@@ -61,7 +64,6 @@ assert.strictEqual(ctx.ymFloor(250, 9, true, 'Авто').smallGoods, false,
 // --- Understatement detection ----------------------------------------------
 const cases = [
   ['Ozon 14% при цене 250 ₽', 14, ctx.ozonFloor(250, '').pct, 9],
-  ['Ozon 14% при цене 1200 ₽ авто', 14, ctx.ozonFloor(1200, 'Автотовары').pct, 33],
   ['WB 15% автозапчасти FBS', 15, ctx.wbFloor(true, 'Автозапчасти').pct, 25],
   ['ЯМ 47% авто', 47, ctx.ymFloor(1000, 2, true, 'Авто').pct, 5],
 ];
@@ -71,7 +73,8 @@ for (const [label, configured, grid, expectedGap] of cases) {
 }
 
 // --- A correct rate must NOT be flagged ------------------------------------
-assert.ok(!(ctx.ozonFloor(1200, 'Автотовары').pct > 47 + 0.01), 'совпадающая ставка не помечается');
+assert.strictEqual(ctx.ozonFloor(1200, 'Запчасти для легковых автомобилей').capPct, 47,
+  'автозапчасти: 47% — верхний ориентир широкой категории, а не тариф артикула');
 assert.ok(!(ctx.ymFloor(1000, 2, true, 'Авто').pct > 52 + 0.01), 'ЯМ 52% не помечается');
 
 console.log(JSON.stringify({

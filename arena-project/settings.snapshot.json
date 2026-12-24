@@ -23,20 +23,20 @@
     "markupIgnoreBreakEven": false,
     "beMarkupPct": 25,
     "priceBase": "current",
-    "tgtMargin": 20,
+    "tgtMargin": 10,
     "seasonIdx": 1
   },
   "marketplaces": {
-    "ozon": { "commissionPct": 14, "acquiringPct": 1.5, "realFbsServiceFeeRub": 20, "lastMileFixed": 25 },
+    "ozon": { "commissionPct": 14, "acquiringPct": 1.5, "realFbsServiceFeeRub": 20, "lastMileFixed": 25, "originCluster": "Москва, МО и Дальние регионы" },
     "wb": { "commissionPct": 15, "acquiringPct": 1.5, "baseLogistics": 46, "extraLiter": 14, "warehouseCoeff": 1.7, "storagePerLDay": 0.08 },
     "ym": { "payoutFrequency": "WEEKLY", "payoutDelayWeeks": 1 },
     "mm": { "commissionPct": 12, "acquiringPct": 1.5 },
     "avito": { "commissionPct": 6 }
   },
   "stdDims": {
-    "autoStdDims": false,
-    "calcStdDims": "включается чекбоксом/кнопкой «Пересчёт по стандартным ОВХ»",
-    "rule": "Стандартные ОВХ в каталог НЕ записываются; для расчёта подставляются временно (только exact, только пустые поля), при выгрузке такие SKU подсвечиваются #FFA07A"
+    "autoStdDims": true,
+    "calcStdDims": true,
+    "rule": "Точные совпадения по категории/виду заполняют пустые поля при обогащении; при расчёте стандартные ОВХ подставляются временно. Аномалии остаются заблокированы."
   },
   "sync": {
     "backendType": "custom_server",
