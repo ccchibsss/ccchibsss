@@ -7480,6 +7480,14 @@ html { -webkit-text-size-adjust: 100%; }
 
       <!-- TAB OZON -->
       <div id="tab-ozon" class="mp-subpanel">
+        <div class="card" style="margin:0 0 12px;border:1px solid #4375a8;background:linear-gradient(120deg,#101e35,#16243d)">
+          <div class="cardtop"><i class="fa-solid fa-file-excel" style="color:#86efac"></i><h3>Юнит-экономика Ozon FBS · автозапчасти</h3><span class="sp"></span><a class="btn sm ok" href="exports/OZON_FBS_autoparts_unit_economics_full_model_2026-12-01.xlsx" download><i class="fa-solid fa-download"></i> Полная таблица (.xlsx)</a></div>
+          <div class="pad" style="line-height:1.6">
+            <b>Модель на 123 646 SKU из вашей выгрузки Google Drive.</b> Цена из загруженного прайса трактуется как закупочная себестоимость. В книге предложена цена продажи по базовой наценке приложения +30%; затем рассчитывается экономика после введённых комиссий, маршрута и прочих затрат.
+            <div class="hint" style="margin-top:7px;color:#ffd69a"><b>Расчёт по текущим настройкам проекта:</b> закупочная сумма по каталогу — 270 157 464,67 ₽; цена продажи по базовой наценке 30% — 351 204 704,07 ₽; разница до комиссий Ozon, логистики, налога и прочих расходов — 81 047 239,40 ₽. Это валовая наценка на закупку, не чистая прибыль. Персональные наценки по брендам не выгружены в таблицу и могут менять цену для отдельных SKU.</div>
+            <div class="hint" style="margin-top:6px">Точные net-profit показатели остаются заблокированными до заполнения подтверждённой ставки точного типа, ПЦТ, маршрута/кластеров и фактических расходов. Приложение не подменяет их условными тарифами.</div>
+          </div>
+        </div>
         <div style="max-width:430px;margin:0 0 10px"><label class="f" for="ozonFulfillmentMode">Схема расчёта Ozon</label><select id="ozonFulfillmentMode"><option value="COMMON">Общая схема FBS/FBO</option><option value="REALFBS">Отдельно: realFBS Ozon</option></select><div class="hint" style="margin-top:5px;line-height:1.45">Меняет только Ozon. Остальные площадки сохраняют общую схему. Расходы realFBS задаются отдельно и не копируются из старых полей DBS.</div></div>
         <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;max-width:860px;margin:0 0 10px"><div><label class="f" for="ozonOriginCluster">Кластер отправки</label><select id="ozonOriginCluster"><option value="Москва, МО и Дальние регионы">Москва, МО и Дальние регионы</option><option value="Санкт-Петербург и СЗО">Санкт-Петербург и СЗО</option><option value="Казань">Казань</option><option value="Екатеринбург">Екатеринбург</option><option value="Новосибирск">Новосибирск</option><option value="Другой кластер">Другой кластер</option></select></div><div><label class="f" for="ozonDestinationCluster">Кластер назначения в матрице</label><select id="ozonDestinationCluster"><option value="Москва, МО и Дальние регионы">Москва, МО и Дальние регионы</option><option value="Санкт-Петербург и СЗО">Санкт-Петербург и СЗО</option><option value="Казань">Казань</option><option value="Екатеринбург">Екатеринбург</option><option value="Новосибирск">Новосибирск</option><option value="Другой кластер">Другой кластер</option></select></div><div class="hint" style="grid-column:1/-1;margin-top:-4px;line-height:1.45">Для локального сценария Москва/МО выбран один и тот же кластер отправки и назначения. Если пара кластеров, цена и объём не совпадут с матрицей, SKU не рассчитывается по придуманной ставке.</div></div>
         <div class="hint" style="margin:0 0 10px;padding:9px;border:1px solid #9c7040;border-radius:8px;line-height:1.55"><b>Ozon FBS с 19.11.2026.</b> Прежнюю скидку отменяют и вводят отдельный сбор по времени отгрузки. Новая плата в этой версии не рассчитана. Расчёт продолжает использовать введённые значения: проверьте скидку, при необходимости обнулите её и учтите новый сбор по данным кабинета. <a href="https://ferta.su/ozon/polnyy-spisok-komissiy-tarifov/2026-10-06-19-noyabrya-2026-menyaet-pravila-fbs-543" target="_blank" rel="noopener">Описание и архив редакций</a>.</div>
@@ -7490,8 +7498,14 @@ html { -webkit-text-size-adjust: 100%; }
         <details id="ozonMatrixPanel" style="margin:0 0 12px;padding:9px;border:1px solid #45627f;border-radius:8px">
           <summary style="cursor:pointer;font-weight:700">Матрица логистики Ozon по маршруту × объёму × цене</summary>
           <div class="hint" style="margin:7px 0">Загрузите таблицу Ozon в XLSX/XLS или CSV с колонками шаблона ниже. Импорт сохраняет строки, не выводит ставки интерполяцией. Ставка применяется по точному кластеру отправления/назначения, диапазону объёма и ценовому диапазону. Нет совпадения — расчёт останется заблокированным, ставка не экстраполируется.</div>
-          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><input id="ozonMatrixFile" type="file" accept=".csv,.xlsx,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" style="max-width:300px"><button type="button" class="btn sm pri" id="ozonMatrixImport">Импортировать XLSX/CSV</button><button type="button" class="btn sm gh" id="ozonMatrixExportTemplate">Скачать шаблон</button><span id="ozonMatrixInfo" class="hint"></span></div>
-          <div class="hint" style="margin-top:6px">Колонки: origin_cluster,destination_cluster,volume_min_l,volume_max_l,price_min_rub,price_max_rub,rate_rub,effective_from,effective_to,source. Цены/объёмы границами inclusive; пустой max = без верхней границы. Для выбранного сценария Москва/МО задайте одинаковый кластер отправления и назначения.</div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><input id="ozonMatrixFile" type="file" accept=".csv,.xlsx,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" style="max-width:300px"><button type="button" class="btn sm pri" id="ozonMatrixImport">Импортировать официальную матрицу / CSV</button><a class="btn sm gh" href="https://cdn.ozone.ru/s3/ozon-disk-api/global-education/ru/commissions/ozon-fees/delivery-expenses/rashody-na-dostavku_30_10_2026_1789386271.xlsx" target="_blank" rel="noopener noreferrer">Скачать Ozon 30.10.2026</a><button type="button" class="btn sm gh" id="ozonMatrixExportTemplate">Шаблон CSV</button><span id="ozonMatrixInfo" class="hint"></span></div>
+          <div class="hint" style="margin-top:6px">Официальный XLSX распознаётся по листу «Логистика РФ»: FBS ≤300 ₽ и >300 ₽, кластер × объём. Пропуски диапазонов и неоднозначные совпадения блокируются, не интерполируются. Для своей маршрутной модели выберите кластер отправления и кластер назначения; личная доля маршрутов/покупателей требуется, чтобы получить средний прогноз.</div>
+        </details>
+        <details style="margin:0 0 12px;padding:9px;border:1px solid #45627f;border-radius:8px">
+          <summary style="cursor:pointer;font-weight:700">Официальные комиссии Ozon: импорт точных типов</summary>
+          <div class="hint" style="margin:7px 0">Скачайте действующую таблицу категорий и типов. Импорт сопоставляет только точное название типа и совместимую категорию; неуникальные/не найденные сочетания останутся без ставки. Сохраняет ставку FBS на SKU и источник. <a href="docs/ozon-current-tariffs-2026-12-01.md" target="_blank" rel="noopener noreferrer">Открыть сводную таблицу тарифов и формулы</a>.</div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><input id="ozonCommissionFile" type="file" accept=".xlsx,.xls" style="max-width:300px"><button type="button" class="btn sm pri" id="ozonCommissionImport">Импортировать комиссии FBS</button><a class="btn sm gh" href="https://cdn.ozone.ru/s3/ozon-disk-api/global-education/ru/commissions/ozon-fees/comissions/Categories_for_cost_calculation_am_16_11_2026_1793707959.xlsx" target="_blank" rel="noopener noreferrer">Скачать тарифы 16.11.2026</a><span id="ozonCommissionInfo" class="hint"></span></div>
+        </details>
         </details>
         <div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:9px">
           <div><label class="f">Вознаграждение Ozon, %</label><input id="ozonCommissionPct" type="number" step="0.5" value="14" title="Точная ставка — в кабинете: «Цены и акции» → «Расходы по схемам продаж» → строка «Вознаграждение Ozon». С 28.08.2026 действует сетка: до 100 ₽ — 17%, 101–300 ₽ — 23%, дороже 300 ₽ — ставка категории (до 52%, автотовары — 47%). Расчёт сверяет вашу ставку с этой сеткой и помечает занижение."><div class="hint" style="font-size:10px;margin-top:3px">С 28.08.2026: до 100 ₽ — <b>17%</b>, 101–300 ₽ — <b>23%</b>, дороже 300 ₽ — по категории</div></div>
@@ -21143,14 +21157,95 @@ function parseOzonMatrixCsvText(text) {
   }
   return parsed;
 }
+function parseOzonOfficialRouteWorkbook(book) {
+  const norm = v => String(v == null ? '' : v).trim().toLocaleLowerCase('ru-RU').replace(/\s+/g,' ');
+  let chosen = null;
+  for (const name of book.SheetNames || []) {
+    const aoa = XLSX.utils.sheet_to_json(book.Sheets[name], {header:1, defval:'', raw:true, blankrows:false});
+    const hi = aoa.findIndex(row => { const h=row.map(norm); return h.some(x=>x.includes('объём товара')||x.includes('объем товара')) && h.some(x=>x.includes('кластер отправления')) && h.some(x=>x.includes('кластер доставки')); });
+    if (hi >= 0) { chosen={name,aoa,hi}; break; }
+  }
+  if (!chosen) return null;
+  const h=chosen.aoa[chosen.hi].map(norm), idx={};
+  const find=rx=>h.findIndex(x=>rx.test(x));
+  idx.volume=find(/объ[её]м товара/); idx.origin=find(/кластер отправления/); idx.dest=find(/кластер доставки/);
+  idx.low=find(/fbs до 300/); idx.high=find(/fbs свыше 300/);
+  if ([idx.volume,idx.origin,idx.dest,idx.low,idx.high].some(i=>i<0)) throw new Error('На листе «Логистика РФ» нет всех колонок FBS до/свыше 300 ₽.');
+  const numText = x => { const n=Number(String(x == null ? '' : x).replace(/\s/g,'').replace(',','.')); return Number.isFinite(n) ? n : null; };
+  const parsed=[];
+  for (let i=chosen.hi+1;i<chosen.aoa.length;i++) {
+    const row=chosen.aoa[i]||[], origin=String(row[idx.origin]||'').trim(), destination=String(row[idx.dest]||'').trim(), range=String(row[idx.volume]||'').trim();
+    if (!origin && !destination && !range) continue;
+    const m=range.match(/(от\s*)?([\d\s,\.]+)(?:\s*[-–—]\s*([\d\s,\.]+))?/i);
+    if (!m || !origin || !destination) continue;
+    const low=numText(m[2]), high=m[3] ? numText(m[3]) : null;
+    if (low == null || (high != null && high < low)) throw new Error(`Официальная матрица: неверная полоса объёма в строке ${i+1}.`);
+    const max = high == null ? null : high;
+    for (const tier of [{idx:idx.low,pmin:0,pmax:300},{idx:idx.high,pmin:300.01,pmax:null}]) {
+      const rate=numText(row[tier.idx]);
+      if (rate == null || rate < 0) continue;
+      parsed.push({origin_cluster:origin,destination_cluster:destination,volume_min_l:low,volume_max_l:max,price_min_rub:tier.pmin,price_max_rub:tier.pmax,rate_rub:rate,effective_from:'2026-10-30',effective_to:'',source:'Ozon official FBS tariff XLSX 30.10.2026 · '+chosen.name});
+    }
+  }
+  if (!parsed.length) throw new Error('Официальный XLSX распознан, но тарифных строк FBS не найдено.');
+  return parsed;
+}
+function parseOzonOfficialCommissionWorkbook(book) {
+  const norm = v => String(v == null ? '' : v).trim().toLocaleLowerCase('ru-RU').replace(/\s+/g,' ');
+  for (const name of book.SheetNames || []) {
+    const aoa=XLSX.utils.sheet_to_json(book.Sheets[name],{header:1,defval:'',raw:true,blankrows:false});
+    const hi=aoa.findIndex(row=>{const h=row.map(norm);return h.some(x=>x==='основная категория')&&h.some(x=>x==='категория')&&h.some(x=>x==='тип товара')&&h.some(x=>x==='fbs');});
+    if(hi<0)continue;
+    const h=aoa[hi].map(norm), iMain=h.indexOf('основная категория'), iCat=h.indexOf('категория'), iType=h.indexOf('тип товара'), iRate=h.indexOf('fbs');
+    const rateVal=x=>{if(typeof x==='number')return x<=1?x*100:x;const n=Number(String(x==null?'':x).replace('%','').replace(/\s/g,'').replace(',','.'));return Number.isFinite(n)?n:null;};
+    const rows=[];
+    for(let i=hi+1;i<aoa.length;i++){
+      const r=aoa[i]||[], main=String(r[iMain]||'').trim(), cat=String(r[iCat]||'').trim(), type=String(r[iType]||'').trim(), rate=rateVal(r[iRate]);
+      if(!type||rate==null||rate<0||rate>100)continue;
+      rows.push({main_category:main,category:cat,type,rate_fbs:rate,source:'Ozon official category/type fee table 16.11.2026'});
+    }
+    return rows;
+  }
+  throw new Error('Не найден лист с заголовками «Основная категория / Категория / Тип товара / FBS».');
+}
+function importOzonOfficialRatesToCatalog(rateRows) {
+  const norm = v => String(v == null ? '' : v).trim().toLocaleLowerCase('ru-RU').replace(/ё/g,'е').replace(/\s+/g,' ');
+  const byType=new Map();
+  for(const r of rateRows){const k=norm(r.type);if(!byType.has(k))byType.set(k,[]);byType.get(k).push(r);}
+  let set=0, skippedType=0, ambiguous=0, conflicts=0;
+  for(const p of S.rows){
+    const type=norm(p.ozon_type), cat=norm(p.ozon_category);
+    if(!type){skippedType++;continue;}
+    const candidates=byType.get(type)||[];
+    if(!candidates.length){skippedType++;continue;}
+    let matches=candidates;
+    if(cat){const filtered=candidates.filter(r=>cat.includes(norm(r.category))||cat.includes(norm(r.main_category))||norm(r.category).includes(cat));if(filtered.length)matches=filtered;}
+    const uniqueRates=new Set(matches.map(r=>r.rate_fbs));
+    if(matches.length!==1 && uniqueRates.size!==1){ambiguous++;continue;}
+    if(matches.length>1 && !cat){ambiguous++;continue;}
+    const row=matches[0];
+    if(p.ozon_commission!=null&&p.ozon_commission!==''&&p._ozonCommissionOfficialSource!==row.source){conflicts++;continue;}
+    p.ozon_commission=row.rate_fbs;
+    p._ozonCommissionOfficialBasePct=row.rate_fbs;
+    p._ozonCommissionOfficialSource=row.source;
+    p._ozonCommissionUnverified=false;
+    p._ozonCommissionVerifiedScheme='FBS';
+    p._ozonCommissionVerifiedAt=nowISO();
+    p._ozonCommissionSignature=ozonRateSignature(p,S.settings);
+    set++;
+  }
+  return {set,skippedType,ambiguous,conflicts};
+}
 async function parseOzonLogisticsMatrixFile(file) {
   const name = String(file && file.name || '').toLowerCase();
   if (/\.csv$/.test(name)) return parseOzonMatrixCsvText(await file.text());
   if (!/\.(xlsx|xls)$/.test(name)) throw new Error('Поддерживаются только XLSX, XLS и CSV');
   if (typeof XLSX === 'undefined' || !XLSX.read || !XLSX.utils || !XLSX.utils.sheet_to_csv) throw new Error('Модуль Excel не загружен');
   const book = XLSX.read(await file.arrayBuffer(), {type:'array', cellDates:false});
+  if (!book.SheetNames || !book.SheetNames.length) throw new Error('В книге нет листов с тарифами');
+  const official=parseOzonOfficialRouteWorkbook(book);
+  if(official) return official;
   const sheet = book.Sheets[book.SheetNames[0]];
-  if (!sheet) throw new Error('В книге нет листа с тарифами');
   // The app's normalized template can be saved as XLSX as well as CSV.
   return parseOzonMatrixCsvText(XLSX.utils.sheet_to_csv(sheet, {FS:',', RS:'\n'}));
 }
@@ -21295,7 +21390,12 @@ function calcMarketplacesEconomics(p, ov, meta) {
     // The actual charge must still be checked against its service and route.
     const liters = v > 0 ? Math.max(0.01, v) : 0;
     const isKgt = num(p.weight) > 25 || Math.max(num(p.length), num(p.width), num(p.height)) > 120 || (num(p.length) + num(p.width) + num(p.height) > 200);
-    const commBasePct = Math.max(0, keepZero(p.ozon_commission ?? cfg.ozonCommissionPct, 14));
+    const importedRate = Number(p._ozonCommissionOfficialBasePct);
+    const importedOfficialRate = Number.isFinite(importedRate) && importedRate >= 0 && importedRate <= 100 && !!p._ozonCommissionOfficialSource;
+    const tierPrice = Math.max(0, num(currentEffPrice));
+    const commBasePct = importedOfficialRate
+      ? (tierPrice <= 100 ? 17 : tierPrice <= 300 ? 23 : importedRate)
+      : Math.max(0, keepZero(p.ozon_commission ?? cfg.ozonCommissionPct, 14));
     /* v12.9.197: сверка с официальной сеткой Ozon. Если цена попадает в порог
        (до 100 ₽ — 17%, 101–300 ₽ — 23%) или категория даёт большую ставку,
        чем заданная, расчёт помечает SKU. Молчаливое занижение комиссии —
@@ -55211,6 +55311,25 @@ function bindAll() {
       el.addEventListener('change', () => { el.dataset.edited = '1'; });
     }
   });
+  const commissionImportButton = $('#ozonCommissionImport');
+  if (commissionImportButton) commissionImportButton.onclick = async () => {
+    const file=$('#ozonCommissionFile') && $('#ozonCommissionFile').files[0], info=$('#ozonCommissionInfo');
+    if(!file){if(info)info.textContent='Выберите официальный XLSX комиссий.';return;}
+    commissionImportButton.disabled=true;
+    try{
+      if(typeof XLSX==='undefined'||!XLSX.read)throw new Error('Модуль Excel не загружен');
+      const book=XLSX.read(await file.arrayBuffer(),{type:'array',cellDates:false});
+      const rows=parseOzonOfficialCommissionWorkbook(book);
+      const result=importOzonOfficialRatesToCatalog(rows);
+      bumpVersion();
+      await persistImportOrThrow('Импорт официальных комиссий Ozon');
+      await runPipeline(true); Dash.render(); UE.render(); Table.paint();
+      const summary=`Строк справочника ${rows.length.toLocaleString('ru-RU')}; SKU обновлено ${result.set.toLocaleString('ru-RU')}; без точного типа ${result.skippedType.toLocaleString('ru-RU')}; неоднозначно ${result.ambiguous.toLocaleString('ru-RU')}; конфликтные ставки оставлены без изменений ${result.conflicts.toLocaleString('ru-RU')}.`;
+      if(info)info.textContent=summary;
+      Toast.ok('Справочник комиссий обработан',summary);
+    }catch(e){if(info)info.textContent='Импорт не завершён: '+e.message;Toast.warn('Комиссии не импортированы',e.message);}
+    finally{commissionImportButton.disabled=false;}
+  };
   const matrixImportButton = $('#ozonMatrixImport');
   if (matrixImportButton) matrixImportButton.onclick = async () => {
     const file = $('#ozonMatrixFile') && $('#ozonMatrixFile').files[0];
