@@ -7196,7 +7196,8 @@ html { -webkit-text-size-adjust: 100%; }
   <button type="button" class="btn sm ok" id="btnTopOzon" style="font-weight:600;padding:4px 10px" title="Экспорт каталога по шаблону OZON (Запчасти для легковых автомобилей)"><i class="fa-solid fa-cloud-arrow-down"></i> Шаблон OZON</button>
   <button type="button" class="btn sm gh" id="btnTopOzonCats" style="font-weight:600;padding:4px 10px;color:#60a5fa" title="Категории и типы OZON: автоматическая разметка всего каталога"><i class="fa-solid fa-cube"></i> Категории OZON</button>
   <div id="modeBadge" class="pill" style="border-color:#2f5f9c;color:#9ac6ff;background:#0f1c33" title="Режим тарифов"><i class="fa-solid fa-calculator"></i> Мульти-МП</div>
-  <button type="button" class="btn gh sm" id="btnRecalcAll" title="Отдельно рассчитать юнит-экономику для подготовленного каталога"><i class="fa-solid fa-calculator"></i> Рассчитать юнит-экономику</button>
+  <span class="pill" id="ueWorkflowState" title="Последовательность: импорт → обогащение → расчёт → выгрузка">Импорт → обогащение → расчёт → выгрузка</span>
+  <button type="button" class="btn gh sm" id="btnRecalcAll" title="Шаг 3: расчёт юнит-экономики после импорта и обогащения"><i class="fa-solid fa-calculator"></i> Рассчитать юнит-экономику</button>
   <button type="button" class="btn gh sm" id="btnSaveCloud"><i class="fa-solid fa-cloud-arrow-up"></i> В облако</button>
   <div class="pill" style="gap:6px"><i class="fa-regular fa-building" style="color:var(--blue)"></i><span class="mono" id="companyLbl">—</span></div>
 </header>
@@ -7480,11 +7481,18 @@ html { -webkit-text-size-adjust: 100%; }
       <!-- TAB OZON -->
       <div id="tab-ozon" class="mp-subpanel">
         <div style="max-width:430px;margin:0 0 10px"><label class="f" for="ozonFulfillmentMode">Схема расчёта Ozon</label><select id="ozonFulfillmentMode"><option value="COMMON">Общая схема FBS/FBO</option><option value="REALFBS">Отдельно: realFBS Ozon</option></select><div class="hint" style="margin-top:5px;line-height:1.45">Меняет только Ozon. Остальные площадки сохраняют общую схему. Расходы realFBS задаются отдельно и не копируются из старых полей DBS.</div></div>
+        <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;max-width:860px;margin:0 0 10px"><div><label class="f" for="ozonOriginCluster">Кластер отправки</label><select id="ozonOriginCluster"><option value="Москва, МО и Дальние регионы">Москва, МО и Дальние регионы</option><option value="Санкт-Петербург и СЗО">Санкт-Петербург и СЗО</option><option value="Казань">Казань</option><option value="Екатеринбург">Екатеринбург</option><option value="Новосибирск">Новосибирск</option><option value="Другой кластер">Другой кластер</option></select></div><div><label class="f" for="ozonDestinationCluster">Кластер назначения в матрице</label><select id="ozonDestinationCluster"><option value="Москва, МО и Дальние регионы">Москва, МО и Дальние регионы</option><option value="Санкт-Петербург и СЗО">Санкт-Петербург и СЗО</option><option value="Казань">Казань</option><option value="Екатеринбург">Екатеринбург</option><option value="Новосибирск">Новосибирск</option><option value="Другой кластер">Другой кластер</option></select></div><div class="hint" style="grid-column:1/-1;margin-top:-4px;line-height:1.45">Для локального сценария Москва/МО выбран один и тот же кластер отправки и назначения. Если пара кластеров, цена и объём не совпадут с матрицей, SKU не рассчитывается по придуманной ставке.</div></div>
         <div class="hint" style="margin:0 0 10px;padding:9px;border:1px solid #9c7040;border-radius:8px;line-height:1.55"><b>Ozon FBS с 19.11.2026.</b> Прежнюю скидку отменяют и вводят отдельный сбор по времени отгрузки. Новая плата в этой версии не рассчитана. Расчёт продолжает использовать введённые значения: проверьте скидку, при необходимости обнулите её и учтите новый сбор по данным кабинета. <a href="https://ferta.su/ozon/polnyy-spisok-komissiy-tarifov/2026-10-06-19-noyabrya-2026-menyaet-pravila-fbs-543" target="_blank" rel="noopener">Описание и архив редакций</a>.</div>
         <div class="hint" style="margin:0 0 10px;padding:9px;border:1px solid #4b6b4a;border-radius:8px;line-height:1.55"><b>Ozon с 01.12.2026 — что считается, а что нет.</b>
         Вознаграждение считается по действующей формуле: <span class="mono">ПЦТ × (ставка − Км − Кп)</span>, но не ниже <span class="mono">ПЦТ × (ставка − Км) × 1%</span>, где Кп — доля скидки покупателю. Задайте <b>ПЦТ</b> в настройках или в карточке SKU и отметьте <b>«ставка подтверждена»</b> — без них плата считается по прежней плоской ставке от цены продажи и помечается как непроверенная.
         Не считается: месячный коэффициент снижения стоимости остальных услуг (Ozon объявляет его по итогам месяца), поэтому логистика, кросс-докинг и продвижение взяты по <b>предельным</b> ставкам — фактические будут не выше, то есть расходы модель не занижает.</div>
         <div class="hint" style="margin-bottom:10px;line-height:1.6"><b>Ozon: проверьте тарифы в кабинете.</b> Вознаграждение и маршрут зависят от категории, типа, схемы, цены, объёма и направления. Значения в полях — настройки модели, а не подтверждённый факт; меняются со временем. Логистику, хранение, эквайринг, сдачу, возвраты и рекламу уточняйте по своим данным. Ориентир цены после изменения проверяйте заново.</div>
+        <details id="ozonMatrixPanel" style="margin:0 0 12px;padding:9px;border:1px solid #45627f;border-radius:8px">
+          <summary style="cursor:pointer;font-weight:700">Матрица логистики Ozon по маршруту × объёму × цене</summary>
+          <div class="hint" style="margin:7px 0">Загрузите таблицу Ozon в XLSX/XLS или CSV с колонками шаблона ниже. Импорт сохраняет строки, не выводит ставки интерполяцией. Ставка применяется по точному кластеру отправления/назначения, диапазону объёма и ценовому диапазону. Нет совпадения — расчёт останется заблокированным, ставка не экстраполируется.</div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><input id="ozonMatrixFile" type="file" accept=".csv,.xlsx,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" style="max-width:300px"><button type="button" class="btn sm pri" id="ozonMatrixImport">Импортировать XLSX/CSV</button><button type="button" class="btn sm gh" id="ozonMatrixExportTemplate">Скачать шаблон</button><span id="ozonMatrixInfo" class="hint"></span></div>
+          <div class="hint" style="margin-top:6px">Колонки: origin_cluster,destination_cluster,volume_min_l,volume_max_l,price_min_rub,price_max_rub,rate_rub,effective_from,effective_to,source. Цены/объёмы границами inclusive; пустой max = без верхней границы. Для выбранного сценария Москва/МО задайте одинаковый кластер отправления и назначения.</div>
+        </details>
         <div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:9px">
           <div><label class="f">Вознаграждение Ozon, %</label><input id="ozonCommissionPct" type="number" step="0.5" value="14" title="Точная ставка — в кабинете: «Цены и акции» → «Расходы по схемам продаж» → строка «Вознаграждение Ozon». С 28.08.2026 действует сетка: до 100 ₽ — 17%, 101–300 ₽ — 23%, дороже 300 ₽ — ставка категории (до 52%, автотовары — 47%). Расчёт сверяет вашу ставку с этой сеткой и помечает занижение."><div class="hint" style="font-size:10px;margin-top:3px">С 28.08.2026: до 100 ₽ — <b>17%</b>, 101–300 ₽ — <b>23%</b>, дороже 300 ₽ — по категории</div></div>
           <div><label class="f">Ставка подтверждена в кабинете</label><select id="ozonRateConfirmed" title="Подтвердите ставку вознаграждения по кабинету: «Цены и акции» → «Расходы по схемам продаж» → «Вознаграждение Ozon». Пока не подтверждено, расчёт помечает ставку как непроверенную."><option value="0">нет — проверить</option><option value="1">да, сверено</option></select></div>
@@ -7493,7 +7501,7 @@ html { -webkit-text-size-adjust: 100%; }
           <div><label class="f">Маршрут: внутри кластера, ₽</label><input id="ozonRouteLocal" type="number" min="0" step="0.01" value="0" title="Тариф доставки внутри кластера склада. Таблица Ozon с 06.04.2026: например, для объёма 1–2 л локально 67–75 ₽, а самое дальнее направление 205–254 ₽."></div>
           <div><label class="f">Маршрут: дальнее направление, ₽</label><input id="ozonRouteFar" type="number" min="0" step="0.01" value="0" title="Самый дорогой тариф из кластера склада. Вместе с полем «внутри кластера» даёт средневзвешенную стоимость по доле локальных продаж."></div>
           <div><label class="f">Доля локальных продаж, %</label><input id="ozonLocalSharePct" type="number" min="0" max="100" step="1" value="100" title="Какая доля заказов доставляется из того же кластера, где лежит товар. Чем она выше, тем дешевле средняя логистика: разница между локальным и дальним тарифом доходит до 3–5 раз."></div>
-          <div><label class="f">Предельная цена (ПЦТ), ₽</label><input id="ozonLimitPrice" type="number" min="0" step="0.01" value="0" title="С 01.12.2026 вознаграждение Ozon считается от предельной цены товара в кабинете (ПЦТ), а не от цены продажи. При скидке площадки плата падает пропорционально, но не ниже 1% от ставки. 0 — считать по цене продажи (SKU без скидок)."><div class="hint" style="font-size:10px;margin-top:3px">С 01.12.2026: плата = ПЦТ × (ставка − Км − Кп), не ниже ПЦТ × (ставка − Км) × 1%; Кп — доля скидки покупателю</div></div>
+          <div><label class="f">Предельная цена (ПЦТ), ₽</label><input id="ozonLimitPrice" type="number" min="0" step="0.01" value="0" title="С 01.12.2026 вознаграждение Ozon рассчитывается по формуле от ПЦТ. Укажите ПЦТ из кабинета для каждой позиции (или общий тариф только если он действительно общий). Ноль оставляет лишь заблокированную оценку по прежней формуле и не считается проверенным декабрьским тарифом."><div class="hint" style="font-size:10px;margin-top:3px">Декабрьская комиссия не считается подтверждённой без ПЦТ из кабинета; 0 ₽ блокирует цену/выгрузку</div></div>
           <div><label class="f">Модификатор ставки, %</label><input id="ozonFeeModifierPct" type="number" min="0" max="100" step="0.5" value="0" title="Км в формуле Ozon: снижение предельной ставки, например за отсрочку выплат (0,45% при 14 днях, 1,8% при 56, 5,4% при 168). Не путать со скидкой площадки — она считается отдельно из ПЦТ и цены продажи."></div>
           <div><label class="f">Доставка отправления до СЦ</label><select id="ozonScDeliveryEnabled" title="С 01.12.2026 доставка отправления из ПВЗ/ППЗ до сортировочного центра — отдельная услуга: до 7 ₽ за отправление до 3 кг плюс 1 ₽ за каждый кг свыше, но не более 39 ₽. Для FBS с отгрузкой сразу в СЦ сбор не начисляется."><option value="0">не учитывать</option><option value="1">учитывать</option></select></div>
           <div><label class="f">Доставка до места выдачи, ₽</label><input id="ozonLastMileFixed" type="number" min="0" value="25" title="25 ₽ — пример потолка для определённых условий, не гарантированная сумма. Укажите свои расходы по отчёту; условия зависят от доставки и могут измениться."></div>
@@ -7627,7 +7635,7 @@ html { -webkit-text-size-adjust: 100%; }
         <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin-top:9px">
           <div><label class="f">Делитель объём. веса (см³/кг)</label><input id="volDiv" type="number" value="5000"></div>
           <div><label class="f">Невыкуп от всех заказов, %</label><input id="fbsUnred" type="number" min="0" max="100" step="0.1" value="8" title="Например, 90 выкупов и 10 невыкупов из 100 заказов дают 10%. При 100% цена на выкупленную единицу не рассчитывается."></div>
-          <div><label class="f">Целевая маржа, %</label><input id="tgtMargin" type="number" step="0.5" value="20"></div>
+          <div><label class="f">Целевая маржа, %</label><input id="tgtMargin" type="number" step="0.5" value="10"></div>
           <div><label class="f">Сезонность спроса (коэфф.)</label><input id="seasonIdx" type="number" step="0.01" value="1"></div>
         </div>
         <!-- v12.9.19: блок восстановлен. Весь этот код уже читал, сохранял и загружал поля,
@@ -9352,7 +9360,7 @@ try {
       <label style="display:flex;gap:6px;align-items:center;max-width:270px" title="Не скрывает из-за цены/остатка во время импорта; явная видимость, политики и общее автоскрытие после запуска продолжают действовать"><input role="switch" class="uc-switch" id="impKeepVisibility" type="checkbox" style="width:auto"><span class="hint">Не скрывать автоматически при импорте</span></label>
       <label style="display:flex;gap:6px;align-items:center;max-width:360px" title="Источник — тот же артикул и бренд или схожий OE-номер. Из допустимых полных записей выбирается меньший комплект вес + три стороны, проверенный по лимитам категории. Старые значения сохраняются; товар остаётся в карантине до проверки."><input role="switch" class="uc-switch" id="impAnomOeAuto" type="checkbox" style="width:auto"><span class="hint">Автосверка аномальных ОВХ по OE · с проверкой</span></label>
       <label style="display:flex;gap:6px;align-items:center;max-width:420px" title="Первый файл — прайс: при пустом каталоге он создаёт SKU. Дальше, пока переключатель включён, любой новый файл (весогабариты, OE-кроссы, категории, цены, остатки) только обогащает SKU текущего прайса; строк вне прайса не добавляет. Выключите, чтобы файл мог создавать новые SKU."><input role="switch" class="uc-switch" id="impEnrichOnly" type="checkbox" style="width:auto"><span class="hint">Только обогащение по текущему прайсу, новых SKU не создавать. Первый файл всегда прайс: он создаёт SKU, все следующие файлы только обогащают его</span></label>
-      <label style="display:flex;gap:6px;align-items:center;max-width:420px" title="Импорт загружает и обогащает каталог, но НЕ считает юнит-экономику: каталог после импорта занимает заметно меньше памяти, а импорт проходит быстрее. Экономика посчитается автоматически при первом экспорте или входе в «Данные», дашборд и расчётные разделы."><input role="switch" class="uc-switch" id="impLightMode" type="checkbox" checked disabled style="width:auto"><span class="hint">Импорт: только загрузка и обогащение, без расчёта экономики</span></label>
+      <label style="display:flex;gap:6px;align-items:center;max-width:420px" title="Импорт — отдельный шаг. После него запустите обогащение, затем расчёт и только после расчёта — выгрузку."><input role="switch" class="uc-switch" id="impLightMode" type="checkbox" checked disabled style="width:auto"><span class="hint">Импорт: только загрузка и обогащение, без расчёта экономики</span></label>
       <label style="display:flex;gap:6px;align-items:center;max-width:420px" title="Файлы, загружаемые после источника (весогабариты, OE-кроссы, названия), сразу расходятся по уже загруженному каталогу: строки, связанные тем же артикулом или общим OE-номером, получают недостающие поля и стандартные весогабариты. Пустые поля заполняются, существующие значения не меняются."><input role="switch" class="uc-switch" id="impEnrichRelated" type="checkbox" style="width:auto"><span class="hint">Обогащать связанные строки каталога из этого файла</span></label>
       <div style="display:flex;gap:10px;align-items:center;height:28px;flex-wrap:wrap">
         <span class="hint" style="letter-spacing:.08em;text-transform:uppercase">Обогащать по OE:</span>
@@ -18273,7 +18281,8 @@ const S = {
        «внутри кластера склада» и «самое дальнее направление». Одно число
        заставляло продавца угадывать. Если заданы оба тарифа, стоимость
        маршрута считается как средневзвешенная по доле локальных продаж. */
-    ozonRouteLocal: 0, ozonRouteFar: 0, ozonLocalSharePct: 100,
+    ozonRouteLocal: 0, ozonRouteFar: 0, ozonLocalSharePct: 100, ozonOriginCluster: 'Москва, МО и Дальние регионы',
+    ozonLogisticsMatrixEnabled: false, ozonLogisticsMatrix: [], ozonDestinationCluster: 'Москва, МО и Дальние регионы',
     /* v12.9.199: с 01.12.2026 вознаграждение Ozon считается по формуле, в которой
        есть ПРЕДЕЛЬНАЯ цена из кабинета (ПЦТ). Это отдельная величина от цены
        продажи: при скидке площадки плата падает пропорционально. 0 — ПЦТ равна
@@ -18312,14 +18321,15 @@ const S = {
     secretMemoryOnly: false, // v10.4: не сохранять секрет/токен на диск, только в памяти вкладки
     fbsPack: 18, fbsScKg: 12, fbsUnred: 8, fbsPvz: 65, // срок обработки — единственный параметр slaHours ниже
     fbsPackTransit: 30,            // упаковка в транзитную тару, ₽/ед (своего склада нет)
-    seasonIdx: 1, tgtMargin: 20, tariffTtlDays: 7, promoCofinDef: 0, // v10.6: сезонность, целевая маржа, TTL тарифов, софин. по умолчанию
+    seasonIdx: 1, tgtMargin: 10, tariffTtlDays: 7, promoCofinDef: 0, // v10.6: сезонность, целевая маржа, TTL тарифов, софин. по умолчанию
     cheapFbsEnabled: true,
     autoHideMark: true,
     autoOeAnomalyOnImport: true, // однозначные ОВХ по прямому OE — только с карантином и исходными данными
     /* Цена поставщика = закупка. По умолчанию «Цена» из файла попадает в
        «Себестоимость», а цена продажи рассчитывается. Настройка запоминается. */
     priceIsCost: true,
-    autoStdDims: false,         // v12.9.67: типовые весогабариты ВЫКЛЮЧЕНЫ по умолчанию; в каталог не пишутся, применяются только при выгрузке с пометкой
+    autoStdDims: true,          // точные типовые ОВХ по категории заполняют только пустые поля; аномалии остаются заблокированы
+    calcStdDims: true,         // недостающие ОВХ участвуют во временном расчёте, только при точном совпадении категории/типа
     ozonDiscountPct: 30,        // «Зачёркнутая цена» по умолчанию: +30% к цене без акций
     autoCategoryByName: true, // внутренняя категория и черновик Ozon при импорте/пересчёте
     markValidStatuses: '',         // v10.8.6 (К#5): доп. валидные статусы Честного знака через «;»
@@ -20694,6 +20704,8 @@ function ensureTariffModelSettings2026() {
   if (typeof S === 'undefined' || !S.settings) return;
   const cfg = S.settings;
   if (!cfg.stdDimsDefaultOffV2) { cfg.autoStdDims = false; cfg.stdDimsDefaultOffV2 = true; }
+  /* v12.9.214: explicit request — auto-enrich missing dimensions via exact category/type matches. */
+  if (!cfg.stdDimsAutoEnrichV3) { cfg.autoStdDims = true; cfg.calcStdDims = true; cfg.stdDimsAutoEnrichV3 = true; }
   if (cfg.tariffModelVersion === TARIFF_MODEL_VERSION) return;
   const previousVersion = String(cfg.tariffModelVersion || '');
   const previousWbCoeff = cfg.wbWarehouseCoeff;
@@ -21108,6 +21120,60 @@ function economicsScopeMp() {
   return raw;
 }
 
+function parseOzonMatrixCsvText(text) {
+  const lines = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/).filter(x => x.trim());
+  if (lines.length < 2) throw new Error('CSV должен содержать заголовок и хотя бы одну строку тарифа');
+  const delim = (lines[0].match(/;/g) || []).length > (lines[0].match(/,/g) || []).length ? ';' : ',';
+  const split = line => { const out=[]; let s='', q=false; for(let i=0;i<line.length;i++){const c=line[i]; if(c==='"'&&q&&line[i+1]==='"'){s+='"';i++;} else if(c==='"')q=!q; else if(c===delim&&!q){out.push(s.trim());s='';} else s+=c;} if(q) throw new Error('Незакрытая кавычка в CSV');out.push(s.trim());return out; };
+  const headers=split(lines[0]).map(x=>x.toLowerCase().trim());
+  const required=['origin_cluster','destination_cluster','volume_min_l','volume_max_l','price_min_rub','price_max_rub','rate_rub'];
+  for(const key of required) if(!headers.includes(key)) throw new Error('Нет колонки '+key);
+  const parsed=[];
+  const val=(row,key)=>row[headers.indexOf(key)] ?? '';
+  for(let i=1;i<lines.length;i++){
+    const row=split(lines[i]); if(row.length!==headers.length) throw new Error(`Строка ${i+1}: число полей не совпадает с заголовком`);
+    const getNum=(key,allowBlank=false)=>{const raw=val(row,key); if(allowBlank&&raw==='')return null;const n=Number(String(raw).replace(/\s/g,'').replace(',','.'));if(!Number.isFinite(n)||n<0)throw new Error(`Строка ${i+1}: неверное число в ${key}`);return n;};
+    const origin=val(row,'origin_cluster'),destination=val(row,'destination_cluster'); if(!origin||!destination)throw new Error(`Строка ${i+1}: пустой кластер`);
+    const vmin=getNum('volume_min_l'),vmax=getNum('volume_max_l',true),pmin=getNum('price_min_rub'),pmax=getNum('price_max_rub',true),rate=getNum('rate_rub');
+    if(vmax!==null&&vmax<vmin)throw new Error(`Строка ${i+1}: volume_max_l меньше volume_min_l`);
+    if(pmax!==null&&pmax<pmin)throw new Error(`Строка ${i+1}: price_max_rub меньше price_min_rub`);
+    const from=headers.includes('effective_from')?val(row,'effective_from'):'';const to=headers.includes('effective_to')?val(row,'effective_to'):'';
+    for(const [name,date] of [['effective_from',from],['effective_to',to]])if(date&&!/^\d{4}-\d{2}-\d{2}$/.test(date))throw new Error(`Строка ${i+1}: ${name} должен быть YYYY-MM-DD`);
+    parsed.push({origin_cluster:origin,destination_cluster:destination,volume_min_l:vmin,volume_max_l:vmax,price_min_rub:pmin,price_max_rub:pmax,rate_rub:rate,effective_from:from,effective_to:to,source:headers.includes('source')?val(row,'source'):'Ozon tariff CSV'});
+  }
+  return parsed;
+}
+async function parseOzonLogisticsMatrixFile(file) {
+  const name = String(file && file.name || '').toLowerCase();
+  if (/\.csv$/.test(name)) return parseOzonMatrixCsvText(await file.text());
+  if (!/\.(xlsx|xls)$/.test(name)) throw new Error('Поддерживаются только XLSX, XLS и CSV');
+  if (typeof XLSX === 'undefined' || !XLSX.read || !XLSX.utils || !XLSX.utils.sheet_to_csv) throw new Error('Модуль Excel не загружен');
+  const book = XLSX.read(await file.arrayBuffer(), {type:'array', cellDates:false});
+  const sheet = book.Sheets[book.SheetNames[0]];
+  if (!sheet) throw new Error('В книге нет листа с тарифами');
+  // The app's normalized template can be saved as XLSX as well as CSV.
+  return parseOzonMatrixCsvText(XLSX.utils.sheet_to_csv(sheet, {FS:',', RS:'\n'}));
+}
+
+/* Route × volume × price Ozon matrix. Rates are never extrapolated: a missing
+   band returns null and the existing missing-logistics quarantine applies. */
+function findOzonLogisticsMatrixRate(matrix, price, volume, origin, destination, date = new Date()) {
+  if (!Array.isArray(matrix) || !(num(price) > 0) || !(num(volume) > 0)) return null;
+  const norm = v => String(v || '').trim().toLocaleLowerCase('ru-RU').replace(/\s+/g, ' ');
+  const o = norm(origin), d = norm(destination), day = String(date instanceof Date ? date.toISOString().slice(0,10) : date || '').slice(0,10);
+  const matches = matrix.filter(r => {
+    if (!r || norm(r.origin_cluster) !== o || norm(r.destination_cluster) !== d) return false;
+    const p = num(price), v = num(volume), pmin = num(r.price_min_rub), vmin = num(r.volume_min_l);
+    const pmax = r.price_max_rub == null || r.price_max_rub === '' ? Infinity : num(r.price_max_rub);
+    const vmax = r.volume_max_l == null || r.volume_max_l === '' ? Infinity : num(r.volume_max_l);
+    if (p < pmin || p > pmax || v < vmin || v > vmax || !(num(r.rate_rub) >= 0)) return false;
+    const from = String(r.effective_from || '').slice(0,10), to = String(r.effective_to || '').slice(0,10);
+    return (!from || !day || from <= day) && (!to || !day || to >= day);
+  });
+  if (matches.length !== 1) return null; // overlapping rows are ambiguous, not silently prioritized
+  return { rate: round(num(matches[0].rate_rub), 2), source: String(matches[0].source || 'импортированная матрица Ozon'), row: matches[0] };
+}
+
 function calcMarketplacesEconomics(p, ov, meta) {
   if (commonFulfillment() === 'SELECT_MODE') throw new Error('Выберите поддерживаемую схему FBS или FBO перед расчётом.');
   ensureTariffModelSettings2026();
@@ -21152,7 +21218,7 @@ function calcMarketplacesEconomics(p, ov, meta) {
   const scDelivery = round(Math.max(0, keepZero(cfg.fbsScKg, 12)) * Math.max(0, bw.billable), 2);
   const fixedTotal = Math.max(0, (num(p.fixed) || 0) + (S.tariffs.fixed ? S.tariffs.fixed / nSku : 0));
   const uFixed = sales > 0 ? fixedTotal / sales : fixedTotal;
-  const tgtMargin = Math.max(0, num(ov && ov.targetMargin != null ? ov.targetMargin : (cfg.tgtMargin == null ? 20 : cfg.tgtMargin)));
+  const tgtMargin = Math.max(0, num(ov && ov.targetMargin != null ? ov.targetMargin : (cfg.tgtMargin == null ? 10 : cfg.tgtMargin)));
   const taxRegime = cfg.taxRegime || 'usn_income_6';
   const taxPct = num(cfg.taxPct == null ? 6 : cfg.taxPct);
   const activeFulfillment = commonFulfillment(cfg);
@@ -21236,7 +21302,8 @@ function calcMarketplacesEconomics(p, ov, meta) {
        главная причина «красивой» маржи, которой на Ozon не существует. */
     const ozonCategoryText = [p.ozon_category, p.ozon_type, p.category, p.category_type].filter(Boolean).join(' ');
     const ozonFloorRate = ozonRateFloor(p.price, ozonCategoryText);
-    const ozonRateUnderstated = !!(ozonFloorRate && ozonFloorRate.pct > commBasePct + 0.01);
+    // A category-wide published maximum is not a SKU tariff; only actual fixed tiers may be tested as floors.
+    const ozonRateUnderstated = !!(ozonFloorRate && Number.isFinite(ozonFloorRate.pct) && ozonFloorRate.pct > commBasePct + 0.01);
     /* v12.9.18 (FBS): за отгрузку в первые 12 часов Ozon даёт скидку к тарифу за продажу
        — до 3 п.п. (12–24 ч — 2 п.п.), с 06.10.2026 скидка считается как «базовая ×
        коэффициент индекса ошибок». Итог зависит от статистики продавца, поэтому берём
@@ -21270,10 +21337,18 @@ function calcMarketplacesEconomics(p, ov, meta) {
     const localShare = Math.max(0, Math.min(100, keepZero(cfg.ozonLocalSharePct, 100))) / 100;
     const routeWeighted = (routeLocal > 0 && routeFar > 0)
       ? round(routeLocal * localShare + routeFar * (1 - localShare), 2) : 0;
-    const manualLogistics = Math.max(0, num(p.ozon_logistics ?? p.ozonLogisticsRub
-      ?? (routeWeighted > 0 ? routeWeighted : cfg.ozonLogisticsManual)));
-    const routeSource = p.ozon_logistics != null || p.ozonLogisticsRub != null ? 'sku'
-      : (routeWeighted > 0 ? 'таблица направлений' : (manualLogistics > 0 ? 'ручной тариф' : 'не задана'));
+    const matrixOrigin = String(cfg.ozonOriginCluster || '');
+    const matrixDestination = String(p.ozon_destination_cluster || cfg.ozonDestinationCluster || matrixOrigin);
+    const matrixQuote = cfg.ozonLogisticsMatrixEnabled === true
+      ? findOzonLogisticsMatrixRate(cfg.ozonLogisticsMatrix, currentEffPrice, v, matrixOrigin, matrixDestination)
+      : null;
+    const skuRoute = p.ozon_logistics ?? p.ozonLogisticsRub;
+    const manualLogistics = Math.max(0, num(skuRoute != null ? skuRoute
+      : (cfg.ozonLogisticsMatrixEnabled === true ? (matrixQuote ? matrixQuote.rate : 0)
+        : (routeWeighted > 0 ? routeWeighted : cfg.ozonLogisticsManual))));
+    const routeSource = skuRoute != null ? 'sku'
+      : (cfg.ozonLogisticsMatrixEnabled === true ? (matrixQuote ? `матрица Ozon · ${matrixQuote.source}` : 'нет точной строки матрицы')
+        : (routeWeighted > 0 ? 'таблица направлений' : (manualLogistics > 0 ? 'ручной тариф' : 'не задана')));
     const realFbsDeliveryRaw = ozonFulfillment === 'REALFBS'
       ? Math.max(0, num(p.ozon_realfbs_delivery ?? cfg.ozonRealFbsDeliveryPerUnit)) : 0;
     const realFbsDelivery = round(realFbsDeliveryRaw * scenarioLogFactor('OZON'), 2);
@@ -21397,6 +21472,9 @@ function calcMarketplacesEconomics(p, ov, meta) {
        учётом скидки площадки и нижней границы 1%. Если ПЦТ не задана, формула
        вырождается в прежнюю «ставка × цена продажи». */
     const commissionFlatRub = round(effPrice * commPct / 100, 2);
+    // December 2026 fee calculation needs a per-SKU (or confirmed global) ПЦТ.
+    // Keep the legacy number only as a visibly blocked estimate; never export it as a verified December result.
+    const feeFormulaUnavailable = !(limitPrice > 0);
     const commissionRub = limitPrice > 0
       ? ozonSaleFee(limitPrice, effPrice, commPct, feeModifierPct)
       : commissionFlatRub;
@@ -21426,7 +21504,7 @@ function calcMarketplacesEconomics(p, ov, meta) {
          «на руки» показывалось как ПЦТ (4 000), хотя покупатель заплатил 5 000
          и продавцу остаётся 1 920 ₽. Весь излишек уходит в вознаграждение —
          это и есть «доход не изменится», а не «продавец получает ПЦТ». */
-      limitPrice, limitBelowSale, sellerProceedsRub: round(effPrice - commissionRub, 2),
+      limitPrice, limitBelowSale, feeFormulaUnavailable, sellerProceedsRub: round(effPrice - commissionRub, 2),
       paymentTransferPct: transferPct, paymentTransferRub,
       acquiringPct: transferPct, acquiringRub: paymentTransferRub, agencyFee: 0,
       logisticsRub, middleMileRub, realFbsDeliveryRub: realFbsDelivery, dropoffRub: ozonFulfillment === 'FBS' ? processingRub : 0,
@@ -21443,14 +21521,15 @@ function calcMarketplacesEconomics(p, ov, meta) {
       nonStdByWeight, nonStdByCategory, nonStdFlag,
       commissionRateConfirmed: !commissionUnconfirmed, commissionSource: commissionFromSku ? 'sku' : (rateConfirmed ? 'cabinet' : 'unconfirmed'),
       /* v12.9.197: ставка ниже официальной сетки Ozon для этой цены/категории. */
-      commissionUnderstated: ozonRateUnderstated, commissionFloorPct: ozonFloorRate ? ozonFloorRate.pct : null,
-      commissionFloorLabel: ozonFloorRate ? ozonFloorRate.label : '',
+      commissionUnderstated: ozonRateUnderstated, commissionFloorPct: ozonFloorRate && Number.isFinite(ozonFloorRate.pct) ? ozonFloorRate.pct : null,
+      commissionCategoryCapPct: ozonFloorRate && ozonFloorRate.capPct ? ozonFloorRate.capPct : null,
+      commissionFloorLabel: ozonRateUnderstated && ozonFloorRate ? ozonFloorRate.label : '',
       logisticsMissing,
       logisticsMissingLabel: logisticsMissing ? 'не задана логистика по маршруту Ozon' : '',
       routeSource, routeWeighted: round(routeWeighted, 2), routeLocalSharePct: round(localShare * 100, 1),
       details: () => ozonFulfillment === 'REALFBS'
         ? `Ozon realFBS: доставка продавца ${money(realFbsDelivery)} · возврат ${money(realFbsReturn)}${tariffIncomplete ? ' · НЕ ЗАДАНА ДОСТАВКА' : ''}`
-        : `Ozon ${ozonFulfillment}: маршрут ${money(middleMileRub)} (ручной тариф) · выдача ${money(lastMileRub)} · сдача ${money(scDeliveryRub)} (${handoverLabel})${nonStdRub > 0 ? ' · нестандарт ' + money(nonStdRub) + ' (' + nonStdPct + ' % ≤ ' + money(nonStdCap) + ')' : ''}${shipDiscountPp > 0 ? ' · скидка за отгрузку до слота ' + shipDiscountPp + ' п.п.' : ''}${lateShipRub > 0 ? ' · штраф за позднюю отгрузку ' + money(lateShipRub) : ''}${returnStorageRub > 0 ? ' · хранение возврата ' + money(returnStorageRub) : ''} · обработка ${money(processingRub)}${commissionUnconfirmed ? ' · ставка вознаграждения не подтверждена в кабинете' : ''}${limitPrice > 0 ? ` · плата от ПЦТ ${money(limitPrice)}${Math.abs(commissionDeltaRub) >= 0.5 ? ` (по формуле ${money(commissionRub)} вместо ${money(commissionFlatRub)} по ставке)` : ''}` : ' · ПЦТ не задана: плата от цены продажи'}${limitBelowSale ? ' · ВНИМАНИЕ: цена продажи выше ПЦТ — разницу забирает площадка, продавцу остаётся ' + money(round(effPrice - commissionRub, 2)) + ' при цене ' + money(effPrice) : ''}${scSortDeliveryRub > 0 ? ' · до СЦ ' + money(scSortDeliveryRub) : ''}${tariffIncomplete ? ' · НЕ ЗАДАНА ЛОГИСТИКА ПО МАРШРУТУ' : ''}`
+        : `Ozon ${ozonFulfillment}: маршрут ${money(middleMileRub)} (ручной тариф) · выдача ${money(lastMileRub)} · сдача ${money(scDeliveryRub)} (${handoverLabel})${nonStdRub > 0 ? ' · нестандарт ' + money(nonStdRub) + ' (' + nonStdPct + ' % ≤ ' + money(nonStdCap) + ')' : ''}${shipDiscountPp > 0 ? ' · скидка за отгрузку до слота ' + shipDiscountPp + ' п.п.' : ''}${lateShipRub > 0 ? ' · штраф за позднюю отгрузку ' + money(lateShipRub) : ''}${returnStorageRub > 0 ? ' · хранение возврата ' + money(returnStorageRub) : ''} · обработка ${money(processingRub)}${commissionUnconfirmed ? ' · ставка вознаграждения не подтверждена в кабинете' : ''}${limitPrice > 0 ? ` · плата от ПЦТ ${money(limitPrice)}${Math.abs(commissionDeltaRub) >= 0.5 ? ` (по формуле ${money(commissionRub)} вместо ${money(commissionFlatRub)} по ставке)` : ''}` : ' · ПЦТ не задана: показана только заблокированная оценка по прежней формуле'}${limitBelowSale ? ' · ВНИМАНИЕ: цена продажи выше ПЦТ — разницу забирает площадка, продавцу остаётся ' + money(round(effPrice - commissionRub, 2)) + ' при цене ' + money(effPrice) : ''}${scSortDeliveryRub > 0 ? ' · до СЦ ' + money(scSortDeliveryRub) : ''}${tariffIncomplete ? ' · НЕ ЗАДАНА ЛОГИСТИКА ПО МАРШРУТУ' : ''}`
     };
     // Обработка FBS/FBO входит в logisticsRub; отдельное поле — только сбор realFBS.
     return finalizeMarketplaceEco(eco, fixedTotal, solverOnly, invalidByMp.OZON);
@@ -21468,6 +21547,7 @@ function calcMarketplacesEconomics(p, ov, meta) {
       if (eco.inputUnavailable) why.push('отсутствует обязательный тариф');
       if (eco.tariffIncomplete) why.push(eco.fulfillment === 'REALFBS' ? 'не задана доставка продавца' : 'не заданы обязательные расходы/логистика');
       if (eco.commissionRateConfirmed === false) why.push('ставка Ozon не подтверждена');
+      if (eco.feeFormulaUnavailable) why.push('не задана предельная цена Ozon (ПЦТ) для формулы декабря 2026');
       eco.comparisonEligible = why.length === 0;
       eco.comparisonReasons = shareEcoText(why.join('; '));
       /* Численные ориентиры уже рассчитаны основным pipeline; текущий быстрый
@@ -21770,7 +21850,7 @@ const _ecoLayouts = new Map();
    Остальные (~40 на маркетплейс) не хранятся в памяти по каждому SKU. */
 const MP_ECO_KEEP = ['revenue','netProfit','cogs','commissionRub','acquiringRub','logisticsRub','lastMileRub',
   'returnsRub','middleMileRub','fboAssemblyRub','dropoffRub','commissionPct','netProfitUnit','margin',
-  'breakEvenPrice','tgtPrice','fulfillment','isKgt','liters','nonStdRub','handoverRub','lateShipRub','returnStorageRub','shipDiscountPp','nonStdByWeight','nonStdByCategory','nonStdFlag','commissionRateConfirmed','commissionUnderstated','commissionFloorPct','returnRateInvalid','inputUnavailable','tariffIncomplete','comparisonEligible','comparisonReasons','realFbsServiceRub','failedCaseCost','failedCostSource','storageDays','limitPrice','limitBelowSale'];
+  'breakEvenPrice','tgtPrice','fulfillment','isKgt','liters','nonStdRub','handoverRub','lateShipRub','returnStorageRub','shipDiscountPp','nonStdByWeight','nonStdByCategory','nonStdFlag','commissionRateConfirmed','commissionUnderstated','commissionFloorPct','commissionCategoryCapPct','returnRateInvalid','inputUnavailable','tariffIncomplete','comparisonEligible','comparisonReasons','realFbsServiceRub','failedCaseCost','failedCostSource','storageDays','limitPrice','limitBelowSale','feeFormulaUnavailable'];
 function buildEcoLayout(keys) {
   const proto = Object.create(null);
   keys.forEach((k,i) => Object.defineProperty(proto,k,{enumerable:true,get(){return this._v[i];}}));
@@ -22080,6 +22160,7 @@ function computeEconomicsInner(p, ov) {
   if (isYmSelected && quote && !quote.stale) quoteReasons.push('API-снимок используется для комиссии и выплаты; логистика и обработка рассчитаны локальной моделью');
   if (selectedEco.tariffIncomplete) quoteReasons.push('не заданы обязательные расходы или логистика для выбранной схемы');
   if (selectedEco.mp === 'OZON' && selectedEco.commissionRateConfirmed === false) quoteReasons.push('ставка Ozon не подтверждена для выбранной схемы');
+  if (selectedEco.mp === 'OZON' && selectedEco.feeFormulaUnavailable) quoteReasons.push('не задана ПЦТ: комиссия декабря рассчитана только как заблокированная оценка по прежней формуле');
   if (selectedEco.failedCostSource && selectedEco.failedCostSource !== 'полный расход введён' && num(p.returnPct) > 0) quoteReasons.push('невыкуп может не включать все расходы: введите полную стоимость по отчётам');
   const channelSource = selectedEco.mp === 'OZON' ? 'Ozon: настройки / данные SKU, сверить с кабинетом' :
     selectedEco.mp === 'WB' ? 'WB: настройки / данные SKU, сверить удержания с отчётом' :
@@ -22104,6 +22185,7 @@ function computeEconomicsInner(p, ov) {
   const inputReasons=[];
   if (selectedEco.tariffIncomplete) inputReasons.push('не заданы обязательные расходы или логистика');
   if (selectedEco.mp==='OZON' && selectedEco.commissionRateConfirmed===false) inputReasons.push('ставка Ozon не подтверждена');
+  if (selectedEco.mp==='OZON' && selectedEco.feeFormulaUnavailable) inputReasons.push('не задана ПЦТ для формулы комиссии Ozon с декабря 2026');
   p.priceInputsIncomplete=inputReasons.length>0; p.profitEstimate = p.priceInputsIncomplete;
   p.priceInputsReason=shareEcoText(inputReasons.join('; '));
   /* v12.9.201: CAP решателя нормализован к 0 в computeEconomicsInner, поэтому
@@ -22147,7 +22229,7 @@ function recommend(p) {
     [p => selected === 'ALL' && !p.marketComparisonIncomplete && p.profitWB < 0 && p.profitAvito > 0, () => 'По модели Авито выгоднее WB; перед решением сверьте все расходы и тарифы'],
     [p => selected === 'OZON' && p.marginOzon > 30, () => 'Высокая маржа на Ozon (>30%) — включить трафареты/буст'],
     [p => selected === 'WB' && p.marginWB > 35, () => 'Высокая маржа на WB (>35%) — приоритет для акций и СПП'],
-    [p => p.promo && p.margin < (num(S.settings.tgtMargin) || 20), p => 'Акция «' + p.promo + '» −' + p.promoPct + '%: маржа ' + p.margin + '% ниже целевой — снять или поднять цену'],
+    [p => p.promo && p.margin < (num(S.settings.tgtMargin) || 10), p => 'Акция «' + p.promo + '» −' + p.promoPct + '%: маржа ' + p.margin + '% ниже целевой — снять или поднять цену'],
     [p => p.deficit < 0, p => 'Дозаказать у поставщика: дефицит ' + Math.abs(p.deficit) + ' шт'],
     [p => p.stock === 0, () => 'Скрыть с витрины'],
     [p => p.margin < 0 && p.sales > 0, () => 'Пересмотр закупки / уйти в минус-лист'],
@@ -22577,7 +22659,7 @@ function runPipeline(full, options) {
        список артикулов остаются доступны в разделе «Аномалии». */
     else if (anomalyBlocked.length && quarantineEpisodeFresh(anomalyBlocked.length)) Toast.err('Обязательная проверка габаритов', `${fmt(anomalyBlocked.length)} SKU заблокировано для расчётов и выгрузок: ` + anomalyBlocked.slice(0, 6).map(p => p.article).join(', ') + (anomalyBlocked.length > 6 ? '…' : '') + '. Исправьте значения или подтвердите их в разделе «Аномалии».', 'anomaly');
     else if (options.suppressSummaryToast) { /* частичный досчёт для экспорта — без сводного тоста */ }
-    else if (skipEcon) Toast.ok('Лёгкий импорт завершён', `${fmt(total)} SKU загружено и обогащено за ${elapsedMs} мс. Юнит-экономика не считалась — она посчитается при первом экспорте или входе в расчётные разделы.`);
+    else if (skipEcon) Toast.ok('Импорт завершён', `${fmt(total)} SKU загружено. Юнит-экономика не считалась — сначала выполните отдельный этап обогащения, затем запустите расчёт кнопкой.`);
     else Toast.ok('Пересчёт завершён', `⚡ ${fmt(total)} SKU за ${elapsedMs} мс (${fmt(speedSkuSec)} SKU/сек) · Все 5 маркетплейсов`);
     try {
       if (MarkStatus.unknown.size) Toast.info('Новые статусы Честного знака',
@@ -23247,7 +23329,7 @@ function econQualityText(p) {
   /* Закупка есть, цена продажи ещё не задана — это нормальный сценарий:
      приложение считает цену безубыточности и цену под целевую маржу. */
   if (num(p.cost) > 0 && num(p.price) <= 0 && num(p.tgtPrice) > 0) {
-    notes.push('цена продажи не задана — расчётная ' + fmt(Math.round(num(p.tgtPrice))) + ' ₽ (маржа ' + fmt(num(S.settings.tgtMargin == null ? 20 : S.settings.tgtMargin)) + '%)');
+    notes.push('цена продажи не задана — расчётная ' + fmt(Math.round(num(p.tgtPrice))) + ' ₽ (маржа ' + fmt(num(S.settings.tgtMargin == null ? 10 : S.settings.tgtMargin)) + '%)');
   }
   /* Логистика Ozon задаётся настройкой, а не столбцом прайса. Если она 0,
      расходы Ozon занижены — цену ставить по такому расчёту нельзя. */
@@ -28693,13 +28775,15 @@ const UI = {
     $$('#nav .navitem').forEach(n => n.onclick = () => UI.go(n.dataset.v));
     $$('#mobileQuickNav [data-v]').forEach(n => n.onclick = () => UI.go(n.dataset.v));
     $$('#modeBadge,#btnRecalcAll').forEach(b => b.onclick = b.id === 'btnRecalcAll' ? async () => {
-      if (!S.rows.length) return Toast.warn('Каталог пуст', 'Сначала загрузите и при необходимости обогатите файл.');
+      if (!S.rows.length) return Toast.warn('Каталог пуст', 'Сначала загрузите файл.');
+      if (!UEWorkflow.need('calculate')) return;
       const button=$('#btnRecalcAll'); if(button)button.disabled=true;
       try {
         await withProgress('Расчёт юнит-экономики', 'Подготовленный каталог · отдельный этап', async prog => {
           await runPipeline(true, { onProgress:prog });
         });
         applyFilter(); Table.paint(); Dash.render(); UE.render();
+        await UEWorkflow.set('calculated');
         const blockedDims = AnomalyDetector.blockedRows().length;
         const pricedRows = S.rows.filter(p => num(p.cost) > 0);
         const blockedInputs = pricedRows.filter(p => p.priceInputsIncomplete || p.tariffIncomplete || p.missingTariffBlocked);
@@ -29070,7 +29154,7 @@ const SettingsSnapshot = {
       import: pick(st, ['keyMode', 'importEnrichOnly', 'enrichRelatedOnImport', 'importLightMode', 'autoOeAnomalyOnImport']),
       economics: pick(st, ['activeMarketplace', 'calcSelectedMpOnly', 'activeFulfillment', 'taxRegime', 'taxPct', 'volDivisor', 'markupBasePct', 'markupEnabled', 'markupIgnoreBreakEven', 'beMarkupPct', 'priceBase', 'tgtMargin', 'seasonIdx']),
       marketplaces: {
-        ozon: pick(st, ['ozonCommissionPct', 'ozonAcquiringPct', 'ozonRealFbsServiceFeeRub', 'ozonLastMileFixed']),
+        ozon: pick(st, ['ozonCommissionPct', 'ozonAcquiringPct', 'ozonRealFbsServiceFeeRub', 'ozonLastMileFixed', 'ozonOriginCluster']),
         wb: pick(st, ['wbCommissionPct', 'wbAcquiringPct', 'wbBaseLogistics', 'wbExtraLiter', 'wbWarehouseCoeff', 'wbStoragePerLDay']),
         ym: pick(st, ['ymPayoutFrequency', 'ymPayoutDelayWeeks']),
         mm: pick(st, ['mmCommissionPct', 'mmAcquiringPct']),
@@ -29791,7 +29875,7 @@ const PyEngine = {
       calc_std_dims: cfg.calcStdDims === true,
       std_dims: cfg.calcStdDims === true ? STD_DIMS : undefined,
       ozon_std_dims: cfg.calcStdDims === true ? OZON_STD_DIMS : undefined,
-      target_margin: num(cfg.tgtMargin == null ? 20 : cfg.tgtMargin),
+      target_margin: num(cfg.tgtMargin == null ? 10 : cfg.tgtMargin),
       /* v12.9.146: невыкуп как в браузере: по категории, иначе общий fbsUnred (8%) */
       no_buy_pct: num(cfg.fbsUnred == null ? 8 : cfg.fbsUnred),
       no_buy_by_category: cfg.noBuyByCategory || {},
@@ -33506,7 +33590,7 @@ function BrowserSourceXlsxWorker() {
 const ImportConflictRecovery = {
   PREFIX:'uc.import-resume.',
   CONTROLS:['impKey','impMode','impPriceIsCost','impRenameStd','impOe','impKeepVisibility','impAnomOeAuto','impEnrichOnly','impEnrichRelated','enDims','enName','enAppl','enCat'],
-  SETTINGS:['enrich','enrichCols','enrichCatMode','enrichMode','autoStdDims','autoOeAnomalyOnImport','enrichRelatedOnImport','importEnrichOnly','priceIsCost'],
+  SETTINGS:['enrich','enrichCols','enrichCatMode','enrichMode','autoStdDims','calcStdDims','stdDimsAutoEnrichV3','autoOeAnomalyOnImport','enrichRelatedOnImport','importEnrichOnly','priceIsCost','ozonOriginCluster','ozonDestinationCluster','ozonLogisticsMatrixEnabled','ozonLogisticsMatrix','ozonLogisticsMatrixImportedAt','ozonLogisticsMatrixSource'],
   open() {
     if(PyEngine.processingMode()!=='browser'||!S.pending?.sourceId)throw new Error('Откройте новую вкладку приложения и выберите сохранённый источник в «Источники браузера». Эту вкладку не закрывайте без экспорта.');
     const key=this.PREFIX+uid('resume');
@@ -34734,6 +34818,7 @@ const Import = {
       if (S.pending) { S.pending.body = []; S.pending.rows = []; }
       if(sourceId)try{await BrowserImportSources.database().sources.update(sourceId,{status:'applied'});}catch(e){console.warn('[UC] статус применённого источника:',e);}
       Import._priceFileDone = true;
+      await UEWorkflow.set('imported');
       $('#mImport').classList.remove('on');
       /* Итог по времени: видно, какой этап «съел» минуты. */
       const _stageTotal = Math.round(_tMark()-_tImportStart);
@@ -41182,7 +41267,7 @@ const OzonExport = {
         logisticsRub:Math.max(0, num(eco.logisticsRub) + num(eco.lastMileRub) + num(eco.scDeliveryRub)),
         packStorageRub:Math.max(0, num(eco.packRub) + num(eco.storageRub)),
         returnsOtherRub:Math.max(0, num(eco.returnsRub) + num(eco.transitPackRub) + num(eco.returnStorageRub) + num(eco.processingRub) + num(eco.penaltiesRub) + num(eco.listingRub) + num(eco.nonStdRub) + num(eco.lateShipRub)),
-        targetMarginPct:Math.max(0, keepZero(S.settings.tgtMargin, 20))
+        targetMarginPct:Math.max(0, keepZero(S.settings.tgtMargin, 10))
       };
       const rowM = mainCols.map(c => vM[c[0]] !== undefined ? vM[c[0]] : '');
       const rowI = inCols.map(c => vI[c[0]] !== undefined ? vI[c[0]] : '');
@@ -42065,6 +42150,12 @@ const UE = {
     setv('#ozonLogisticsManual', S.settings.ozonLogisticsManual == null ? 0 : S.settings.ozonLogisticsManual);
     setv('#ozonRouteLocal', S.settings.ozonRouteLocal == null ? 0 : S.settings.ozonRouteLocal);
     setv('#ozonRouteFar', S.settings.ozonRouteFar == null ? 0 : S.settings.ozonRouteFar);
+    const ozMatrixInfo = $('#ozonMatrixInfo');
+    if (ozMatrixInfo) ozMatrixInfo.textContent = S.settings.ozonLogisticsMatrixEnabled === true
+      ? `${(S.settings.ozonLogisticsMatrix || []).length.toLocaleString('ru-RU')} строк · ${S.settings.ozonLogisticsMatrixSource || 'импортированная матрица'}`
+      : 'Матрица не загружена: тариф маршрута не будет придуман.';
+    setv('#ozonOriginCluster', S.settings.ozonOriginCluster || 'Москва, МО и Дальние регионы');
+    setv('#ozonDestinationCluster', S.settings.ozonDestinationCluster || S.settings.ozonOriginCluster || 'Москва, МО и Дальние регионы');
     setv('#ozonLocalSharePct', S.settings.ozonLocalSharePct == null ? 100 : S.settings.ozonLocalSharePct);
     setv('#ozonLimitPrice', S.settings.ozonLimitPrice == null ? 0 : S.settings.ozonLimitPrice);
     setv('#ozonFeeModifierPct', S.settings.ozonFeeModifierPct == null ? 0 : S.settings.ozonFeeModifierPct);
@@ -42197,7 +42288,7 @@ const UE = {
         { l: actMp === 'OZON' ? 'Расчёт по модели' : 'Ставка категории без метки оценки', v: actMp === 'OZON' ? fmt(act.filter(p => num(p.cost)>0 && num(p.price)>0 && hasShippingData(p) && ozonRoutePresent(p) && ozonRateValid(p)).length) : fmt(exact), c: '#2fd6a3', s: 'проверка наличия не подтверждает расходы и тарифы' },
         { l: 'SKU с лидером на этом МП', v: fmt(act.filter(p => p.bestMp === actMp).length), c: '#f7b32b', s: `из ${fmt(act.length)} активных` },
         { l: actMp === 'OZON' ? 'Прогноз прибыли Ozon' : 'Чистая прибыль канала', v: actCalculated.length ? money(netTotal) : 'нет расчёта', c: netTotal >= 0 ? '#2fd6a3' : '#ff5f6d', s: `по модели; без расчёта ${fmt(act.length - actCalculated.length)} SKU` },
-        { l: 'Средняя маржа', v: actCalculated.length ? fmtP(actCalculated.reduce((s, p) => s + num(p.margin), 0) / actCalculated.length) : 'нет расчёта', c: '#2fd6a3', s: 'целевая маржа: ' + (S.settings.tgtMargin ?? 20) + '%; без расчёта ' + fmt(act.length - actCalculated.length) + ' SKU' },
+        { l: 'Средняя маржа', v: actCalculated.length ? fmtP(actCalculated.reduce((s, p) => s + num(p.margin), 0) / actCalculated.length) : 'нет расчёта', c: '#2fd6a3', s: 'целевая маржа: ' + (S.settings.tgtMargin ?? 10) + '%; без расчёта ' + fmt(act.length - actCalculated.length) + ' SKU' },
         { l: 'Ниже безубыточности', v: fmt(neg), c: neg ? '#ff5f6d' : '#2fd6a3', s: actMp === 'OZON' ? 'по модели; проверьте входные данные' : (neg ? 'есть позиции ниже ориентира модели' : 'по рассчитанным SKU; не гарантия прибыли') },
         { l: 'Цена канала, ₽', v: actCalculated.length ? money(act.reduce((s, p) => s + num(p.revenue), 0)) : 'нет расчёта', c: '#2fd6a3', s: 'сумма цен рассчитанных SKU' },
         { l: 'Прогноз ЧП / мес', v: actCalculated.length ? money(fcNet) : 'нет расчёта', c: fcNet >= 0 ? '#2fd6a3' : '#ff5f6d', s: `текущие продажи × сезонность; без расчёта ${fmt(act.length - actCalculated.length)} SKU` }
@@ -47163,6 +47254,7 @@ function exportCatalog() {
     { g: 'calc', k: 'ozonRateCheck', n: 'Ставка Ozon по сетке, %', w: 22, f: '0.0', src: p => {
         const e = p.mp && p.mp.OZON; if (!e || e.commissionFloorPct == null) return '';
         return e.commissionFloorPct; } },
+    { g: 'calc', k: 'ozonRateCategoryCap', n: 'Максимум широкой категории Ozon, не тариф, %', w: 34, f: '0.0', src: p => p.mp?.OZON?.commissionCategoryCapPct ?? '' },
     /* v12.9.197: одна сводная колонка по всем площадкам — что именно занижено. */
     { g: 'calc', k: 'rateAudit', n: 'Сверка ставок с официальными', w: 52, txt: 1, src: p => {
         const out = [];
@@ -47175,7 +47267,8 @@ function exportCatalog() {
         return out.join(' · ');} },
     { g: 'calc', k: 'ozonRateNote', n: 'Проверка ставки Ozon', w: 46, txt: 1, src: p => {
         const e = p.mp && p.mp.OZON; if (!e) return '';
-        if (!e.commissionUnderstated) return 'ставка не ниже сетки';
+        if (e.commissionCategoryCapPct != null) return 'для категории известен только верхний ориентир ' + fmt(num(e.commissionCategoryCapPct)) + '%; точная ставка типа не подтверждена';
+        if (!e.commissionUnderstated) return 'ставка не ниже ценового ориентира';
         return 'ставка ' + fmt(num(e.commissionPct)) + '% ниже сетки ' + fmt(num(e.commissionFloorPct)) + '% (' + e.commissionFloorLabel + ') — проверьте в кабинете';
       } },
     /* v12.9.18 (FBS): статьи, которые Ozon берёт именно на FBS. */
@@ -47815,6 +47908,36 @@ const UnitEconSheet = {
     }
   }
 };
+const UEWorkflow = {
+  stage() { return String(S.settings?.ueWorkflowStage || 'idle'); },
+  async set(stage) {
+    S.settings.ueWorkflowStage = stage;
+    this.render();
+    try { await UI2.saveSettings(); } catch (e) { console.warn('[UC] workflow stage save:', e); }
+  },
+  need(step) {
+    const stage = this.stage();
+    const ok = step === 'enrich' ? ['imported','enriched','calculated'].includes(stage) && S.rows.length > 0
+      : step === 'calculate' ? ['enriched','calculated'].includes(stage) && S.rows.length > 0
+      : step === 'export' ? stage === 'calculated' && S.rows.length > 0 : false;
+    if (!ok) {
+      const msg = step === 'enrich' ? 'Сначала завершите импорт товаров и источников.'
+        : step === 'calculate' ? 'Порядок работы: импорт → нажмите «Обогатить сейчас» → затем запускайте расчёт.'
+        : 'Сначала нажмите «Рассчитать юнит-экономику» и дождитесь завершения расчёта.';
+      Toast.warn('Следующий этап пока недоступен', msg);
+    }
+    return ok;
+  },
+  render() {
+    const stage = this.stage();
+    const labels = { idle:'Шаг 1/4 · импортируйте файлы', imported:'Шаг 2/4 · нажмите «Обогатить сейчас»', enriched:'Шаг 3/4 · нажмите «Рассчитать юнит-экономику»', calculated:'Шаг 4/4 · можно выгружать' };
+    const status = document.getElementById('ueWorkflowState'); if (status) status.textContent = labels[stage] || labels.idle;
+    const recalc = document.getElementById('btnRecalcAll'); if (recalc) recalc.disabled = !['enriched','calculated'].includes(stage) || !S.rows.length;
+    const exportReady = stage === 'calculated' && S.rows.length > 0;
+    for (const id of ['btnExportOpen','btnTopOzon','btnPyExport','btnPyOzon']) { const el=document.getElementById(id); if(el) el.disabled=!exportReady; }
+    const enrich = document.getElementById('enRunNow'); if (enrich) enrich.disabled = !['imported','enriched','calculated'].includes(stage) || !S.rows.length;
+  }
+};
 const Exp = {
   pick: null,
   mps: null,
@@ -48073,6 +48196,7 @@ const Exp = {
       'Файл 2 — обогащение тех же SKU (OE + нормализованные, группы, аналоги, категории, габариты, пользовательские колонки). Порядок: в пустой каталог сначала прайс, затем обогащение с включённым «Только обогащение по текущему прайсу».');
   },
   open() {
+    if (!UEWorkflow.need('export')) return;
     const activeMps = this.activeMps();
     /* v12.9.200: стартовый набор — «нужное для выбранной площадки»: без чужих
        маркетплейсов, без дублей и без колонок, пустых у всех SKU. Полный каталог
@@ -53821,8 +53945,9 @@ const OZON_CATEGORY_RATES = [
 ];
 const OZON_RATE_MAX_CAP = 55;
 const OZON_RATE_DEFAULT_PCT = 10; // товар без категории и типа — по справке Ozon
-/* Нижняя граница применимой ставки для цены: порог до 100/300 ₽ или сама
-   категорийная ставка, если она ниже порога (так бывает у дешёвых категорий). */
+/* Подтверждённые ценовые ориентиры — отдельные ценовые ступени.
+   Для остальных цен справочник содержит только максимумы широких категорий:
+   они годятся для контекста, но не как нижняя граница/SKU-тариф. */
 function ozonRateFloor(price, categoryText) {
   const p = num(price);
   if (!(p > 0)) return null;
@@ -53831,7 +53956,7 @@ function ozonRateFloor(price, categoryText) {
   let best = null;
   for (const row of OZON_CATEGORY_RATES) {
     if (!row.match.test(text)) continue;
-    if (!best || row.max > best.pct) best = { pct: Math.min(row.max, OZON_RATE_MAX_CAP), label: row.name, category: true };
+    if (!best || row.max > (best.capPct || 0)) best = { pct: null, capPct: Math.min(row.max, OZON_RATE_MAX_CAP), label: row.name, category: true };
   }
   return best;
 }
@@ -53993,7 +54118,14 @@ function ozonRouteWeightedFromSettings(cfg) {
   return round(local * share + far * (1 - share), 2);
 }
 function ozonRoutePresent(p, cfg) {
-  return num(ozonRouteRaw(p, cfg)) > 0 || ozonRouteWeightedFromSettings(cfg) > 0;
+  const c = cfg || S.settings || {};
+  if (c.ozonLogisticsMatrixEnabled === true && !(p && (p.ozon_logistics != null || p.ozonLogisticsRub != null))) {
+    const price = num(p && (p.promo && num(p.promoPrice) > 0 ? p.promoPrice : p.price));
+    const volume = num(p && p.volume) || (num(p && p.length) * num(p && p.width) * num(p && p.height) / 1000);
+    return !!findOzonLogisticsMatrixRate(c.ozonLogisticsMatrix, price, volume,
+      c.ozonOriginCluster, p && p.ozon_destination_cluster || c.ozonDestinationCluster || c.ozonOriginCluster);
+  }
+  return num(ozonRouteRaw(p, c)) > 0 || ozonRouteWeightedFromSettings(c) > 0;
 }
 function ozonDimsFilled(p) { return num(p && p.weight)>0 && num(p && p.length)>0 && num(p && p.width)>0 && num(p && p.height)>0; }
 function ozonRateDate(iso) {
@@ -54440,7 +54572,7 @@ const OzonAdvisor = {
       const profit = eco.netProfitUnit;
       economics = `${!ozonRateReviewed(p,c) ? '<div class="oz-ad-notice"><b>Ставка для этого SKU не сверена.</b> Значения ниже — черновой ориентир; перед установкой цены проверьте тарифы и все расходы в кабинете.</div>' : ''}<div class="oz-ad-prices"><div class="oz-ad-price">Оценка прибыли / выкупленная ед.<b style="color:${profit < 0 ? '#ff9ea5' : '#9be5ca'}">${cash(profit)}</b><small>${sales > 0 ? 'включает распределённые фиксированные расходы' : 'гипотетически; продаж за месяц нет'}</small></div>
         <div class="oz-ad-price">Ориентир безубыточности<b>${noBe ? 'не найден' : cash(be)}</b><small>при неизменных введённых тарифах</small></div>
-        <div class="oz-ad-price">Цена для маржи ${fmt(num(c.tgtMargin == null ? 20 : c.tgtMargin),1)}%<b>${noTarget ? 'не найдена' : cash(target)}</b><small>по введённой модели, не цена для отправки</small></div></div>
+        <div class="oz-ad-price">Цена для маржи ${fmt(num(c.tgtMargin == null ? 10 : c.tgtMargin),1)}%<b>${noTarget ? 'не найдена' : cash(target)}</b><small>по введённой модели, не цена для отправки</small></div></div>
         ${noBe || noTarget ? '<div class="oz-ad-notice">Цена не найдена в диапазоне модели до 10 млн ₽. Проверьте процентные и фиксированные расходы; нельзя считать предельное значение рекомендацией.</div>' : ''}
         <p class="oz-ad-subtle">${sales > 0 ? `Модель на ${fmt(sales,1)} выкупленных продаж/мес: ${cash(eco.netProfit)} за месяц.` : 'Месячная прибыль не оценивается без продаж.'} Прогноз не является фактическим финансовым результатом. После изменения цены перепроверьте комиссию и маршрут: в модели введённый маршрут не меняется автоматически.</p>
         <details><summary style="cursor:pointer;color:#9fcaff;font-size:11.5px">Из чего состоит расчёт на единицу</summary><div class="oz-ad-costs">${[
@@ -54864,6 +54996,7 @@ function bindAll() {
   on('#impConflictExport','onclick',()=>{$('#mImport').classList.remove('on');UI.go('export');});
   const runExportFormat = async (e, format) => {
     e && e.preventDefault();
+    if (!UEWorkflow.need('export')) return;
     const button=$('#expRun'),csvButton=$('#expRunCsv');if(button.disabled)return;button.disabled=true;csvButton.disabled=true;
     $('#expFmt').value=format;Exp.toggleFmt();
     console.info('[UC] экспорт · нажата кнопка', {format,rows:S.rows.length,economicsPending:!!S._econPending});
@@ -54998,7 +55131,7 @@ function bindAll() {
     }
     /* v12.9.199: «доставка отправления до СЦ» — переключатель из списка, его надо
        сохранять отдельно, иначе выбор не доходил до расчёта. */
-    for (const id of ['ozonHandover','ozonNonStdEnabled','ozonNonStdExtra','ozonScDeliveryEnabled']) {
+    for (const id of ['ozonHandover','ozonNonStdEnabled','ozonNonStdExtra','ozonScDeliveryEnabled','ozonOriginCluster','ozonDestinationCluster']) {
       const el = document.getElementById(id); if (el && el.dataset.edited === '1') { cfg[id] = String(el.value || '').trim(); el.dataset.edited = '0'; }
     }
     const checkedEl = document.getElementById('ozonRateConfirmed');
@@ -55078,6 +55211,37 @@ function bindAll() {
       el.addEventListener('change', () => { el.dataset.edited = '1'; });
     }
   });
+  const matrixImportButton = $('#ozonMatrixImport');
+  if (matrixImportButton) matrixImportButton.onclick = async () => {
+    const file = $('#ozonMatrixFile') && $('#ozonMatrixFile').files[0];
+    const info = $('#ozonMatrixInfo');
+    if (!file) { if (info) info.textContent = 'Выберите CSV-файл матрицы.'; return; }
+    matrixImportButton.disabled = true;
+    try {
+      const rows = await parseOzonLogisticsMatrixFile(file);
+      S.settings.ozonLogisticsMatrix = rows;
+      S.settings.ozonLogisticsMatrixEnabled = true;
+      S.settings.ozonLogisticsMatrixImportedAt = nowISO();
+      S.settings.ozonLogisticsMatrixSource = file.name;
+      await UI2.saveSettings();
+      await runPipeline(true);
+      Dash.render(); UE.render(); Table.paint();
+      if (info) info.textContent = `${rows.length.toLocaleString('ru-RU')} тарифных строк · ${file.name} · неточное совпадение будет блокироваться`;
+      Toast.ok('Матрица логистики Ozon загружена', `Применено ${rows.length.toLocaleString('ru-RU')} тарифных строк; не покрытые диапазоны остаются без расчёта.`);
+    } catch (e) {
+      if (info) info.textContent = 'Импорт отклонён: ' + e.message;
+      Toast.warn('Матрица не импортирована', e.message);
+    } finally { matrixImportButton.disabled = false; }
+  };
+  const matrixTemplateButton = $('#ozonMatrixExportTemplate');
+  if (matrixTemplateButton) matrixTemplateButton.onclick = () => {
+    const text = 'origin_cluster,destination_cluster,volume_min_l,volume_max_l,price_min_rub,price_max_rub,rate_rub,effective_from,effective_to,source\\n';
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], {type:'text/csv;charset=utf-8'})); a.download = 'ozon_logistics_matrix_template.csv'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+  for (const id of ['ozonOriginCluster','ozonDestinationCluster']) {
+    const el = $('#' + id);
+    if (el) el.onchange = async () => { el.dataset.edited = '1'; await applyFbsCfg(); };
+  }
   $('#impRenameStd').onclick = e => e.target.classList.toggle('on');
   $('#impOe').onclick = e => e.target.classList.toggle('on');
   const priceIsCostSw = $('#impPriceIsCost');
@@ -55337,6 +55501,7 @@ function bindAll() {
   OzonReference.bind();
   const enRun = $('#enRunNow');
   if (enRun) enRun.onclick = async () => {
+    if (!UEWorkflow.need('enrich')) return;
     const mode = HVC.enrichMode();
     const cols = HVC.enabledColumns();
     const autoStd = S.settings.autoStdDims === true;
@@ -55363,7 +55528,8 @@ function bindAll() {
       await runPipeline(true, { onProgress: prog, skipEconomics: true });
       Table.paint(); if (!S._econPending) Dash.render();
       renderEnrichCoverage();
-      Toast.ok('Обогащение выполнено', `затронуто строк: ${fmt(n)}${stdN ? ' · стандартные ОВХ: ' + fmt(stdN) : ''} · способ: ${mode === 'oe' ? 'по OE-номеру' : mode === 'auto' ? 'OE → SKU+бренд' : 'Артикул + Бренд'}${cols.length ? ' · колонки: ' + cols.map(k => EN_LABEL[k] || k).join(', ') : ''} · экономика досчитается при экспорте`);
+      await UEWorkflow.set('enriched');
+      Toast.ok('Обогащение выполнено', `затронуто строк: ${fmt(n)}${stdN ? ' · стандартные ОВХ: ' + fmt(stdN) : ''} · способ: ${mode === 'oe' ? 'по OE-номеру' : mode === 'auto' ? 'OE → SKU+бренд' : 'Артикул + Бренд'}${cols.length ? ' · колонки: ' + cols.map(k => EN_LABEL[k] || k).join(', ') : ''} · следующим шагом нажмите «Рассчитать юнит-экономику»`);
     });
   };
   /* --- v12.9.11 · проверка шаблона Ozon (массовая загрузка) --- */

@@ -7,7 +7,7 @@ const fs=require('fs'),vm=require('vm'),assert=require('assert');
 const h=fs.readFileSync(__dirname+'/../index.html','utf8');
 const a=h.indexOf('    /* v12.9.198: приоритет — тариф SKU, затем взвешенный маршрут');
 const b=h.indexOf('    const routeSource =',a);
-const end=h.indexOf('\n',h.indexOf("'не задана'));",b))+1;
+const end=h.indexOf('    const realFbsDeliveryRaw =',b);
 const src=h.slice(a,end);
 const calc=(cfg,p={})=>{
   const num=v=>{const n=parseFloat(v);return isFinite(n)?n:0;};

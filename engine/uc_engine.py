@@ -3000,6 +3000,7 @@ def _ozon_browser_unit(price, cost, st):
     # приоритетнее общего: в кабинете ПЦТ своя у каждого товара.
     limit_price = num(st.get('_row_limit_price')) if num(st.get('_row_limit_price')) > 0 else num(oz.get('limit_price'))
     fee_mod = max(0.0, num(oz.get('fee_modifier_pct')))
+    fee_formula_unavailable = not (limit_price > 0)
     if limit_price > 0:
         # Кп — доля скидки площадки в процентах, как в оферте: (ПЦТ − цена)/ПЦТ × 100.
         # Складывать её со ставкой (тоже в процентах) можно только в одной размерности.
@@ -3067,6 +3068,7 @@ def _ozon_browser_unit(price, cost, st):
                    num(st.get('tax_pct', 6)), num(st.get('tax_osno_share', 0)))
     total = rnd(sum(parts) + tax)
     return {'total': total, 'commission': comm, 'transfer': transfer, 'tax': tax,
+            'fee_formula_unavailable': fee_formula_unavailable,
             'returns': rnd(returns + return_storage), 'storage': storage, '_expense_names': ['commission', 'paymentTransfer', 'lastMile', 'boost', 'cofin', 'logistics', 'scDelivery', 'scSortDelivery', 'packaging', 'processing', 'storage', 'returns', 'returnStorage', 'tax', 'nonStd', 'lateShip'], '_monthly_parts': [comm, transfer, last_mile, ads, cofin, logistics, handover, sc_sort, pack, transit + realfbs_service, storage, returns, return_storage, tax, nonstd, late], '_percent': comm + transfer + ads + cofin}
 
 def wb_unit(price, cost, st):
@@ -3336,7 +3338,8 @@ def calc_row(row, st):
         'commission', 'specialFee', 'acquiring', 'paymentTransfer', 'logistics', 'lastMile',
         'scDelivery', 'packaging', 'processing', 'returns', 'returnStorage', 'penalties',
         'boost', 'cofin', 'tax', 'storage', 'listing', 'nonStd', 'lateShip')}
-    fields.update({'revenue': price, 'cogs': cost, 'effPrice': price, 'costPerUnit': total,
+    fields.update({'feeFormulaUnavailable': bool(u.get('fee_formula_unavailable', False)),
+                   'revenue': price, 'cogs': cost, 'effPrice': price, 'costPerUnit': total,
                    'perUnitNet': profit, 'contribution': rnd(price - cost - sum(expenses.values()), 4),
                    'fixedTotal': _fixed_month, 'fixedTotalRaw': _fixed_month,
                    'mRevenue': rnd(price * sales), 'mCogs': rnd(cost * sales),

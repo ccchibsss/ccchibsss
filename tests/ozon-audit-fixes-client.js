@@ -137,4 +137,22 @@ const g = (p, expr) => { ctx.__p = p; return vm.runInContext(expr, ctx); };
   console.log('  ПЦТ ниже цены: предупреждение — OK');
 }
 
+// 8. Для автозапчастей 47% — максимум широкой категории, не минимум/ставка SKU.
+{
+  const p = econ({ ozon_category: 'Запчасти для легковых автомобилей' }, { ozonCommissionPct: 14, ozonRateConfirmed: '0', ozonLimitPrice: 4000 });
+  assert.strictEqual(p.mp.OZON.commissionCategoryCapPct, 47, 'показываем только верхний ориентир категории автозапчастей');
+  assert.strictEqual(p.mp.OZON.commissionFloorPct, null, 'не подменяем точный тариф максимумом категории');
+  assert.strictEqual(p.mp.OZON.commissionUnderstated, false, 'не называем ставку 14% заведомо заниженной относительно максимума');
+  console.log('  автозапчасти: 47% показано как максимум категории, не ставка SKU — OK');
+}
+
+// 9. Без ПЦТ не выдаём legacy-комиссию за проверенный расчёт декабря.
+{
+  const p = econ({}, { ozonLimitPrice: 0 });
+  assert.strictEqual(p.mp.OZON.feeFormulaUnavailable, true, 'без ПЦТ расчёт отмечен как недоступный по декабрьской формуле');
+  assert.strictEqual(p.priceInputsIncomplete, true, 'без ПЦТ целевые цены/выгрузка должны быть заблокированы');
+  assert.ok(/ПЦТ/.test(p.priceInputsReason), 'показываем конкретную причину блокировки');
+  console.log('  ПЦТ: старая формула остаётся только заблокированной оценкой — OK');
+}
+
 console.log('OK: аудит-фиксы v12.9.201 подтверждены поведением');
