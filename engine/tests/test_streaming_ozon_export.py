@@ -15,6 +15,7 @@ class StreamingOzonExport(unittest.TestCase):
             ('0003','B','excluded',20,1,2,3,4,1,1),
             ('0004','B','hidden',20,1,2,3,4,0,0),
             ('0005','C','Цена ₽',20,1,2,3,4,1,0)])
+        self.conn.execute("UPDATE products SET photo_article='PHOTO',uei_count='УЕИ',wholesale_min='5',mark_required='true',tnved='8708309109' WHERE article='0001'")
         self.conn.commit()
     def tearDown(self):
         self.conn.close();E.DATA,E.DB_PATH,E._TOKEN_CACHE=self.old;self.tmp.cleanup()
@@ -34,12 +35,18 @@ class StreamingOzonExport(unittest.TestCase):
             rows,yellow=E._ozon_rows_data(self.conn,keys=selection,discount_pct=15)
             self.assertEqual([r[1] for r in rows],['0001','0002','0005'] if selection is None else ['0001','0002'] if selection else [])
             self.assertEqual([r[0] for r in rows],list(range(1,len(rows)+1)))
-            text=io.StringIO();writer=csv.writer(text,delimiter=';');writer.writerow(E.OZON_HEADERS)
+            text=io.StringIO();writer=csv.writer(text,delimiter=';')
+            for header in E._ozon_working_header_rows():writer.writerow([E.safe_csv_text(v) for v in header])
             for row in rows:writer.writerow([E.safe_csv_text(v) for v in row])
             with E.export_ozon_csv_file(self.conn,keys=selection,discount_pct=15) as output:
                 self.assertEqual(output.read(),E.encode_csv(text.getvalue(),'utf-8'))
             tpl=E.ozon_template_rows()
-            expected=E._xlsx_from_rows(tpl[1] if tpl else E.OZON_HEADERS,rows,'Ozon',header_rows=[tpl[0],tpl[2],tpl[3]] if tpl else None,yellow=yellow)
+            custom_headers=E.OZON_HEADERS[46:]
+            header_rows=[tpl[0]+['Справочная колонка UNIT·CONTROL']*2,
+                tpl[2]+['Не поле Ozon']*2,
+                tpl[3]+['Совпадение с пользовательским списком; не определяет юридическую обязанность маркировки.',
+                        'Пометка источника стандартных весогабаритов; значения следует проверить.']] if tpl else None
+            expected=E._xlsx_from_rows(tpl[1]+custom_headers if tpl else E.OZON_HEADERS,rows,'Ozon',header_rows=header_rows,yellow=yellow)
             with E.export_ozon_xlsx_file(self.conn,keys=selection,discount_pct=15) as output:
                 self.assertEqual(self.parts(output),self.parts(io.BytesIO(expected)))
         with E.export_ozon_csv_file(self.conn,keys={('0005','C')},enc='cp1251') as output:
@@ -64,9 +71,9 @@ class StreamingOzonExport(unittest.TestCase):
         with patch.object(E,'_iter_ozon_rows_meta',rows):
             with E.export_ozon_csv_file(self.conn) as output:
                 parsed=list(csv.reader(io.StringIO(output.read().decode('utf-8-sig'),newline=''),delimiter=';'))
-        self.assertEqual(parsed[1],[E.safe_csv_text(v) for v in values])
-        self.assertEqual(parsed[1][:5],["'=1+2","'+SUM(A1:A2)","'-2+CMD()","'@SUM(1)","'\t123"])
-        self.assertEqual(parsed[1][5:7],['0001','00012345678901234567'])
+        self.assertEqual(parsed[4],[E.safe_csv_text(v) for v in values])
+        self.assertEqual(parsed[4][:5],["'=1+2","'+SUM(A1:A2)","'-2+CMD()","'@SUM(1)","'\t123"])
+        self.assertEqual(parsed[4][5:7],['0001','00012345678901234567'])
     def test_xlsx_codes_keep_leading_zeroes_and_long_digit_precision(self):
         import xml.etree.ElementTree as ET
         barcode='00012345678901234567';tnved='0001234567';original='000001'
@@ -89,8 +96,8 @@ class StreamingOzonExport(unittest.TestCase):
         with patch('tempfile.TemporaryFile',return_value=output),patch.object(E,'_iter_ozon_rows_meta',rows):
             result=E.export_ozon_csv_file(self.conn)
             self.assertIs(result,output)
-            self.assertEqual(output.read().count(b'\r\n'),1001)
-            self.assertLess(len(writes),40)
+            self.assertEqual(output.read().count(b'\r\n'),1004)
+            self.assertLess(len(writes),140)
             self.assertLess(max(writes),70000)
         output.close()
     def test_get_and_post_use_file_response(self):
@@ -99,10 +106,18 @@ class StreamingOzonExport(unittest.TestCase):
             with patch.object(E,'export_ozon_xlsx_bytes',side_effect=AssertionError('bytes API called')),patch.object(E,'export_ozon_csv_bytes',side_effect=AssertionError('bytes API called')):
                 for fmt in ('csv','xlsx'):
                     for method in ('GET','POST'):
+                        options={'discount_pct':20,'price_mode':'eff','vat':'20%','vehicle_type':'Внедорожники',
+                                 'fast_reviews':True,'installment':'Да','chz_codes':['8708*']}
                         req=urllib.request.Request('http://127.0.0.1:'+str(server.server_port)+'/export/ozon.'+fmt,
-                            data=b'{}' if method=='POST' else None,headers={'X-UC-Token':'test-stream-export','Content-Type':'application/json'},method=method)
+                            data=json.dumps(options).encode() if method=='POST' else None,headers={'X-UC-Token':'test-stream-export','Content-Type':'application/json'},method=method)
                         with urllib.request.urlopen(req) as response:
                             data=response.read();self.assertEqual(int(response.headers['Content-Length']),len(data))
                             if fmt=='xlsx':self.assertIn('xl/worksheets/sheet1.xml',self.parts(io.BytesIO(data)))
-                            else:self.assertTrue(data.startswith(b'\xef\xbb\xbf'))
+                            else:
+                                self.assertTrue(data.startswith(b'\xef\xbb\xbf'))
+                                if method=='POST':
+                                    parsed=list(csv.reader(io.StringIO(data.decode('utf-8-sig')),delimiter=';'))
+                                    first=parsed[4]
+                                    self.assertEqual((first[3],first[4],first[5],first[6],first[7],first[18],first[23],first[27],first[28],first[38],first[46],first[47]),
+                                        ('125','150','20%','Да','Да','PHOTO','Да','УЕИ','5','Внедорожники','Да',''))
         finally:server.shutdown();server.server_close();thread.join(5)

@@ -66,6 +66,39 @@ class ExportFormulas(unittest.TestCase):
             self.assertEqual(json.loads(headers['X-UC-Export-Warnings']),{'skipped_formulas':['deficit']})
         finally:conn.close()
 
+    def test_http_single_sheet_formula_export_uses_streamed_writer(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        conn=sqlite3.connect(':memory:');conn.row_factory=sqlite3.Row
+        conn.executescript("CREATE TABLE products(article TEXT,brand TEXT);CREATE TABLE eco_results(article TEXT,brand TEXT,total REAL,profit REAL,margin REAL,roi REAL,break_even REAL,target REAL,fields_json TEXT);INSERT INTO products VALUES('A','B');")
+        body={'columns':[['article','SKU'],['price','Price']], 'export_cells':[{'article':'A','brand':'B','values':['A',10],'formulas':[None,'=A2*2']}]}
+        headers={};status=[];output=io.BytesIO()
+        handler=SimpleNamespace(path='/export/catalog.xlsx',_deny_bad_host=lambda:False,_auth=lambda:True,_body=lambda:body,
+            send_response=status.append,send_header=lambda k,v:headers.update({k:v}),end_headers=lambda:None,wfile=output,
+            _send=lambda code,value:self.fail(str((code,value))))
+        handler._send_file=E.Handler._send_file.__get__(handler)
+        try:
+            with patch.object(E,'db',return_value=conn):E.Handler.do_POST(handler)
+            self.assertEqual(status,[200])
+            with zipfile.ZipFile(io.BytesIO(output.getvalue())) as z:
+                sheet=z.read('xl/worksheets/sheet1.xml').decode();self.assertIn('<f>A2*2</f>',sheet)
+        finally:conn.close()
+
+    def test_streaming_xlsx_writes_prepared_formulas_from_export_snapshot(self):
+        conn=sqlite3.connect(':memory:');conn.row_factory=sqlite3.Row
+        conn.executescript("CREATE TABLE products(article TEXT,brand TEXT);CREATE TABLE eco_results(article TEXT,brand TEXT,total REAL,profit REAL,margin REAL,roi REAL,break_even REAL,target REAL,fields_json TEXT);INSERT INTO products VALUES('A','B');")
+        cols=[['d','Дефицит'],['s','Остаток'],['m','Мин']]
+        meta=[{'key':'deficit','group':'calc','server_formula':True},{'key':'stock'},{'key':'minStock'}]
+        sheets=[{'name':'Юнит-экономика','indices':[0]},{'name':'Вводы и ставки','indices':[1,2]}]
+        try:
+            E.store_export_cells(conn,[{'article':'A','brand':'B','values':[2,5,3]}],cols,meta,{'enabled':True,'dim_unit':'cm'},sheets)
+            with E.export_catalog_xlsx_file(conn,columns=cols,column_meta=meta,protect=True) as generated:payload=generated.read()
+            with zipfile.ZipFile(io.BytesIO(payload)) as z:
+                text=z.read('xl/worksheets/sheet1.xml').decode()
+                self.assertIn('<f>IFERROR(',text);self.assertIn("'Вводы и ставки'!A2",text)
+                self.assertIn('<sheetProtection',text)
+        finally:conn.close()
+
     def test_sql_formula_preparation_and_cached_values(self):
         conn=sqlite3.connect(':memory:');conn.row_factory=sqlite3.Row
         conn.executescript("CREATE TABLE products(article TEXT,brand TEXT);CREATE TABLE eco_results(article TEXT,brand TEXT,total REAL,profit REAL,margin REAL,roi REAL,break_even REAL,target REAL,fields_json TEXT);INSERT INTO products VALUES('A','B');")

@@ -45,7 +45,7 @@ const ch = require('@sparticuz/chromium');
       replaceCatalogRows(rows); S.view = rows; S.custom = [];
       S.settings.exportExclusions = false; S.settings.showExcluded = true;
       S.settings.importLightMode = false; S.settings.activeMarketplace = 'OZON';
-      S._econPending = true; S._volatileStorage = false;
+      S._econPending = false; S._volatileStorage = false; S.settings.ueWorkflowStage='calculated';
       _persistDirty = false; _persistPending = 0; S._catalogConflict = false;
       S._cacheWriteError = ''; S._cacheAuxError = ''; S._hvcPersistError = '';
       document.querySelector('#expScope').value = 'all';
@@ -159,8 +159,8 @@ const ch = require('@sparticuz/chromium');
     assert(!conflict.text.includes('Чтение файла\n'));
     await page.evaluate(() => { BrowserImportSources.stage = window.__realStage; });
 
-    // Actual first export: pending import selection + occupied cross-tab lock +
-    // deferred economics. The click must revoke only the picker and write XLSX.
+    // Export after the explicit calculation stage: a stale import picker and
+    // occupied cross-tab lock must not block the output or start another calc.
     async function exportWithStalePicker(format) {
       await page.evaluate(() => {
         document.querySelector('#toasts').replaceChildren();
@@ -202,7 +202,7 @@ const ch = require('@sparticuz/chromium');
     assert.strictEqual(xlsx.staleHandler, null);
     assert.strictEqual(xlsx.pickerPending, false);
     assert.strictEqual(xlsx.articles, await page.evaluate(() => window.__articles));
-    assert.deepStrictEqual(xlsx.econCalls, [5], 'first export must build deferred economics once');
+    assert.deepStrictEqual(xlsx.econCalls, [], 'explicitly calculated export must not rerun economics');
     assert.strictEqual(xlsx.econPending, false);
     assert(!xlsx.toasts.includes('Чтение файла'));
     assert(!xlsx.toasts.includes('Импорт уже выполняется'));

@@ -28,6 +28,28 @@ class HvcChunked(unittest.TestCase):
         self.call('release',token=token)
         with self.assertRaises(ValueError):E.enrich_hvc_input_rows(self.c,rows,reference_id=token)
         self.assertEqual(self.c.execute('SELECT COUNT(*) FROM hvc_ref_chunks').fetchone()[0],0)
+    def test_indexed_reference_fails_closed_for_normalized_identity_and_unsafe_oe(self):
+        reference={'parts':[
+            ['T1|B',{'artikul':'T1','brand':'B'}],
+            ['D1|X',{'artikul':'D1','brand':'X','name':'safe'}],
+            ['D2|Y',{'artikul':'D2','brand':'Y','name':'unsafe'}]],
+            'oe':[],'byArt':[['T1|B',['OE1','OE2']],['D1|X',['OE1']]],
+            'byOe':[['OE1',['T1|B','D1|X']],['OE2',['T1|B','D2|Y']]],
+            'unsafeKeys':['T1|B'],'unsafeOe':['OE2'],'groupSeparator':' ; '}
+        chunks=[(field,reference[field]) for field in E._HVC_REFERENCE_FIELDS if reference[field]]
+        token=self.call('begin',total=sum(len(items) for _,items in chunks),groupSeparator=reference['groupSeparator'])['token']
+        for part,(field,items) in enumerate(chunks):self.call('chunk',token=token,part=part,field=field,items=items)
+        self.call('commit',token=token)
+        rows=[{'article':'T-1','brand':'B','oe_norm':'OE1 / OE2','name':''},
+              {'article':'T 1','brand':'B','oe_norm':'OE1 / OE2','name':''},
+              {'article':'D1','brand':'X','oe_norm':'OE1','name':''}]
+        with patch.object(E.time,'strftime',return_value='2026-01-01T00:00:00Z'):
+            expected=E.enrich_hvc_input_rows(self.c,rows,reference)
+            actual=E.enrich_hvc_input_rows(self.c,rows,reference_id=token)
+        self.assertEqual(actual['rows'],expected['rows'])
+        self.assertEqual([r.get('name','') for r in actual['rows'][:2]],['',''])
+        self.call('release',token=token)
+
     def test_missing_part_and_wrong_count_never_publish(self):
         token=self.call('begin',total=2)['token']
         self.call('chunk',token=token,part=1,field='unsafeKeys',items=['A|B'])

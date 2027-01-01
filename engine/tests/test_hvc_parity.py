@@ -93,6 +93,25 @@ class HvcSkuSpecificCache(unittest.TestCase):
                 self.assertEqual(len(set(row['group_articles'].split(' / '))),3)
 
     @unittest.skipUnless(shutil.which('node'), 'Node executes browser reference')
+    def test_normalized_identity_and_unsafe_oe_conflicts_fail_closed(self):
+        root=pathlib.Path(__file__).resolve().parents[2]
+        reference={'parts':[
+            ['T|B',{'artikul':'T','brand':'B'}],
+            ['D1|X',{'artikul':'D1','brand':'X','name':'safe donor','category':'Safe'}],
+            ['D2|Y',{'artikul':'D2','brand':'Y','name':'unsafe donor','category':'Unsafe'}]],
+            'oe':[],'byArt':[['T|B',['OE1','OE2']]],
+            'byOe':[['OE1',['T|B','D1|X']],['OE2',['T|B','D2|Y']]],
+            'unsafeKeys':['T|B','T|B'],'unsafeOe':['OE2','OE2']}
+        rows=[{'article':'T-1','brand':'B','oe_norm':'OE1 / OE2','name':'','category':''},
+              {'article':'T 1','brand':'B','oe_norm':'OE1 / OE2','name':'','category':''}]
+        fixture={'rows':rows,'reference':reference,'mode':'auto','cat_mode':'auto'}
+        js=json.loads(subprocess.check_output(['node',str(root/'tests/hvc-reference.js')],input=json.dumps(fixture),text=True))
+        py=enrich_rows(copy.deepcopy(rows),reference,'auto','auto',{},'2026-01-01T00:00:00Z',E.num,E.rnd)
+        self.assertEqual(py,js)
+        self.assertEqual([r['name'] for r in js],['',''])
+        self.assertEqual([r['category'] for r in js],['',''])
+
+    @unittest.skipUnless(shutil.which('node'), 'Node executes browser reference')
     def test_shared_multi_oe_candidate_cap_preserves_order(self):
         root = pathlib.Path(__file__).resolve().parents[2]
         keys = ['P'+str(i)+'|B' for i in range(45)]

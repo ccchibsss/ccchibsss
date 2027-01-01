@@ -32,6 +32,9 @@ const plain=x=>JSON.parse(JSON.stringify(x));
  parser._fetch=async()=>({total:total+1,rows:[]});await assert.rejects(()=>parser.parsedSourcePage(result.body._sqlSource,0,1),/Неполный/);
  const a=h.indexOf('  async uploadHvcReference('),b=h.indexOf('  async enrichFull(',a);
  vm.runInContext('this.P={'+h.slice(a,b)+'};',ctx);const P=ctx.P;
+ // Keep this harness focused on the extracted transport methods while supplying
+ // the same lazy reference shape that the omitted production builder returns.
+ P.buildHvcReference=()=>({parts:[...ctx.HVC.parts],oe:[...ctx.HVC.oe],byArt:[...ctx.HVC.byArt].map(([k,v])=>[k,[...v]]),byOe:[...ctx.HVC.byOe].map(([k,v])=>[k,[...v]]),unsafeKeys:[],unsafeOe:[],groupSeparator:' / '});
  let mode='sql',fail=false,edit=false,structure='',uploaded=0;
  ctx.HVC={parts:new Map(),oe:new Map(),byArt:new Map(),byOe:new Map(),identityScope:()=>({}),identityUnsafeKey:()=>false,identityUnsafe:()=>false,identityUnsafeOe:()=>false,keyOf:p=>p.article+'|'+p.brand,EN_COLS:['name'],enCol:()=>true,enrichMode:()=> 'auto',enrichCatMode:()=> 'artbrand'};
  P.processingAvailable=async()=>true;P.processingMode=()=>mode;P.decodeRuleFields=x=>x;

@@ -18,7 +18,7 @@ const appPath=path.resolve(__dirname,'../index.html');
   browser=await playwright.launchPersistentContext(profile,{executablePath:process.env.CHROMIUM_EXECUTABLE_PATH||await chromium.executablePath(),args,headless:true});
   const page=browser.pages()[0]||await browser.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.accept());
   await page.goto('file://'+appPath,{waitUntil:'domcontentloaded',timeout:90000});
-  const open=async()=>{await page.evaluate(()=>{const view=document.querySelector('#v-data');view.style.display='block';document.querySelector('#btnLargeCatalog').click();});await page.waitForFunction(()=>/SQLite 3\./.test(document.querySelector('#largeCatalogStatus')?.textContent||''),null,{timeout:30000});};
+  const open=async()=>{await page.evaluate(()=>{const view=document.querySelector('#v-data');view.style.display='block';document.querySelector('#btnLargeCatalog').click();});try{await page.waitForFunction(()=>/строк · показаны .* · SQLite \/ IndexedDB/.test(document.querySelector('#largeCatalogStatus')?.textContent||''),null,{timeout:30000});}catch(e){const status=await page.locator('#largeCatalogStatus').innerText().catch(()=>'<missing>');throw new Error(`large catalog init did not become ready; status=${status}; pageErrors=${errors.join(' | ')}`);}};
   await open();
   await page.locator('#largeCatalogFile').setInputFiles(good);await page.locator('#largeCatalogImport').click();
   await page.waitForFunction(()=>/3 строк/.test(document.querySelector('#largeCatalogStatus')?.textContent||''),null,{timeout:30000});

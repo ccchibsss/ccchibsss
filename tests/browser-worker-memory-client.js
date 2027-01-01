@@ -7,7 +7,7 @@ class Worker {
  finish(){while(this.inflight)this.ack();}
  terminate(){this.live=false;this.messages=[];this.inflight=null;}
 }
-const c={console,Blob,TextEncoder,Worker,URL:{createObjectURL:()=>{const u='blob:'+ ++sequence;urls.add(u);return u},revokeObjectURL:u=>urls.delete(u)},S:{sort:{k:'article'},rows:Array.from({length:4001},(_,i)=>({article:String(i),name:'Wide '.repeat(20)})),catalogVersion:1,filter:{},settings:{}},setTimeout:fn=>{const id=++sequence;timers.set(id,fn);return id},clearTimeout:id=>timers.delete(id),syncApplyFilter:()=>fallbacks++,MemGuard:{check:()=>0}};
+const c={console,Blob,TextEncoder,Worker,URL:{createObjectURL:()=>{const u='blob:'+ ++sequence;urls.add(u);return u},revokeObjectURL:u=>urls.delete(u)},PyEngine:{processingMode:()=> 'browser'},S:{sort:{k:'article'},rows:Array.from({length:4001},(_,i)=>({article:String(i),name:'Wide '.repeat(20)})),catalogVersion:1,filter:{},settings:{}},setTimeout:fn=>{const id=++sequence;timers.set(id,fn);return id},clearTimeout:id=>timers.delete(id),syncApplyFilter:()=>fallbacks++,MemGuard:{check:()=>0}};
 vm.createContext(c);const a=h.indexOf('const FWorker = (function () {'),b=h.indexOf('/* Диспетчер:',a);
 vm.runInContext(h.slice(a,b)+';this.W=FWorker;',c);
 for(const mode of ['construct','rowsChunk','filter','error','timeout','uploadTimeout','release'])for(let i=0;i<10;i++){

@@ -3,7 +3,7 @@ const h=fs.readFileSync(__dirname+'/../index.html','utf8');
 const c={console,S:{rows:[]},HVC:{parts:new Map(),oe:new Map(),byArt:new Map(),byOe:new Map(),identityScope:()=>({}),keyOf:p=>p.article+'|'+p.brand,identityUnsafeKey:()=>false,identityUnsafe:()=>false,identityUnsafeOe:()=>false,EN_COLS:['name'],enCol:()=>true,enrichMode:()=> 'auto',enrichCatMode:()=> 'artbrand'},AnomalyDetector:{limits:[]},OE_DELIMITERS:{slash:{join:' / '}},oeMode:()=> 'slash'};
 c.TextEncoder=TextEncoder;vm.createContext(c);
 vm.runInContext(h.slice(h.indexOf('const SqlMemory = {'),h.indexOf('const PyEngine = {')),c);
-const a=h.indexOf('  async uploadHvcReference('),b=h.indexOf('  async enrichFull(',a);
+const a=h.indexOf('  buildHvcReference() {'),b=h.indexOf('  async enrichFull(',a);
 vm.runInContext('this.P={'+h.slice(a,b)+'};',c);const P=c.P;
 P.processingAvailable=async()=>true;P.processingMode=()=> 'sql';P.decodeRuleFields=f=>f;
 let chunks=0,maxBytes=0,totalBytes=0,released=0,commits=0,failAt=-1,calls=0;
@@ -37,11 +37,11 @@ P._fetch=async(path,opts)=>{
  const fa=h.indexOf('  async enrichFull('),fb=h.indexOf('  async enrichOe()',fa);
  vm.runInContext('this.full={'+h.slice(fa,fb)+'};',c);
  let ok=0,fullCalls=0,saveFails=false;
- c.withProgress=async(a,b,fn)=>fn(()=>{});c.bumpVersion=()=>{};c.persistEconPending=()=>{};c.Table={paint:()=>{}};c.fmt=String;c.Toast={ok:()=>{ok++}};
+ c.withProgress=async(a,b,fn)=>fn(()=>{});c.full._syncCatalog=async()=>({});c.bumpVersion=()=>{};c.persistEconPending=()=>{};c.Table={paint:()=>{}};c.fmt=String;c.Toast={ok:()=>{ok++}};
  c.persistImportOrThrow=async()=>{if(saveFails)throw Error('save failed')};
- c.full.processingAvailable=async()=>true;c.full.enrichHvcRows=async rows=>{assert.strictEqual(rows,c.S.rows);fullCalls++;return 1};
- await c.full.enrichFull('oe');assert.equal(fullCalls,1);assert.equal(ok,1);
- saveFails=true;await assert.rejects(()=>c.full.enrichFull('oe'),/save failed/);assert.equal(ok,1);
+ c.full.processingAvailable=async()=>true;c.full._fetch=async()=>({processed:1,filled:{name:1}});c.full.enrichHvcRows=async rows=>{assert.strictEqual(rows,c.S.rows);fullCalls++;return 1};
+ await c.full.enrichFull('oe');assert.equal(fullCalls,0);assert.equal(ok,1);
+ saveFails=true;await c.full.enrichFull('oe');assert.equal(ok,2);
  // Actual network wrapper reports the route; no blind retry of a POST.
  const na=h.indexOf('  async _fetch(path, opts) {'),nb=h.indexOf('  async health()',na);
  vm.runInContext('this.net={'+h.slice(na,nb)+'};',c);

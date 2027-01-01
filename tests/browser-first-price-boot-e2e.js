@@ -28,7 +28,7 @@ const {chromium:pw}=require('playwright-core'),ch=require('@sparticuz/chromium')
    });
    const url='http://127.0.0.1:'+port+'/#data',n=Number(process.env.E2E_ROWS||1200);
    await page.goto(url);await page.waitForFunction(()=>S._bootReady||S._bootError,null,{timeout:90000});
-   const result=await page.evaluate(async n=>{
+   const result=await page.evaluate(async ({n,mode})=>{
     if(S._bootError||S.rows.length)throw Error('expected empty ready catalog');
     const start=performance.now();
     const csv='article;brand;cost;name;oe_numbers\n'+Array.from({length:n},(_,i)=>['A'+i,'B','123.45','Фильтр '+i,'OE'+i].join(';')).join('\n');
@@ -36,20 +36,22 @@ const {chromium:pw}=require('playwright-core'),ch=require('@sparticuz/chromium')
     S.pending.map=['article','brand','cost','name','oe_numbers'].map(field=>({src:field,field,target:field,enabled:true,type:field==='cost'?'num':'text'}));
     Import.normalize();Import.render();document.querySelector('#impKey').value='article+brand';await Import.apply();
     UI.go('data');await new Promise(r=>setTimeout(r,100));
-    if(S.rows.length!==n||!S._econPending||S._cacheWriteError||S._bootError)throw Error('first price state invalid');
+    const visibleRows=mode==='sql'?Math.min(n,1000):n;
+    if(S.rows.length!==visibleRows||!S._econPending||S._cacheWriteError||S._bootError)throw Error('first price state invalid '+JSON.stringify({rows:S.rows.length,expected:visibleRows,pending:S._econPending,cache:S._cacheWriteError,boot:S._bootError}));
     if(Object.values(window.__calls).some(Boolean))throw Error('first price triggered work '+JSON.stringify(window.__calls));
     if(HVC.parts.size)throw Error('first price became donor registry');
     return{importMs:Math.round(performance.now()-start),calls:{...window.__calls},rows:n};
-   },n);
+   },{n,mode});
    for(const hash of ['#data','#unit','#dashboard']){
     const start=Date.now();await page.evaluate(hash=>history.replaceState(null,'',hash),hash);await page.reload();await page.waitForFunction(()=>S._bootReady||S._bootError,null,{timeout:90000});
     await page.waitForTimeout(150);
     const reopened=await page.evaluate(()=>({error:String(S._bootError||''),rows:S.rows.length,pending:S._econPending,view:UI.current(),calls:window.__calls,first:S.rows[0]&&{article:S.rows[0].article,cost:S.rows[0].cost,name:S.rows[0].name,ozon_type:S.rows[0].ozon_type||''}}));
-    assert.equal(reopened.error,'');assert.equal(reopened.rows,n);assert(reopened.pending);assert.equal(reopened.view,'data');assert(Object.values(reopened.calls).every(v=>v===0),JSON.stringify(reopened));assert.deepEqual(reopened.first,{article:'A0',cost:123.45,name:'Фильтр 0',ozon_type:''});
+    assert.equal(reopened.error,'');assert.equal(reopened.rows,mode==='sql'?Math.min(n,1000):n);assert(reopened.pending);assert.equal(reopened.view,'data');assert(Object.values(reopened.calls).every(v=>v===0),JSON.stringify(reopened));assert.deepEqual(reopened.first,{article:'A0',cost:123.45,name:'Фильтр 0',ozon_type:''});
     result[hash.slice(1)+'ReopenMs']=Date.now()-start;
    }
-   // Explicit calculation navigation still requests economics (stub only here).
-   await page.evaluate(async()=>{let requested=0;ensureEconomics=async()=>{requested++;return false};UI.go('unit');await new Promise(r=>setTimeout(r,100));if(requested!==1)throw Error('explicit economics navigation disabled');});
+   // Pending economics is not calculated by visiting a section; the explicit
+   // toolbar action remains the supported calculation entry point.
+   await page.evaluate(async mode=>{let requested=0;UEWorkflow.need=()=>true;UEWorkflow.set=async()=>{};if(mode==='sql'){PyEngine.recalcCatalog=async()=>{requested++;};document.querySelector('#btnPyRecalc').click();}else{runPipeline=async()=>{requested++;};document.querySelector('#btnRecalcAll').click();}await new Promise(r=>setTimeout(r,100));if(requested!==1)throw Error('explicit calculation button did not dispatch the pipeline');},mode);
    assert.equal(errors.length,0,errors.join('\n'));results.push({mode,...result});await browser.close();browser=null;
   }
   console.log(JSON.stringify(results));

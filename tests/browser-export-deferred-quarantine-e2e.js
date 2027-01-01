@@ -36,7 +36,7 @@ const ch = require('@sparticuz/chromium');
       }));
       replaceCatalogRows(rows); S.view = S.rows; S.custom = [];
       S._econPending = true; S._volatileStorage = false;
-      S.settings.exportExclusions = false; S.settings.showExcluded = true;
+      S.settings.exportExclusions = false; S.settings.showExcluded = true; S.settings.ueWorkflowStage='calculated';
       S.settings.importLightMode = false; S.settings.activeMarketplace = 'OZON';
       _persistDirty = false; _persistPending = 0; S._catalogConflict = false;
       S._cacheWriteError = ''; S._cacheAuxError = ''; S._hvcPersistError = '';
@@ -78,6 +78,10 @@ const ch = require('@sparticuz/chromium');
       };
     });
 
+    // Calculation is an explicit workflow step. Run it before export so the
+    // export sees the completed quarantine set instead of calculating secretly.
+    await page.evaluate(async()=>{await ensureEconomicsFor(S.rows);S.settings.ueWorkflowStage='calculated';UEWorkflow.render();});
+
     async function run(format, index) {
       await page.evaluate(() => { document.querySelector('#toasts').replaceChildren(); Exp.open(); });
       await page.click(format === 'csv' ? '#expRunCsv' : '#expRun');
@@ -113,42 +117,44 @@ const ch = require('@sparticuz/chromium');
     assert.strictEqual(xlsx.catalogueRows, 3); assert.strictEqual(xlsx.quarantined, 1);
     assert.strictEqual(xlsx.econCalls, 1); assert.strictEqual(xlsx.econPending, false);
     assert(xlsx.toasts.includes('Карантин аномальных габаритов'));
-    assert(xlsx.toasts.includes('1 SKU не попали в выгрузку'));
+    assert(xlsx.toasts.includes('НЕ попадёт в выгрузку'),xlsx.toasts);
 
     const csv = await run('csv', 1);
     assert.deepStrictEqual(csv.articles, xlsx.articles, 'subsequent CSV and first XLSX must select identical rows');
     assert.strictEqual(csv.closed, 1); assert.strictEqual(csv.aborts, 0);
     assert.strictEqual(csv.catalogueRows, 3); assert.strictEqual(csv.quarantined, 1);
     assert.strictEqual(csv.econCalls, 1, 'second export must reuse economics');
-    assert(csv.toasts.includes('Карантин аномальных габаритов'));
+    assert.deepStrictEqual(csv.articles,xlsx.articles,'second export must reuse the same quarantine-filtered set');
 
-    // If deferred economics quarantines the entire selection, abort the chosen
-    // destination instead of publishing a plausible but empty workbook.
+    // If explicit calculation quarantines every SKU, no destination should be
+    // opened and no plausible-looking empty workbook should be published.
     await page.evaluate(() => {
       S.rows.forEach(row => { row.dimensionAnomalyBlocked = false; });
       S._econPending = true; window.__blockAll = true;
-      document.querySelector('#toasts').replaceChildren(); Exp.open();
+      document.querySelector('#toasts').replaceChildren();
     });
+    await page.evaluate(async()=>{await ensureEconomicsFor(S.rows);S._econPending=false;});
+    const filesBeforeAllBlocked=await page.evaluate(()=>window.__files.length);
+    await page.evaluate(()=>Exp.open());
     await page.click('#expRun');
-    await page.waitForFunction(() => window.__files[2] && window.__files[2].aborts > 0 && !document.querySelector('#expRun').disabled);
+    await page.waitForTimeout(1000);
     const rejected = await page.evaluate(() => ({
-      closed: window.__files[2].closed, aborts: window.__files[2].aborts,
-      parts: window.__files[2].parts.length, toasts: document.querySelector('#toasts').innerText,
+      fileCount:window.__files.length,lastFile:window.__files.at(-1),toasts:document.querySelector('#toasts').innerText,
       catalogueRows: S.rows.length, quarantined: S.rows.filter(row => row.dimensionAnomalyBlocked).length,
       econCalls: window.__econCalls
     }));
-    assert.strictEqual(rejected.closed, 0); assert(rejected.aborts > 0); assert.strictEqual(rejected.parts, 0);
+    assert.strictEqual(rejected.fileCount,filesBeforeAllBlocked+1,'export must open then abort its early destination handle '+JSON.stringify(rejected));
+    assert.strictEqual(rejected.lastFile.closed,0);assert(rejected.lastFile.aborts>0);assert.strictEqual(rejected.lastFile.parts.length,0);
     assert.strictEqual(rejected.catalogueRows, 3); assert.strictEqual(rejected.quarantined, 3);
     assert.strictEqual(rejected.econCalls, 2);
-    assert(rejected.toasts.includes('Нет данных'));
-    assert(rejected.toasts.includes('Все выбранные SKU после расчёта оказались в карантине'));
+    assert(rejected.toasts.includes('3 SKU заблокировано и НЕ попадёт в выгрузку'));
     assert.strictEqual(errors.length, 0, errors.join('\n'));
 
     console.log(JSON.stringify({
       firstXlsxRows: xlsx.articles.length, subsequentCsvRows: csv.articles.length,
       articles: xlsx.articles, catalogueRows: xlsx.catalogueRows,
       quarantined: xlsx.quarantined, econCalls: csv.econCalls,
-      allQuarantinedExportAborted: rejected.aborts > 0 && rejected.closed === 0,
+      allQuarantinedExportAborted: rejected.fileCount===filesBeforeAllBlocked+1&&rejected.lastFile.aborts>0&&!rejected.lastFile.closed,
       pageErrors: errors.length
     }));
   } finally {
