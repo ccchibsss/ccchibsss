@@ -100,6 +100,7 @@ const toBytes = b64 => Array.from(Buffer.from(b64, 'base64'));
     /* Подтверждаем до первого экспорта: он запускает отложенный расчёт
        экономики, который иначе сам поставит строку в карантин. */
     await confirmQuarantine();
+    await page.evaluate(()=>{S.settings.ueWorkflowStage='calculated';UEWorkflow.render();});
 
     /* Реальная выгрузка: числа должны остаться числами в каталоге и в «Вводах и ставках».
        Этот тест проверяет portable Blob/download; прямой File System Access путь

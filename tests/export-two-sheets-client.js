@@ -139,6 +139,11 @@ vm.runInContext(`
   this.num = num; this.round = round; this.fmt = fmt;
 `, ctx);
 vm.runInContext(writerSource + ';this.Exp=Exp;', ctx);
+ctx.sourceRows=rows;
+const selectionStart=html.indexOf('const EXPORT_ROW_SELECTIONS = new WeakMap();');
+const selectionEnd=html.indexOf('function refreshExportCategoryHint()',selectionStart);
+ctx.exportCategoryNames=()=>new Set();ctx.ChzTnved={isFiltered:()=>false};
+vm.runInContext(html.slice(selectionStart,selectionEnd)+';this.writerRows=filterExportCategories(sourceRows,p=>true);',ctx);
 
 const cat = [
   { g: 'in', k: 'article', n: 'Артикул', w: 18, txt: 1 },
@@ -153,7 +158,7 @@ const cat = [
 
 (async () => {
   let blob;
-  try { blob = await ctx.Exp.streamXlsx(cat, rows, () => {}); }
+  try { blob = await ctx.Exp.streamXlsx(cat, ctx.writerRows, () => {}); }
   catch (e) { throw new Error('сборка книги упала: ' + (e && e.message || e) + '\n' + (e && e.stack || '')); }
   const bytes = new Uint8Array(await blob.arrayBuffer());
   const book = ctx.XLSX.read(bytes, { type: 'array', cellFormula: true });

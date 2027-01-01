@@ -13,12 +13,15 @@ class ExactCatalogSync(unittest.TestCase):
         return token
     def commit(self,token):return E.sync_catalog_snapshot(self.c,{'action':'commit','token':token})
     def test_exact_zero_empty_deleted_and_no_extra_price_history(self):
-        E.import_rows(self.c,[{'article':'A','brand':'B','name':'old','price':100,'cost':50,'volume':10},{'article':'DELETED','price':5}],'seed')
-        token=self.begin([{'article':'A','brand':'B','name':'','price':0,'cost':0,'volume':0}])
+        E.import_rows(self.c,[{'article':'A','brand':'B','name':'old','price':100,'cost':50,'volume':10,
+            'photo_article':'OLD-PHOTO','uei_count':'old-uei','wholesale_min':'old-min','ozon_description_override':'old description'},{'article':'DELETED','price':5}],'seed')
+        token=self.begin([{'article':'A','brand':'B','name':'','price':0,'cost':0,'volume':0,
+            'photo_article':'','uei_count':'','wholesale_min':'','ozon_description_override':''}])
         self.assertEqual(self.c.execute('SELECT COUNT(*) FROM products').fetchone()[0],2)
         history=self.c.execute('SELECT COUNT(*) FROM price_history').fetchone()[0]
         self.commit(token)
         self.assertEqual([tuple(r) for r in self.c.execute('SELECT article,name,price,cost,volume FROM products')],[('A','',0,0,0)])
+        self.assertEqual(tuple(self.c.execute('SELECT photo_article,uei_count,wholesale_min,ozon_description_override FROM products').fetchone()),('','','',''))
         self.assertEqual(self.c.execute('SELECT COUNT(*) FROM price_history').fetchone()[0],history)
     def test_mid_commit_failure_restores_previous_catalog_and_fts(self):
         E.import_rows(self.c,[{'article':'KEEP','price':1}],'seed')
@@ -48,6 +51,44 @@ class ExactCatalogSync(unittest.TestCase):
         self.commit(self.begin([]))
         self.assertEqual(self.c.execute('SELECT COUNT(*) FROM products').fetchone()[0],0)
         self.assertEqual(self.c.execute('SELECT COUNT(*) FROM eco_results').fetchone()[0],0)
+
+    def test_recalc_export_revision_guard_rejects_stale_client(self):
+        E._app_catalog_state(self.c,'begin',{'base':'','total':1,'metadata':{}})
+        token=self.c.execute('SELECT token FROM app_catalog_upload').fetchone()[0]
+        E._app_catalog_state(self.c,'chunk',{'token':token,'part':0,'chunk':{'rows':[{'article':'A','price':10}]}})
+        E._app_catalog_state(self.c,'commit',{'token':token})
+        revision=self.c.execute('SELECT revision FROM app_catalog_head').fetchone()[0]
+        self.c.execute('INSERT OR REPLACE INTO app_catalog_normalized VALUES(1,?)',(revision,));self.c.commit()
+        E._assert_app_catalog_revision(self.c,revision)
+        self.c.execute('UPDATE app_catalog_normalized SET revision=? WHERE id=1',('newer-normalized',));self.c.commit()
+        with self.assertRaisesRegex(ValueError,'между синхронизацией'):
+            E._assert_app_catalog_revision(self.c,revision)
+
+    def test_http_recalc_and_ozon_export_reject_a_stale_sync_revision(self):
+        import json,threading,urllib.request,urllib.error
+        from http.server import ThreadingHTTPServer
+        E._app_catalog_state(self.c,'begin',{'base':'','total':1,'metadata':{}})
+        token=self.c.execute('SELECT token FROM app_catalog_upload').fetchone()[0]
+        E._app_catalog_state(self.c,'chunk',{'token':token,'part':0,'chunk':{'rows':[{'article':'A','price':20,'cost':10,'sales':1}]}})
+        E._app_catalog_state(self.c,'commit',{'token':token})
+        revision=self.c.execute('SELECT revision FROM app_catalog_head').fetchone()[0]
+        self.c.execute('INSERT OR REPLACE INTO app_catalog_normalized VALUES(1,?)',(revision,));self.c.commit()
+        srv=ThreadingHTTPServer(('127.0.0.1',0),E.Handler);thread=threading.Thread(target=srv.serve_forever,daemon=True);thread.start()
+        def post(path,body):
+            req=urllib.request.Request(f'http://127.0.0.1:{srv.server_port}{path}',data=json.dumps(body).encode(),headers={'X-UC-Token':'audit-token','Content-Type':'application/json'})
+            try:
+                with urllib.request.urlopen(req,timeout=10) as r:return r.status,json.loads(r.read())
+            except urllib.error.HTTPError as e:return e.code,json.loads(e.read())
+        with patch.object(E,'get_token',return_value='audit-token'):
+            try:
+                status,_=post('/catalog/recalc',{'settings':{},'app_revision':'stale'})
+                self.assertEqual(status,409)
+                status,_=post('/catalog/recalc',{'settings':{},'app_revision':revision})
+                self.assertEqual(status,200)
+                self.c.execute('UPDATE app_catalog_normalized SET revision=? WHERE id=1',('newer',));self.c.commit()
+                status,payload=post('/export/ozon.csv',{'app_revision':revision})
+                self.assertEqual(status,409);self.assertIn('изменился',payload['error'])
+            finally:srv.shutdown();srv.server_close();thread.join(5)
 
     def test_ozon_reference_replacement_removes_stale_pairs(self):
         E.import_ozon_pairs(self.c,[{'category':'old','type':'old'}])

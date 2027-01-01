@@ -7,19 +7,63 @@ const assert = require('assert');
 
 const html = fs.readFileSync(__dirname + '/../index.html', 'utf8').replace(/\r\n/g, '\n');
 const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]);
-const app = scripts[scripts.length - 1];
+const app = scripts.join('\n');
 // v12.9.171: единственная строгая проверка версии. Раньше каждая проверка
 // перечисляла «или старая, или новая» строку — такая проверка проходит и на
 // необновлённой сборке, то есть ничего не гарантирует.
 const VERSION_OK = /const APP_VERSION = '12\.9\.210-sql-batched-responsive';/.test(app);
+// Empty-filter fallbacks in all marketplace exports require affirmative consent.
+assert(app.includes("if (pick0.fallback && !window.confirm('Текущий фильтр не дал строк. Выгрузить весь доступный каталог (' + fmt(pick0.rows.length) + ' SKU) вместо пустой выборки?')) return false;"), 'SQL Ozon export asks before falling back to the whole catalog');
+assert(app.includes('const validation = await this.validateNow(false);') && app.includes('ошибки и недочёты записаны в файл.'), 'SQL Ozon route runs the same client validation summary before generating file');
+assert(app.includes("runSettingsUiChange(el,'Не удалось сохранить скидку Ozon','ozonDiscountPct'") && app.includes('await UI2.saveSettings();'), 'Ozon discount persistence uses async settings rollback wrapper');
+{
+  const start=app.indexOf('const EXPORT_ROW_SELECTIONS = new WeakMap();');
+  const end=app.indexOf('function refreshExportCategoryHint()',start);
+  assert(start>=0&&end>start,'compact selection view implementation exists');
+  const context={Uint32Array,WeakMap,Proxy,Reflect,Array,Set,exportCategoryNames:()=>new Set(['brakes']),ChzTnved:{isFiltered:()=>false}};
+  vm.createContext(context);vm.runInContext(app.slice(start,end),context);
+  const source=[{article:'A',category:'Brakes'},{article:'B',category:'Engine'},{article:'C',category:' BRAKES '}];
+  context.source=source;
+  vm.runInContext('this.view=filterExportCategories(source,p=>p.article!=="C");',context);
+  assert.equal(context.view.length,1);assert.equal(context.view[0],source[0]);
+  assert(Array.isArray(context.view),'selection view retains array API contracts');
+  assert.deepEqual(Array.from(context.view.map(p=>p.article)),['A']);
+  assert.equal(context.view.filter(p=>p.article==='none').length,0);
+  context.largeSource=Array.from({length:124236},(_,n)=>({article:String(n),category:'Brakes'}));
+  vm.runInContext('this.largeView=filterExportCategories(largeSource,p=>Number(p.article)%3===0);this.largeIndexBytes=EXPORT_ROW_SELECTIONS.get(largeView).indices.byteLength;',context);
+  assert.equal(context.largeView.length,41412,'large selection keeps exact row count');
+  assert.equal(context.largeIndexBytes,41412*4,'selection storage is four bytes per selected row, not an object-reference array');
+}
+{
+  const start=app.indexOf('  async run() {',app.indexOf('const OzonExport = {'));
+  const end=app.indexOf('  async _runImpl(',start);
+  assert(start>=0&&end>start,'Ozon run method is extractable for behavioral regression');
+  const context={Import:{cancelPick(){}},PyEngine:{processingMode:()=> 'sql',processingAvailable:async()=>true,exportOzon:async()=>{context.exported=true;}},
+    Toast:{warn(){}},window:{confirm:()=>false},fmt:String,console};
+  vm.createContext(context);
+  vm.runInContext('this.ozon={'+app.slice(start,end)+'};',context);
+  context.ozon.getOptions=()=>({scope:'filter',split:'one',fmt:'csv'});
+  context.ozon.resolveRows=()=>({rows:[{article:'A',brand:'B'}],fallback:true,stats:{}});
+  context.ozon.emptyReason=()=>'';
+  (async()=>{
+    assert.equal(await context.ozon.run(),false,'rejecting the full-catalog confirmation aborts SQL Ozon export');
+    assert.equal(context.exported,undefined,'SQL export must not run after confirmation is rejected');
+    context.window.confirm=()=>true;
+    context.ozon.validateNow=async()=>({withErrors:0});
+    assert.equal(await context.ozon.run(),true,'affirmative confirmation continues the SQL Ozon export');
+    assert.equal(context.exported,true);
+  })().catch(e=>{console.error(e);process.exitCode=1;});
+}
+assert(app.includes("if (!window.confirm('Текущий фильтр не дал строк. Выгрузить весь доступный каталог (' + fmt(rows.length) + ' SKU) вместо пустой выборки?')) return false;"), 'browser Ozon export asks before falling back to the whole catalog');
+assert(app.includes("if (!window.confirm('Текущий фильтр не дал строк. Открыть калькулятор для всего доступного каталога (' + fmt(rows.length) + ' SKU)?')) return;"), 'Ozon calculator asks before falling back to the whole catalog');
 /* v12.9.201: аудит расчётов комиссии Ozon с 01.12.2026.
    Каждый тест закрывает конкретный дефект, найденный аудитом, и падает
    на прежней сборке. */
 {
   // 1. Excel-шаблон комиссии: 1% считается от ПРОИЗВЕДЕНИЯ, иначе нижняя
   //    граница завышалась в 100 раз (ПЦТ 4000, ставка 52 %, цена 1600 → 2080 вместо 20,80).
-  const tpl = app.match(/(PCT|limitPrice)[^`]{0,80}\*0\.01|\/100\*0\.01/);
-  assert(tpl, 'Excel-шаблон комиссии: нижняя граница 1 % без *0.01');
+  const tpl = app.match(/limitPrice\}\$\{R\}\*\(\$\{r\.commPct\}\$\{R\}-\$\{r\.feeModPct\}\$\{R\}\)\/100\*0\.01/);
+  assert(tpl, 'Excel-шаблон комиссии: ПЦТ и минимальный множитель 0,01 присутствуют в формуле');
 }
 {
   // 2. Сбор до СЦ — от веса отправления, не от объёмного веса.
@@ -100,8 +144,8 @@ assert(band >= 500 && band <= 600, 'интервальная прибыль до
 assert.strictEqual(solveEcoInteger(100, () => -5), 10000000, 'нет прибыли — CAP');
 
 // статические гарантии аудита
-assert(app.includes('autoStdDims: false'), 'стандартные ОВХ по умолчанию выключены');
-assert(app.includes('stdDimsDefaultOffV2'), 'миграция выключения стандартных ОВХ');
+assert(app.includes('autoStdDims: true'), 'актуальное значение автоприменения стандартных ОВХ');
+assert(app.includes('stdDimsAutoEnrichV3'), 'миграция включения стандартных ОВХ v3');
 assert(app.includes('запись стандартных ОВХ в каталог запрещена'), 'StdDims.fill не пишет в каталог');
 assert(app.includes('function exportDimsFor'), 'стандартные ОВХ применяются при выгрузке');
 // v12.9.68: стандартные ОВХ и автоподстановка — жёлтая заливка, не красный шрифт
@@ -901,7 +945,7 @@ assert(app.includes("'/report/dashboard'") && app.includes('async dashboard()'),
 assert(app.includes('btnPyDashboard'), 'кнопка сводки каталога');
 
 // v12.9.108: экспорт каталога на движке
-assert(app.includes("'/export/catalog.xlsx'") && app.includes('async exportCatalog()'), 'экспорт каталога на движке');
+assert((app.includes("'/export/catalog.xlsx'")||app.includes("'/export/catalog.xlsx?app_revision='")) && app.includes('async exportCatalog()'), 'экспорт каталога на движке');
 assert(app.includes('btnPyExport') && app.includes('_syncCatalog'), 'кнопка экспорта и общий синк каталога');
 
 // v12.9.109: параллельный пересчёт на движке
@@ -930,11 +974,11 @@ assert(app.includes("'/snapshots/diff?from='") && app.includes('async snapshotDi
 assert(app.includes('btnPySnapshotDiff'), 'кнопка сравнения снапшотов');
 
 // v12.9.115: выгрузка OZON на движке (этап 1)
-assert(app.includes("'/export/ozon.' + ext") && app.includes('async exportOzon(format, articlesOverride)'), 'выгрузка OZON на движке');
+assert(app.includes("'/export/ozon.' + ext") && app.includes('async exportOzon(format, articlesOverride, optionsOverride)'), 'выгрузка OZON на движке передаёт параметры экспорта');
 assert(app.includes('btnPyOzon') && app.includes("ozon_type: p.ozon_type || ''"), 'кнопка OZON и синк полей карточки');
 
 // v12.9.116: OZON этап 2 — скоуп выделенных
-assert(app.includes('selArticles') && app.includes('articles: selArticles, discount_pct: discount'), 'выгрузка OZON по выделенным через движок');
+assert(app.includes('selArticles') && app.includes('articles:selArticles,app_revision:syncState.app_revision,rate_context:rateContext,rate_acceptance:rateAcceptance,discount_pct:discount') && app.includes("price_mode:options.priceMode||'cost'"), 'выгрузка OZON отправляет scope и параметры через движок');
 
 // v12.9.117: OZON этап 3 — пары справочника в движок
 assert(app.includes("'/ozon/pairs/import'") && app.includes('OzonReference.entries()'), 'пары категория-тип уходят в движок перед выгрузкой');
@@ -1095,4 +1139,18 @@ assert(app.includes('if (sqlEnrichment) await PyEngine.quarantineDimensions(S.ro
   const signature=check(['article','brand','oe_numbers','cost',null],'article+brand').signature;
   assert.equal(signature(['A','B','OE1','12','x']),signature(['A','B','OE2','12','y']));
   assert.notEqual(signature(['A','B','OE1','12','x']),signature(['A','B','OE1','13','x']));
+}
+{
+  const start=app.indexOf('async function runSettingsUiChange('),end=app.indexOf('\n\n/* v12.9.202',start);
+  assert(start>=0&&end>start,'обнаружен общий rollback wrapper для async настроек');
+  const context={S:{settings:{proxy:true,autosave:false}},UI2:{saveSettings:async()=>{throw new Error('storage unavailable');}},Toast:{err:(title,msg)=>{context.error={title,msg};}},};
+  context.control={value:'',checked:false,classList:{on:true,toggle(_name,value){this.on=value;}}};
+  vm.createContext(context);vm.runInContext(app.slice(start,end),context);
+  (async()=>{
+    const result=await context.runSettingsUiChange(context.control,'proxy save failed','proxy',async()=>{context.S.settings.proxy=false;context.control.classList.on=false;throw new Error('disk error');},async()=>{context.recovered=true;});
+    assert.equal(result,false);assert.equal(context.S.settings.proxy,true);assert.equal(context.control.classList.on,true);assert.equal(context.recovered,true);assert.match(context.error.msg,/disk error/);
+    context.S.settings.enrichCols={name:true};
+    await context.runSettingsUiChange(null,'column save failed','enrichCols',async()=>{context.S.settings.enrichCols.name=false;throw new Error('quota');});
+    assert.equal(context.S.settings.enrichCols.name,true,'nested settings are restored by value, not shared reference');
+  })().catch(e=>{console.error(e);process.exitCode=1;});
 }

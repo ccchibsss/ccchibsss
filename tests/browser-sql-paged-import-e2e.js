@@ -17,27 +17,27 @@ const {chromium:pw}=require('playwright-core'),chromiumModule=require('@sparticu
    const n=1200,wide='Длинное название '.repeat(30);S.settings.autoStdDims=false;S.settings.autoOeAnomalyOnImport=false;S.settings.enrichRelatedOnImport=false;
    async function apply(name,fields,rows,customName='UserFlag'){
     const heads=fields.map(f=>f||customName);
-    await Import.read(new File([[heads,...rows].map(r=>r.map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(';')).join('\n')],name,{type:'text/csv'}));
+    try{await Import.read(new File([[heads,...rows].map(r=>r.map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(';')).join('\n')],name,{type:'text/csv'}));}catch(e){throw Error('parse '+name+': '+e.message);}
     if(!S.pending.body._sqlSource||Array.isArray(S.pending.body)||S.pending.body.slice(0,999999).length>200||S.pending.body.length!==rows.length||S.pending.sourceId)throw Error('SQL file materialized');
     S.pending.map=fields.map((field,i)=>({src:heads[i],field:field||'',target:heads[i],enabled:true,type:field==='cost'?'num':'text'}));
     Import.normalize();Import.render();document.querySelector('#impKey').value='article+brand';document.querySelector('#impEnrichRelated').checked=false;await Import.apply();
     if(S._cacheWriteError||S._bootError)throw Error('SQL persistence failed '+String(S._cacheWriteError||S._bootError));
    }
    await apply('price.csv',['article','brand','cost','name','oe_numbers','barcode',null],Array.from({length:n},(_,i)=>['A'+i,'B','12.5',wide+i,'PRE'+i,'00000'+i,'user'+i]));
-   if(HVC.parts.size||!S._econPending)throw Error('first price enriched/economics computed');
+   if(HVC.parts.size||!S._econPending||S.rows.length!==1000)throw Error('first price should remain pending and expose one SQL page');
    const rows=Array.from({length:5000},(_,j)=>{const i=j%n;return ['A'+i,'B','SQL '+i,'OE'+i];});rows.push(['A0','B','CONFLICT','BAD']);
    await apply('enrichment.csv',['article','brand','name','oe_numbers'],rows);
-   const persisted=await PyEngine.readSqlCatalog();if(persisted.rows.length!==n||S.rows.length!==n)throw Error('catalog size');
+   const persisted=await PyEngine.readSqlCatalog();if(persisted.rows.length!==n||S.rows.length!==1000)throw Error('catalog size; SQL should persist all rows while showing one page');
    for(const list of [S.rows,persisted.rows])for(const row of list){
     const i=Number(row.article.slice(1)),oe=codeList(row.oe_numbers).sort();
-    if(row.cost!==12.5||row.barcode!=='00000'+i||!Object.values(row.custom||{}).includes('user'+i)||row.name!==(i===0?wide+i:'SQL '+i)||JSON.stringify(oe)!==JSON.stringify((i===0?['PRE0']:['PRE'+i,'OE'+i]).sort()))throw Error('field/conflict mismatch '+i);
+    if(row.cost!==12.5||row.barcode!=='00000'+i||!Object.values(row.custom||{}).includes('user'+i)||row.name!==(i===0?wide+i:'SQL '+i)||JSON.stringify(oe)!==JSON.stringify((i===0?['PRE0']:['PRE'+i,'OE'+i]).sort()))throw Error('field/conflict mismatch '+i+' '+JSON.stringify({cost:row.cost,barcode:row.barcode,custom:row.custom,name:row.name,oe,row:row.article}));
    }
    await apply('oe-only.csv',['oe_numbers',null],[['PRE1','red'],['PRE2; PRE3','ambiguous'],['UNKNOWN','unmatched'],['PRE4','green']],'Color');
    await apply('sku-column.csv',['article','brand',null],[['A5','B','cotton']],'Material');
    await apply('oe-supplier.csv',['article','brand','oe_numbers',null],[['OTHER','OTHERBRAND','PRE6','steel']],'Material');
    const enriched=await PyEngine.readSqlCatalog();
    for(const list of [S.rows,enriched.rows]){
-    if(list.length!==n)throw Error('enrichment created SKU');
+    if(list.length!==(list===S.rows?1000:n))throw Error('enrichment changed SQL catalog row count unexpectedly');
     const row=i=>list.find(p=>p.article==='A'+i&&p.brand==='B');
     if(row(1).custom.Color!=='red'||row(4).custom.Color!=='green'||row(2).custom.Color||row(3).custom.Color||row(5).custom.Material!=='cotton'||row(6).custom.Material!=='steel')throw Error('new columns did not follow SKU/OE key');
     if(!Object.values(row(6).custom).includes('user6'))throw Error('existing custom value lost');

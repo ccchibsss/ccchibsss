@@ -195,6 +195,23 @@ class TestEnrichFull(unittest.TestCase):
         self.assertEqual(row[4], 10)                   # габариты цельным комплектом пары
         self.assertEqual(row[5], 0.3)
         self.assertEqual(res['conflicts']['category'], 1)
+    def test_hvc_import_scope_targets_source_sku_without_related_scope(self):
+        E.import_rows(self.conn,[
+            {'article':'P1','brand':'B','price':100,'cost':50,'oe_numbers':'OE1'},
+            {'article':'P2','brand':'B','price':100,'cost':50,'oe_numbers':'OE1'}], 'test')
+        E.import_donors(self.conn,[{'article':'P1','brand':'B','name':'Updated P1','oe_numbers':'OE1'}],'feed.csv')
+        E.import_donors(self.conn,[{'article':'P2','brand':'B','name':'Unrelated P2','oe_numbers':'OE1'}],'old.csv')
+        E.enrich_full(self.conn,target_source='feed.csv')
+        self.assertEqual(self._prod('P1')[0],'Updated P1')
+        self.assertEqual(self._prod('P2')[0],'')
+    def test_hvc_related_enrichment_matches_bounded_level_two_oe_graph(self):
+        E.import_rows(self.conn,[
+            {'article':'A','brand':'X','price':10,'cost':5,'oe_numbers':'OE1'},
+            {'article':'B','brand':'Y','price':10,'cost':5,'oe_numbers':'OE1; OE2'},
+            {'article':'C','brand':'Z','price':10,'cost':5,'oe_numbers':'OE2'}], 'test')
+        E.import_donors(self.conn,[{'article':'C','brand':'Z','name':'Level two donor','oe_numbers':'OE2'}],'hvc')
+        E.enrich_full(self.conn,enrich_mode='oe',oe_depth=2)
+        self.assertEqual(self._prod('A')[0],'Level two donor')
     def test_oe_category_only_in_oe_mode_and_unanimous(self):
         E.import_rows(self.conn, [
             {'article': 'F200', 'brand': 'MANN', 'price': 800, 'cost': 400, 'oe_numbers': 'OE9'},
@@ -304,10 +321,10 @@ class TestOzonExport(unittest.TestCase):
     def test_ozon_row_rules(self):
         p = {'article': 'F100', 'brand': 'BOSCH', 'name': 'Фильтр', 'price': 1000.4, 'cost': 500,
              'weight': 0.3, 'length': 6, 'width': 10, 'height': 8, 'tnved': '8421230000',
-             'barcode': '4600000000001', 'image_url': 'http://x/1.jpg', 'ozon_type': 'Фильтр масляный',
+             'barcode': '4600000000001', 'image_url': 'http://x/1.jpg', 'ozon_type': 'Фильтр масляный', 'ozon_category':'Автофильтры',
              'oe_numbers': 'OE1, OE2', 'multiplicity': 2}
         r = E.ozon_row(p, 1)
-        self.assertEqual(len(r), 46)
+        self.assertEqual(len(r), 48)
         self.assertEqual(r[3], 1000)          # цена округлена
         self.assertEqual(r[4], '')            # зачёркнутая не выдумывается
         self.assertEqual(r[12], 300)          # вес кг -> г
@@ -317,10 +334,192 @@ class TestOzonExport(unittest.TestCase):
         self.assertEqual(r[33], 'OE1; OE2')   # OEM через '; '
         self.assertEqual(r[30], 'Фильтр. Артикул детали: F100. Производитель: BOSCH.')
         self.assertEqual(r[44], '')           # ошибок нет
+
+    def test_ozon_source_attributes_match_browser_containers(self):
+        p={'article':'SRC-1','name':'Part','brand':'B','price':10,'ozon_type':'Тип',
+           'custom':{'ТН ВЭД код ЕАЭС':'1234567890','Гарантийный срок':'12 месяцев'},
+           'attributes':{'Страна-изготовитель':'Россия'}}
+        row=E.ozon_row(p,1)
+        self.assertEqual(row[11],'1234567890')
+        self.assertEqual(row[40],'12 месяцев')
+        self.assertEqual(row[41],'Россия')
+
+    def test_browser_sql_ozon_row_differential(self):
+        import json,subprocess,pathlib
+        browser_rows=[
+            {'article':'X','brand':'B','name':'N','cost':100.5,'price':120,'weight':0.0005,'length':0.05,'width':0.05,'height':0.15,
+             'tnved':'1234567890','barcode':'12345678','image_url':'https://a/x.jpg','ozon_type':'Type','ozon_category':'Cat','markRequired':True,'net_weight':0.0005},
+            {'article':'A-2','brand':'Марка Ё','name':'Масло','cost':200.25,'price':240,'weight':1.2,'length':12.34,'width':8.5,'height':5.1,
+             'tnved':'8708309109','barcode':'4601234567890','image_url':'https://cdn/a.png','extra_photos':'https://cdn/b.png','photo_article':'PIC',
+             'ozon_type':'Фильтр','ozon_category':'Авто','markRequired':False,'multiplicity':2,'net_weight':0.875,
+             'oe_numbers':'OE1, OE2','cross_numbers':'X1; X2','originalArticle':'OEM-A','group_articles':'MODEL-A','package_contents':'Комплект'},
+            {'article':'C3','brand':'Brand','name':'Part','cost':10.5,'price':11,'weight':0.25,'length':10,'width':20,'height':30,
+             'tnved':'1234567890','barcode':'','image_url':'','ozon_type':'Товар','ozon_category':'Кат','markRequired':None,'oldPrice':15,
+             'material':'Сталь','country':'Россия','warranty':'1 год','description':'Описание'},
+            {'article':'','brand':'','name':'','cost':0,'price':0,'weight':0,'length':0,'width':0,'height':0,
+             'tnved':'bad','barcode':'bad-code','image_url':'not-url','ozon_type':'','ozon_category':'','markRequired':None},
+            {'product':{'article':'D4','brand':'B','name':'Brake pad','cost':100,'price':200,'old_price':250,
+             'weight':0.8,'length':10,'width':8,'height':3,'tnved':'1234567890','barcode':'4601234567890',
+             'image_url':'https://cdn/item.webp','ozon_type':'Колодки','ozon_category':'Автозапчасти','markRequired':False},
+             'opts':{'priceMode':'cost','discountPct':10,'vat':'20%','fastReviews':True,'installment':'Да','vehicleType':'Грузовые автомобили'}},
+            {'product':{'article':'EC-5','brand':'B','name':'Valve','cost':200,'price':300,'sales':2,'ozon_target':555.5,
+             'weight':1,'length':20,'width':10,'height':5,'tnved':'1234567890','barcode':'1234567890123',
+             'image_url':'https://cdn/v.jpg','ozon_type':'Valve','ozon_category':'Auto','markRequired':True},
+             'opts':{'priceMode':'ozon_calc'}},
+            {'product':{'article':'EC-6','brand':'B','name':'Broken calc','cost':200,'price':300,'sales':2,
+             'weight':1,'length':20,'width':10,'height':5,'tnved':'1234567890','barcode':'1234567890123',
+             'image_url':'https://cdn/v.jpg','ozon_type':'Valve','ozon_category':'Auto','markRequired':True},
+             'opts':{'priceMode':'ozon_calc'}},
+            {'product':{'article':'REF-7','brand':'B','name':'Filter','cost':50,'price':70,'weight':0.2,'length':9,'width':7,'height':4,
+             'tnved':'1234567890','barcode':'12345678','image_url':'https://cdn/ref.jpg','ozon_type':'Фильтр','ozon_category':'Автофильтры',
+             'ozon_type_src':'manual','ozon_description_category_id':'10','ozon_type_id':'20','markRequired':True},
+             'reference':{'schema':'ozon-description-tree-v1','revision':'r1','items':[{'cat':'Автофильтры','type':'Фильтр','catId':'10','typeId':'20','path':['Автофильтры','Фильтр']}],
+             'allItems':[{'cat':'Автофильтры','type':'Фильтр','catId':'10','typeId':'20','path':['Автофильтры','Фильтр'],'status':'active','vehicle':True}]},
+             'opts':{'priceMode':'cost'}},
+            {'product':{'article':'RATE-8','brand':'B','name':'Pulley','cost':50,'price':70,'weight':0.2,'length':9,'width':7,'height':4,
+             'tnved':'1234567890','barcode':'12345678','image_url':'https://cdn/rate.jpg','ozon_type':'Пулей','ozon_category':'Авто',
+             'markRequired':True,'_rateAccepted':False},'opts':{'priceMode':'cost'}},
+            {'product':{'article':'KW-9','brand':'B','name':'Bearing','cost':80,'price':90,'weight':0.3,'length':10,'width':8,'height':5,
+             'tnved':'1234567890','barcode':'12345678','image_url':'https://cdn/kw.jpg','ozon_type':'Подшипник','ozon_category':'Авто',
+             'ozon_type_src':'keyword','ozon_type_basis':'category_dictionary','markRequired':True},'opts':{'priceMode':'cost'}},
+            {'product':{'article':'STD-10','brand':'B','name':'Двигатель в сборе без навесного оборудования','cost':100,'price':100,
+             'ozon_type':'Двигатель в сборе без навесного оборудования','ozon_category':'Двигатель и комплектующие','markRequired':True},'opts':{'priceMode':'cost'}},
+            {'product':{'article':'REF-12','brand':'B','name':'Disabled pair','cost':80,'price':90,'weight':0.3,'length':10,'width':8,'height':5,
+             'tnved':'1234567890','barcode':'12345678','image_url':'https://cdn/ref.jpg','ozon_type':'Тип','ozon_category':'Категория',
+             'ozon_description_category_id':'1','ozon_type_id':'2','markRequired':True},
+             'reference':{'schema':'ozon-description-tree-v1','revision':'r2','items':[{'cat':'Категория','type':'Тип','catId':'1','typeId':'2','path':['Категория','Тип']}],
+             'allItems':[{'cat':'Категория','type':'Тип','catId':'1','typeId':'2','path':['Категория','Тип'],'status':'disabled','vehicle':True}]},
+             'opts':{'priceMode':'cost'}},
+            {'product':{'article':'STD-14','brand':'B','name':'Previously standardized','cost':100,'price':100,
+             'weight':1,'length':20,'width':10,'height':5,'ozon_type':'Type','ozon_category':'Cat',
+             '_stdDimsApplied':{'fields':['weight','length'],'estimated':True,'referenceId':'REF-1','source':'vendor baseline'}},
+             'opts':{'priceMode':'cost'}},
+            {'product':{'originalArticle':'ORIG-16','brand':'B','name':'Fallback article','cost':50,'price':60,'priceOld':80,'weight':0.2,'length':9,'width':7,'height':4,
+             'tnved':'1234567890','ean':'12345678','photo':'https://cdn/orig.jpg','sku':'S16','photos':'https://cdn/extra.jpg','oe_list':'OE-A, OE-B','annotation':'Alias annotation','ozon_type':'Тип','ozon_category':'Кат','markRequired':True},
+             'opts':{'priceMode':'cost'}},
+            {'product':{'article':'OLD-18','brand':'B','name':'Nullish old price','cost':50,'price':60,'old_price':0,'oldPrice':80,
+             'weight':0.2,'length':9,'width':7,'height':4,'tnved':'1234567890','barcode':'12345678',
+             'image_url':'https://cdn/old.jpg','ozon_type':'Тип','ozon_category':'Кат','markRequired':True},'opts':{'priceMode':'cost'}},
+            {'product':{'article':'DB-17','name':'Default brand row','cost':50,'price':60,'weight':0.2,'length':9,'width':7,'height':4,
+             'tnved':'1234567890','barcode':'12345678','ozon_type':'Тип','ozon_category':'Кат','markRequired':True},
+             'opts':{'priceMode':'cost','defaultBrand':'Default Brand'}},
+            {'product':{'article':'CLS-15','brand':'B','name':'Filter','cost':80,'price':90,'weight':0.3,'length':10,'width':8,'height':5,
+             'tnved':'1234567890','barcode':'12345678','image_url':'https://cdn/class.jpg','ozon_type':'Фильтр','ozon_category':'Автофильтры',
+             'ozon_type_src':'keyword','ozon_type_basis':'category_dictionary','ozon_description_category_id':'10','ozon_type_id':'20','markRequired':True},
+             'classifierFresh':True,'reference':{'schema':'ozon-description-tree-v1','revision':'r3',
+             'items':[{'cat':'Автофильтры','type':'Фильтр','catId':'10','typeId':'20','path':['Автофильтры','Фильтр']}],
+             'allItems':[{'cat':'Автофильтры','type':'Фильтр','catId':'10','typeId':'20','path':['Автофильтры','Фильтр'],'status':'active','vehicle':True}]},
+             'opts':{'priceMode':'cost'}},
+]
+        import datetime
+        verified=datetime.datetime.now(datetime.timezone.utc).isoformat()
+        browser_rows.append({'product':{'article':'CALC-11','brand':'B','name':'Ready calc','cost':200,'price':300,'sales':2,'ozon_target':2090,
+            'ozon_logistics':300,'ozon_commission':52,'_ozonCommissionUnverified':False,'_ozonCommissionVerifiedScheme':'FBS',
+            '_ozonCommissionSignature':'[\"FBS\",52,\"Auto\",\"Valve\",300]','_ozonCommissionVerifiedAt':verified,
+            'weight':1,'length':20,'width':10,'height':5,'tnved':'1234567890','barcode':'1234567890123',
+            'image_url':'https://cdn/v.jpg','ozon_type':'Valve','ozon_category':'Auto','markRequired':True},
+            'settings':{'activeFulfillment':'FBS','ozonLogisticsManual':300,'ozonCommissionPct':52,'ozonRateConfirmed':'1','ozonRateVerifiedScheme':'FBS','ozonRateVerifiedAt':verified},
+            'opts':{'priceMode':'ozon_calc'}})
+        stale=(datetime.datetime.now(datetime.timezone.utc)-datetime.timedelta(days=60)).isoformat()
+        browser_rows.append({'product':{'article':'CALC-13','brand':'B','name':'Stale calc','cost':200,'price':300,'sales':2,'ozon_target':555.5,
+            'weight':1,'length':20,'width':10,'height':5,'tnved':'1234567890','barcode':'1234567890123',
+            'image_url':'https://cdn/v.jpg','ozon_type':'Valve','ozon_category':'Auto','markRequired':True},
+            'settings':{'activeFulfillment':'FBS','ozonLogisticsManual':300,'ozonCommissionPct':14,'ozonRateConfirmed':'1','ozonRateVerifiedScheme':'FBS','ozonRateVerifiedAt':stale},
+            'opts':{'priceMode':'ozon_calc'}})
+        browser_rows.append({'product':{'article':'CALC-19','brand':'B','name':'Unconfirmed rate','cost':220,'price':330,'sales':3,'ozon_target':777,
+            'ozon_logistics':250,'ozon_commission':18,'weight':1.2,'length':21,'width':11,'height':6,
+            'tnved':'1234567890','barcode':'1234567890123','image_url':'https://cdn/v.jpg','ozon_type':'Valve','ozon_category':'Auto','markRequired':True},
+            'settings':{'activeFulfillment':'FBS','ozonLogisticsManual':250,'ozonCommissionPct':18},'opts':{'priceMode':'ozon_calc'}})
+        browser_rows.append({'product':{'article':'CALC-20','brand':'B','name':'Invalid return input','cost':220,'price':330,'sales':3,'no_buy_pct':100,'ozon_target':777,
+            'ozon_logistics':250,'ozon_commission':18,'weight':1.2,'length':21,'width':11,'height':6,
+            'tnved':'1234567890','barcode':'1234567890123','image_url':'https://cdn/v.jpg','ozon_type':'Valve','ozon_category':'Auto','markRequired':True},
+            'settings':{'activeFulfillment':'FBS','ozonLogisticsManual':250,'ozonCommissionPct':18,'ozonRateConfirmed':'1','ozonRateVerifiedScheme':'FBS','ozonRateVerifiedAt':verified},'opts':{'priceMode':'ozon_calc'}})
+        ref=pathlib.Path(__file__).resolve().parents[2]/'tests/ozon-row-browser-reference.js'
+        proc=subprocess.run(['node',str(ref)],input=json.dumps(browser_rows,ensure_ascii=False),text=True,capture_output=True,check=True)
+        browser_payload=json.loads(proc.stdout);browser=browser_payload['rows'];hints=browser_payload['hints']
+        self.assertEqual(len(browser),len(browser_rows))
+        by_article={str((c.get('product',c) if isinstance(c,dict) else c).get('article','')):(c,h)
+                    for c,h in zip(browser_rows,hints)}
+        calc_case,calc_hint=by_article['CALC-11']
+        self.assertFalse(calc_hint['economics']['inputUnavailable'])
+        self.assertFalse(calc_hint['economics']['tariffIncomplete'])
+        self.assertTrue(calc_hint['economics']['commissionRateConfirmed'])
+        self.assertAlmostEqual(float(calc_hint['economics']['tgtPrice']),float(calc_case['product']['ozon_target']),places=2)
+        stale_case,stale_hint=by_article['CALC-13']
+        self.assertFalse(stale_hint['accepted'])
+        self.assertEqual(next(r for c,r in zip(browser_rows,browser) if (c.get('product',c)).get('article')=='CALC-13')[3],'')
+        for i,(case,expected) in enumerate(zip(browser_rows,browser)):
+            bp=case.get('product',case) if isinstance(case,dict) else case
+            opts=case.get('opts',{'priceMode':'cost'}) if isinstance(case,dict) else {'priceMode':'cost'}
+            p=dict(bp)
+            if 'markRequired' in p:p['mark_required']='Да' if p['markRequired'] is True else ('Нет' if p['markRequired'] is False else '')
+            p['old_price']=p.get('old_price') if p.get('old_price') is not None else p.get('oldPrice',p.get('priceOld',p.get('listPrice',0)))
+            p['original_article']=p.get('originalArticle',p.get('article',''))
+            p['image_url']=p.get('image_url','')
+            actual=E.ozon_row_meta(p,i+1,price_mode=opts.get('priceMode','cost'),discount_pct=opts.get('discountPct',0),
+                vat=opts.get('vat','Не облагается'),fast_reviews=opts.get('fastReviews') is True,
+                installment=opts.get('installment',''),vehicle_type=opts.get('vehicleType','Легковые автомобили'),
+                reference_snapshot=case.get('reference') if isinstance(case,dict) else None,
+                reference_scope=case.get('scope','auto') if isinstance(case,dict) else 'auto',
+                rate_accepted=hints[i],default_brand=opts.get('defaultBrand',''))[0]
+            actual_text=[str(v) if isinstance(v,(int,float)) else v for v in actual]
+            self.assertEqual(actual_text[:44],expected[:44],f'browser/SQL Ozon base mapping mismatch on fixture {i}')
+            self.assertEqual(sorted(filter(None,actual_text[44].split('; '))),sorted(filter(None,expected[44].split('; '))),f'browser/SQL Ozon errors mismatch on fixture {i}')
+            self.assertEqual(sorted(filter(None,actual_text[45].split('; '))),sorted(filter(None,expected[45].split('; '))),f'browser/SQL Ozon notes mismatch on fixture {i}')
+            self.assertEqual(actual_text[46:],expected[46:],f'browser/SQL Ozon reference columns mismatch on fixture {i}')
+
+    def test_ozon_rounding_matches_javascript_math_round(self):
+        row=E.ozon_row_meta({'article':'ROUND','brand':'B','name':'N','price':100.5,'cost':100.5,
+            'weight':0.0005,'length':0.05,'width':0.05,'height':0.15,'net_weight':0.0005},1,price_mode='cost')[0]
+        self.assertEqual(row[3],101)
+        self.assertEqual(row[12],1)
+        self.assertEqual(sorted([row[13],row[14],row[15]],reverse=True),[2,1,1])
+        self.assertEqual(row[25],0.5)
+
+    def test_ozon_rate_review_is_recomputed_in_engine(self):
+        import datetime,json
+        now=datetime.datetime.now(datetime.timezone.utc).isoformat()
+        p={'ozon_commission':14,'ozon_category':'Cat','ozon_type':'Type','price':100}
+        sig=json.dumps(['FBS',14,'Cat','Type',100],ensure_ascii=False,separators=(',',':'))
+        own={'own_rate':True,'commission':14,'review_unverified':False,'reviewed_scheme':'FBS','review_signature':sig,'reviewed_at':now}
+        ctx={'scheme':'FBS','ttl_days':30}
+        self.assertTrue(E._ozon_rate_is_accepted(p,own,ctx))
+        self.assertFalse(E._ozon_rate_is_accepted(p,{**own,'review_signature':'stale'},ctx))
+        global_ctx={**ctx,'global_pct':14,'global_confirmed':'1','global_scheme':'FBS','global_verified_at':now}
+        self.assertTrue(E._ozon_rate_is_accepted(p,{'own_rate':False},global_ctx))
+
+    def test_ozon_rate_preflight_note_is_transported(self):
+        row=E.ozon_row_meta({'article':'RATE','brand':'B','name':'N','price':10},1,rate_accepted=False)[0]
+        self.assertIn('ставка вознаграждения Ozon не подтверждена',row[45])
+        self.assertFalse(E._ozon_rate_acceptance_map([{'article':'RATE','brand':'B','accepted':False}])[("RATE","B")]['accepted'])
+        hinted=E.ozon_row_meta({'article':'RATE','brand':'B','name':'N','price':10,'ozon_category':'Авто','ozon_type':'Тип'},1,
+            rate_accepted={'accepted':True,'type_source':'keyword','type_basis':'category_dictionary','pair_status':'unverified'})[0]
+        self.assertIn('черновой',hinted[45])
+        with self.assertRaises(ValueError):E._ozon_rate_acceptance_map([{'article':'RATE','brand':'B','accepted':1}])
+
+    def test_ozon_reference_status_matches_browser_export_pair(self):
+        snapshot={'items':[{'cat':'Авто','type':'Деталь','catId':'1','typeId':'2','path':['Авто','Деталь']}],
+                  'allItems':[{'cat':'Авто','type':'Деталь','catId':'1','typeId':'2','path':['Авто','Деталь'],'status':'disabled','vehicle':True}]}
+        E.import_ozon_pairs(self.conn,[{'category':'Авто','type':'Деталь'}],replace=True,snapshot=snapshot,scope='auto')
+        p={'article':'R','brand':'B','name':'N','price':100,'ozon_category':'Авто','ozon_type':'Деталь',
+           'ozon_description_category_id':'1','ozon_type_id':'2'}
+        row=E.ozon_row_meta(p,1,reference_snapshot=snapshot)[0]
+        self.assertIn('Пара отключена в загруженном снимке',row[44])
+
+    def test_ozon_preflight_checks_template_constraints(self):
+        p={'article':'X'*51,'brand':'B','name':'N'*201,'price':10,'ozon_type':'Тип',
+           'weight':0.0001,'length':1400,'width':2,'height':1,'barcode':'bad','image_url':'not-url'}
+        row=E.ozon_row(p,1,vat='99%')
+        self.assertIn('длиннее 50 символов',row[44])
+        self.assertIn('название длиннее 200 символов',row[44])
+        self.assertIn('ставка НДС',row[44])
+        self.assertIn('предел Ozon',row[44])
+        self.assertIn('не похожа на прямой файл',row[45])
+        self.assertIn('штрихкод не 8–14 цифр',row[45])
     def test_ozon_row_no_invented_price(self):
         r = E.ozon_row({'article': 'F1', 'brand': 'B', 'name': 'X', 'price': 0}, 1, discount_pct=30)
         self.assertEqual(r[3], '')            # нет цены — пустая ячейка даже со скидкой
-        self.assertIn('не заполнена цена', r[44])
+        self.assertIn('цена не заполнена или 0', r[44])
         r2 = E.ozon_row({'article': 'F1', 'brand': 'B', 'name': 'X', 'price': 100, 'old_price': 150}, 1)
         self.assertEqual(r2[4], 150)          # явная старая цена выше цены
         r3 = E.ozon_row({'article': 'F1', 'brand': 'B', 'name': 'X', 'price': 100}, 1, discount_pct=30)
@@ -371,7 +570,7 @@ class TestOzonStage3(unittest.TestCase):
         self.assertEqual(yellow, {12, 13, 14, 15})
         self.assertEqual(row[12], 4000)                 # вес 4 кг -> 4000 г
         self.assertEqual((row[13], row[14], row[15]), (100, 100, 500))  # Ш/В/Д мм
-        self.assertIn('СТАНДАРТ', row[45])              # честная пометка «не измерено»
+        self.assertIn('СТАНДАРТ', row[47])              # отдельная browser-parity provenance колонка
         # реальные данные не перетираются стандартом
         row2, yellow2 = E.ozon_row_meta({'article': 'X', 'brand': 'B', 'name': 'Распредвал',
             'category': 'Распредвал', 'price': 100, 'weight': 5, 'length': 60, 'width': 12, 'height': 12}, 1)
@@ -385,16 +584,38 @@ class TestOzonStage3(unittest.TestCase):
         self.assertEqual(row[21], 'Колодки тормозные')  # единственный тип категории подставлен
         row2, _ = E.ozon_row_meta({'article': 'X', 'brand': 'B', 'name': 'N', 'price': 100,
             'ozon_category': 'Автотовары', 'ozon_type': 'Чужой тип'}, 1, pairs=pairs)
-        self.assertIn('справочнике Ozon', row2[44])     # невалидная пара — ошибка
+        self.assertIn('Пары нет среди доступных категорий', row2[44])  # невалидная пара — ошибка
     def test_chz_by_tnved(self):
         row, _ = E.ozon_row_meta({'article': 'X', 'brand': 'B', 'name': 'N', 'price': 100,
             'tnved': '8708309109'}, 1, chz_codes=['8708'])
-        self.assertEqual(row[23], 'Да')
+        self.assertEqual(row[23], '', 'reference TNVED watch-list must not invent a legal marking requirement')
         self.assertIn('ЧЗ по списку', row[45])
+        confirmed, _ = E.ozon_row_meta({'article': 'X', 'brand': 'B', 'name': 'N', 'price': 100,
+            'tnved': '8708309109', 'mark_required': 'Да'}, 1, chz_codes=['8708'])
+        self.assertEqual(confirmed[23], 'Да', 'explicit product data remains authoritative')
+        for value, expected in ((True,'Да'),(False,'Нет'),('true','Да'),('false','Нет'),('неизвестно','')):
+            with self.subTest(mark_required=value):
+                actual,_=E.ozon_row_meta({'article':'X','brand':'B','name':'N','price':100,'markRequired':value},1)
+                self.assertEqual(actual[23],expected)
+    def test_export_options_are_respected(self):
+        p={'article':'X','brand':'B','name':'N','cost':10,'price':20,'effPrice':25,'ozon_target':30,
+           'weight':1,'length':3,'width':2,'height':1,'pack':4,'photo_article':'P1','uei_count':'шт.','wholesale_min':'5'}
+        sale,_=E.ozon_row_meta(p,1,price_mode='sale',vehicle_type='Грузовые автомобили',
+            fast_reviews=True,installment='Да',discount_pct=20)
+        self.assertEqual(sale[3],25);self.assertEqual(sale[4],30)
+        self.assertEqual((sale[6],sale[7],sale[18],sale[24],sale[27],sale[28],sale[30],sale[38]),
+            ('Да','Да','P1',4,'шт.','5','N. Артикул детали: X. Производитель: B.','Грузовые автомобили'))
+        templated,_=E.ozon_row_meta({**p,'ozon_description_override':'Rendered from HVC'},1)
+        self.assertEqual(templated[30],'Rendered from HVC')
+        calc,_=E.ozon_row_meta(p,1,price_mode='ozon_calc')
+        self.assertEqual(calc[3],30)
+        no_calc,_=E.ozon_row_meta({**p,'ozon_target':None},1,price_mode='ozon_calc')
+        self.assertEqual(no_calc[3],'');self.assertIn('Цена Ozon для целевой маржи не найдена',no_calc[44])
     def test_template_and_xlsx(self):
         tpl = E.ozon_template_rows()
         self.assertEqual(len(tpl), 4)
         self.assertEqual(len(tpl[1]), 46)
+        self.assertEqual(len(E.OZON_HEADERS),48)
         import io as _io, zipfile
         data = E.export_ozon_xlsx_bytes(self.conn)
         z = zipfile.ZipFile(_io.BytesIO(data))
@@ -525,6 +746,53 @@ class TestAuditFixes133(unittest.TestCase):
         E.TOKEN_PATH = pathlib.Path(self.tmp) / 'token.txt'; E._TOKEN_CACHE = None
         E.SECRETS_PATH = pathlib.Path(self.tmp) / 'secrets.json'
         self.conn = E.db()
+    def test_sqlite_backup_http_download_restore_requires_explicit_confirmation(self):
+        import threading,http.client
+        from http.server import ThreadingHTTPServer
+        E.import_rows(self.conn,[{'article':'BACKUP-1','brand':'B','name':'before'}],'seed')
+        srv=ThreadingHTTPServer(('127.0.0.1',0),E.Handler);threading.Thread(target=srv.serve_forever,daemon=True).start()
+        try:
+            port=srv.server_address[1]
+            def request(method,path,body=None,headers=None):
+                c=http.client.HTTPConnection('127.0.0.1',port,timeout=20)
+                c.request(method,path,body=body,headers=headers or {});r=c.getresponse();data=r.read();status=r.status;c.close();return status,data
+            status,backup=request('GET','/backup/sqlite',headers={'X-UC-Token':E.get_token()})
+            self.assertEqual(status,200);self.assertTrue(backup.startswith(b'SQLite format 3'))
+            E.import_rows(self.conn,[{'article':'BACKUP-2','brand':'B'}],'later')
+            headers={'X-UC-Token':E.get_token(),'Content-Type':'application/vnd.sqlite3','Content-Length':str(len(backup))}
+            status,data=request('POST','/backup/sqlite/restore',backup,headers)
+            self.assertEqual(status,400)
+            headers['X-UC-Confirm-Restore']='yes'
+            status,data=request('POST','/backup/sqlite/restore',backup,headers)
+            self.assertEqual(status,200,data)
+            self.assertEqual([r[0] for r in self.conn.execute('SELECT article FROM products ORDER BY article')],['BACKUP-1'])
+        finally:srv.shutdown();srv.server_close()
+
+    def test_default_xlsx_route_uses_file_backed_export(self):
+        import threading,json,http.client,zipfile,io
+        from http.server import ThreadingHTTPServer
+        E.import_rows(self.conn,[{'article':'XLSX-1','brand':'B','name':'streamed'}],'seed')
+        srv=ThreadingHTTPServer(('127.0.0.1',0),E.Handler);threading.Thread(target=srv.serve_forever,daemon=True).start()
+        try:
+            c=http.client.HTTPConnection('127.0.0.1',srv.server_address[1],timeout=20)
+            body=json.dumps({}).encode();c.request('POST','/export/catalog.xlsx',body,{'X-UC-Token':E.get_token(),'Content-Type':'application/json','Content-Length':str(len(body))})
+            response=c.getresponse();payload=response.read();self.assertEqual(response.status,200);self.assertTrue(payload.startswith(b'PK'))
+            self.assertEqual(E.rows_from_xlsx_bytes(payload)[0]['article'],'XLSX-1')
+            c.close()
+            body=json.dumps({'columns':[['article','SKU'],['price','Цена']],'column_meta':[{'key':'article','width':20,'format':'@'},{'key':'price','width':15,'format':'0.00'}],'protect':True}).encode()
+            c=http.client.HTTPConnection('127.0.0.1',srv.server_address[1],timeout=20);c.request('POST','/export/catalog.xlsx',body,{'X-UC-Token':E.get_token(),'Content-Type':'application/json','Content-Length':str(len(body))})
+            response=c.getresponse();formatted=response.read();self.assertEqual(response.status,200)
+            with zipfile.ZipFile(io.BytesIO(formatted)) as z:
+                self.assertIn('0.00',z.read('xl/styles.xml').decode());self.assertIn(b'<sheetProtection',z.read('xl/worksheets/sheet1.xml'))
+            c.close()
+            body=json.dumps({'columns':[['article','SKU'],['price','Цена']],'column_meta':[{'key':'article','width':20,'format':'@'},{'key':'price','width':15,'format':'0.00'}],'sheets':[{'name':'SKU','indices':[0]},{'name':'Price','indices':[0,1]}]}).encode()
+            c=http.client.HTTPConnection('127.0.0.1',srv.server_address[1],timeout=20);c.request('POST','/export/catalog.xlsx',body,{'X-UC-Token':E.get_token(),'Content-Type':'application/json','Content-Length':str(len(body))})
+            response=c.getresponse();multisheet=response.read();self.assertEqual(response.status,200)
+            with zipfile.ZipFile(io.BytesIO(multisheet)) as z:
+                book=z.read('xl/workbook.xml').decode();self.assertIn('name="SKU"',book);self.assertIn('name="Price"',book)
+            c.close()
+        finally:srv.shutdown();srv.server_close()
+
     def test_volume_preserved(self):  # A2
         E.import_rows(self.conn, [{'article': 'V1', 'brand': 'B', 'price': 100, 'volume': 2.5}], 't')
         self.assertEqual(self.conn.execute("SELECT volume FROM products WHERE article='V1'").fetchone()[0], 2.5)
@@ -807,6 +1075,68 @@ class TestBrowserParity146(unittest.TestCase):
           'ozon': {'fulfillment': 'FBS', 'logistics_manual': 100, 'processing': 0,
                    'last_mile': 25, 'handover_mode': 'sc', 'handover_fee': 10,
                    'units_per_shipment': 1, 'nonstd_enabled': True, 'nonstd_pct': 3, 'nonstd_cap': 280}}
+    def test_full_browser_sql_calculation_differential(self):
+        import json,pathlib,subprocess
+        base={'activeFulfillment':'FBS','ozonCommissionPct':14,'ozonAcquiringPct':1.5,
+              'ozonLastMileFixed':25,'ozonHandoverFee':10,'fbsPack':18,'fbsPackTransit':30,
+              'taxRegime':'usn_income_6','taxPct':6,'tgtMargin':20,'fbsUnred':0,
+              'ozonLogisticsManual':100,'calcStdDims':False}
+        cases=[]
+        rows=[
+            ({'article':'OZ-1','brand':'B','price':1000,'cost':500,'sales':10,'weight':2,'length':20,'width':15,'height':10,'ozon_logistics':100},'OZON',{}),
+            ({'article':'OZ-2','brand':'B','price':1800,'cost':700,'sales':7,'weight':3,'length':30,'width':20,'height':10,'ozon_logistics':180,'no_buy_pct':25,'ozon_commission':18,'ozon_nonstd':'да'},'OZON',{'ozonNonStdEnabled':'1','ozonNonStdPct':4,'ozonNonStdCapRub':250}),
+            ({'article':'WB-1','brand':'B','price':1200,'cost':600,'sales':8,'weight':2,'length':25,'width':15,'height':10,'stock':4,'category':'Автозапчасти'},'WB',{'wbCommissionPct':17,'wbAcquiringPct':1.8,'wbWarehouseCoeff':1.4,'wbBoostPct':3}),
+            ({'article':'MM-1','brand':'B','price':900,'cost':400,'sales':6,'weight':1,'length':15,'width':12,'height':8,'mm_logistics':40,'mm_commission':13},'MM',{'mmCommissionPct':13,'mmFbsLogisticsPerUnit':40,'mmAdditionalLoyaltyPct':2}),
+            ({'article':'YM-1','brand':'B','price':1500,'cost':700,'sales':9,'weight':2,'length':20,'width':15,'height':10,'ym_processing_per_unit':35},'YM',{'ymProcessingPerUnit':35,'autoPartsFallbackPct':47}),
+            ({'article':'AV-1','brand':'B','price':800,'cost':350,'sales':5,'weight':1,'length':12,'width':10,'height':5,'avito_commission':7,'avito_listing_fee':5},'AVITO',{'avitoCommissionPct':7,'avitoListingFeePerUnit':5}),
+            ({'article':'OZ-FBO','brand':'B','price':2400,'cost':900,'sales':12,'weight':5,'length':35,'width':25,'height':15,'ozon_logistics':220,'no_buy_pct':12,'promoPrice':2100},'OZON',{'activeFulfillment':'FBO','ozonStoragePerLDayManual':0.4,'ozonStorageDaysPerUnit':20,'ozonFboProcessingManual':45,'ozonNonStdEnabled':'0'}),
+            ({'article':'WB-FBO','brand':'B','price':1800,'cost':850,'sales':15,'weight':7,'length':40,'width':30,'height':20,'stock':6,'category':'Автозапчасти'},'WB',{'activeFulfillment':'FBO','wbCommissionPct':19,'wbStoragePerLDay':0.3,'wbStorageDaysPerUnit':14,'wbAcceptanceFee':5}),
+            ({'article':'MM-FBO','brand':'B','price':1100,'cost':500,'sales':11,'weight':2,'length':20,'width':15,'height':8,'mm_storage_per_unit':12},'MM',{'activeFulfillment':'FBO','mmCommissionPct':15,'mmStoragePerUnit':12,'mmAdditionalLoyaltyPct':4}),
+            ({'article':'YM-FBO','brand':'B','ym_found':0,'price':2200,'cost':1000,'sales':8,'weight':3,'length':30,'width':20,'height':12,'ym_storage_per_sale':8},'YM',{'activeFulfillment':'FBO','ymStoragePerSale':8,'autoPartsFallbackPct':47}),
+            ({'article':'AV-PRO','brand':'B','price':90,'cost':40,'sales':3,'weight':0.3,'length':8,'width':6,'height':4},'AVITO',{'avitoProMinEnabled':True,'avitoCommissionPct':0,'avitoSellerDeliveryDiscount':15}),
+            ({'article':'OZ-INVALID','brand':'B','price':1000,'cost':500,'sales':10,'weight':2,'length':20,'width':15,'height':10,'ozon_logistics':100,'no_buy_pct':100},'OZON',{}),
+            ({'article':'OZ-ANOM','brand':'B','price':1000,'cost':500,'sales':10,'weight':2,'length':20,'width':15,'height':10,'ozon_logistics':100,'dimension_context':'{\"blocked\":true}'},'OZON',{}),
+            ({'article':'OZ-MODE','brand':'B','price':1000,'cost':500,'sales':10,'weight':2,'length':20,'width':15,'height':10,'ozon_logistics':100},'OZON',{'activeFulfillment':'SELECT_MODE'}),
+            ({'article':'OZ-REALFBS','brand':'B','price':1750,'cost':760,'sales':4,'weight':3.2,'length':28,'width':19,'height':11,
+              'ozon_realfbs_delivery':145,'ozon_failed_cost':65,'ozon_commission':21,'no_buy_pct':12},'OZON',{'activeFulfillment':'REALFBS','ozonRealFbsServiceFeeRub':31,'ozonRealFbsUnitsPerShipment':2}),
+        ]
+        for row,scope,extra in rows:
+            cases.append({'row':row,'settings':{**base,**extra,'activeMarketplace':scope}})
+        # Exercise low/high prices, zero/one/many monthly sales and return-rate
+        # arithmetic for every marketplace using the same browser reference.
+        # These deterministic boundary-like values catch rounding and default
+        # handling regressions beyond the hand-selected feature fixtures above.
+        for scope in ('OZON','WB','YM','MM','AVITO'):
+            for idx,(price,cost,sales,no_buy) in enumerate(((99.99,40.01,0,0),(1000.05,500.02,1,17),(4321.99,1800.25,19,63))):
+                row={'article':f'BOUND-{scope}-{idx}','brand':'B','price':price,'cost':cost,'sales':sales,
+                    'weight':1.7,'length':19.5,'width':11.2,'height':7.3,'no_buy_pct':no_buy,
+                    'stock':3,'category':'Автозапчасти','ozon_logistics':87,'ozon_commission':16.5,
+                    'wb_commission':15.3,'mm_logistics':33,'mm_commission':14.2,
+                    'ym_found':1,'ym_processing_per_unit':27,'avito_commission':6.5,'avito_listing_fee':4.25}
+                cases.append({'row':row,'settings':{**base,'activeMarketplace':scope}})
+            unavailable_row={'article':f'UNAVAILABLE-{scope}','brand':'B','price':1000,'cost':400,'sales':5,
+                'weight':1,'length':20,'width':10,'height':5,'no_buy_pct':100,'ym_found':1}
+            cases.append({'row':unavailable_row,'settings':{**base,'activeMarketplace':scope}})
+            cases.append({'row':{**unavailable_row,'article':f'MODE-{scope}','no_buy_pct':0},
+                'settings':{**base,'activeMarketplace':scope,'activeFulfillment':'SELECT_MODE'}})
+        ref=pathlib.Path(__file__).resolve().parents[2]/'tests/economics-browser-reference.js'
+        output=subprocess.run(['node',str(ref)],input=json.dumps(cases,ensure_ascii=False),text=True,capture_output=True,check=True)
+        browser=json.loads(output.stdout)
+        self.assertEqual(len(browser),len(cases))
+        compared_scopes=set()
+        for i,(case,expected) in enumerate(zip(cases,browser)):
+            if expected['metrics']['mp'].get('inputUnavailable') or expected['metrics']['mp'].get('returnRateInvalid'):
+                actual=E.calc_row(case['row'],expected['settings'])
+                self.assertEqual((actual['profit'],actual['total'],actual['break_even'],actual['target']),(0,0,0,0),
+                    f'SQL must quarantine unavailable browser calculation fixture {i}')
+                continue
+            actual=E.calc_row(case['row'],expected['settings'])
+            for key in ('profit','total','margin','roi','break_even','target','commission','tax','returns'):
+                self.assertAlmostEqual(float(actual[key]),float(expected['metrics'][key]),delta=0.02,
+                    msg=f'browser/SQL {case["settings"]["activeMarketplace"]} {key} mismatch fixture {i}: {case["row"]}')
+            compared_scopes.add(case['settings']['activeMarketplace'])
+        self.assertEqual(compared_scopes,{'OZON','WB','YM','MM','AVITO'})
+
     def test_browser_formula_hand_calc(self):
         # price 1000, cost 500: comm 140, transfer 15, logistics 100, last_mile 25,
         # handover 10, pack 18, transit 30, no_buy 0 -> parts 838, tax 6% = 60, total 898
@@ -922,7 +1252,7 @@ class TestOzonExportParity150(unittest.TestCase):
     def test_row_fields(self):
         row, _std = E.ozon_row_meta({'article': 'A1', 'brand': 'BOSCH', 'original_article': 'ORIG-9',
             'name': 'Фильтр', 'price': 1000, 'weight': 0.5, 'length': 10, 'width': 8, 'height': 5,
-            'tnved': '8421230000', 'ozon_type': 'Фильтр масляный', 'image_url': 'https://x/y.jpg', 'description': 'д' * 7000}, 1)
+            'tnved': '8421230000', 'ozon_type': 'Фильтр масляный', 'ozon_category':'Автофильтры', 'image_url': 'https://x/y.jpg', 'description': 'д' * 7000}, 1)
         self.assertEqual(row[20], 'ORIG-9')          # Партномер — оригинальный артикул
         self.assertEqual(len(row[30]), 6000)          # Аннотация обрезана по лимиту Ozon
         self.assertEqual(row[44], '')                 # ошибок нет
@@ -1027,6 +1357,36 @@ class TestEnrichParity151(unittest.TestCase):
             changed = dict(row); changed[field] = 99
             self.assertNotEqual(E._eco_hash(row, st), E._eco_hash(changed, st))
 
+    def test_hvc_depth_two_does_not_silently_truncate_large_level_one(self):
+        E.import_rows(self.conn,[{'article':'TARGET','brand':'B','oe_numbers':'OE1'}],'catalog')
+        donors=[{'article':f'D{i}','brand':'B','oe_numbers':'OE1'} for i in range(2001)]
+        donors.extend([{'article':'BRIDGE','brand':'B','oe_numbers':'OE1 / OE2'},
+                       {'article':'LEVEL2','brand':'B','oe_numbers':'OE2','name':'second level'}])
+        E.import_donors(self.conn,donors,'hvc.csv')
+        E.enrich_full(self.conn,enrich_mode='oe',oe_depth=2)
+        self.assertEqual(self.conn.execute("SELECT name FROM products WHERE article='TARGET'").fetchone()[0],'second level')
+
+    def test_default_hvc_import_scope_matches_browser_direct_oe_analogs(self):
+        E.import_rows(self.conn,[{'article':'TARGET','brand':'B','oe_numbers':'OE1'}],'catalog')
+        E.import_donors(self.conn,[
+            {'article':'DIRECT','brand':'B','oe_numbers':'OE1 / OE2','name':'direct donor'},
+            {'article':'SECOND','brand':'B','oe_numbers':'OE2','name':'second-level only'}], 'hvc.csv')
+        E.enrich_full(self.conn,enrich_mode='oe')
+        row=self.conn.execute("SELECT name,analog_list FROM products WHERE article='TARGET'").fetchone()
+        self.assertEqual(row['name'],'direct donor')
+        self.assertEqual(row['analog_list'],'DIRECT')
+
+    def test_hvc_depth_two_matches_related_graph_once_without_recursive_expansion(self):
+        E.import_rows(self.conn, [{'article':'TARGET','brand':'B','oe_numbers':'OE1'}], 'catalog')
+        E.import_donors(self.conn, [
+            {'article':'LEVEL1','brand':'B','oe_numbers':'OE1 / OE2'},
+            {'article':'LEVEL2','brand':'B','oe_numbers':'OE2 / OE3','name':'second level'},
+            {'article':'LEVEL3','brand':'B','oe_numbers':'OE3','applicability':'must not leak'}], 'hvc.csv')
+        E.enrich_full(self.conn, enrich_mode='oe', oe_depth=2)
+        row=self.conn.execute("SELECT name,applicability FROM products WHERE article='TARGET'").fetchone()
+        self.assertEqual(row['name'],'second level')
+        self.assertFalse(row['applicability'])
+
     def test_direct_oe_does_not_cross_transitive_bridge(self):
         E.import_rows(self.conn, [{'article': 'P', 'brand': 'B', 'oe_numbers': 'OE1'}], 't')
         E.import_donors(self.conn, [
@@ -1044,6 +1404,196 @@ class TestEnrichParity151(unittest.TestCase):
         result = E.calc_row(row, {**st, 'scenario': {'ymCommissionPct': 10, 'boostPct': 5}})
         self.assertEqual(result['commission'], 100)
         self.assertLess(result['profit'], E.calc_row(row, st)['profit'])
+
+    def test_enrich_full_reads_chunked_hvc_registry_and_rejects_unsealed_reference(self):
+        E.import_rows(self.conn,[{'article':'P','brand':'B','oe_numbers':'OE-1'}, {'article':'P2','brand':'B','oe_numbers':'OE2'}],'catalog')
+        entries=[('parts',[['Q|B',{'artikul':'Q','brand':'B','name':'HVC related part'}],['R|B',{'artikul':'R','brand':'B','name':'direct part donor'}]]),
+                 ('oe',[['OE1',{'oe':'OE1','name':'HVC registry name'}]]),
+                 ('byArt',[['P|B',['OE1']],['P2|B',['OE2']]]),
+                 ('byOe',[['OE1',['Q|B']],['OE2',['R|B']]])]
+        ref=E.hvc_reference_upload(self.conn,{'action':'begin','total':7,'groupSeparator':' / '})['token']
+        part=0
+        for field,items in entries:
+            E.hvc_reference_upload(self.conn,{'action':'chunk','token':ref,'part':part,'field':field,'items':items});part+=1
+        E.hvc_reference_upload(self.conn,{'action':'commit','token':ref})
+        import json
+        self.conn.execute("INSERT OR REPLACE INTO oe_registry VALUES('OE1',?)",(json.dumps({'oe':'OE1','name':'stale registry'}),))
+        E.enrich_full(self.conn,enrich_mode='oe',hvc_reference_id=ref)
+        self.assertEqual(self.conn.execute("SELECT name FROM products WHERE article='P'").fetchone()[0],'HVC registry name')
+        self.assertEqual(self.conn.execute("SELECT name FROM products WHERE article='P2'").fetchone()[0],'direct part donor')
+        self.conn.execute("UPDATE products SET name='' WHERE article='P'")
+        empty=E.hvc_reference_upload(self.conn,{'action':'begin','total':0,'groupSeparator':' / '})['token']
+        E.hvc_reference_upload(self.conn,{'action':'commit','token':empty})
+        E.enrich_full(self.conn,enrich_mode='oe',hvc_reference_id=empty)
+        self.assertEqual(self.conn.execute("SELECT name FROM products WHERE article='P'").fetchone()[0],'')
+        unsafe=E.hvc_reference_upload(self.conn,{'action':'begin','total':1,'groupSeparator':' / '})['token']
+        E.hvc_reference_upload(self.conn,{'action':'chunk','token':unsafe,'part':0,'field':'unsafeKeys','items':['P|B']})
+        E.hvc_reference_upload(self.conn,{'action':'commit','token':unsafe})
+        E.enrich_full(self.conn,enrich_mode='oe',hvc_reference_id=unsafe)
+        self.assertEqual(self.conn.execute("SELECT name FROM products WHERE article='P'").fetchone()[0],'')
+        oeunsafe=E.hvc_reference_upload(self.conn,{'action':'begin','total':1,'groupSeparator':' / '})['token']
+        E.hvc_reference_upload(self.conn,{'action':'chunk','token':oeunsafe,'part':0,'field':'unsafeOe','items':['OE1']})
+        E.hvc_reference_upload(self.conn,{'action':'commit','token':oeunsafe})
+        E.enrich_full(self.conn,enrich_mode='oe',hvc_reference_id=oeunsafe)
+        self.assertEqual(self.conn.execute("SELECT name FROM products WHERE article='P'").fetchone()[0],'')
+        bad=E.hvc_reference_upload(self.conn,{'action':'begin','total':1,'groupSeparator':' / '})['token']
+        with self.assertRaises(ValueError):E.enrich_full(self.conn,enrich_mode='oe',hvc_reference_id=bad)
+
+    def test_sql_full_enrichment_matches_browser_direct_oe_reference(self):
+        import json, pathlib, shutil, subprocess
+        if not shutil.which('node'):self.skipTest('Node executes browser HVC reference')
+        E.import_rows(self.conn,[{'article':'P','brand':'B','oe_numbers':'OE1'}],'catalog')
+        reference={'parts':[['P|B',{'artikul':'P','brand':'B'}],['Q|B',{'artikul':'Q','brand':'B','name':'direct HVC name','weight':5,'length':50,'width':40,'height':30,'_dimensionEvidence':{'weight':5}}],['R|B',{'artikul':'R','brand':'B','name':'second-level name'}]],
+                  'oe':[['OE2',{'oe':'OE2','category':'Registry two'}],['OE1',{'oe':'OE1','category':'Registry one'}]],'byArt':[['P|B',['OE2','OE1']],['Q|B',['OE2','OE1']],['R|B',['OE1']]],
+                  'byOe':[['OE2',['P|B','Q|B']],['OE1',['P|B','Q|B','R|B']]],'unsafeKeys':[],'unsafeOe':[],'groupSeparator':' / '}
+        rows_to_upload=sum(len(reference[k]) for k in ('parts','oe','byArt','byOe','unsafeKeys','unsafeOe'))
+        ref=E.hvc_reference_upload(self.conn,{'action':'begin','total':rows_to_upload,'groupSeparator':' / '})['token'];part=0
+        for field in ('parts','oe','byArt','byOe','unsafeKeys','unsafeOe'):
+            items=reference[field]
+            if items:E.hvc_reference_upload(self.conn,{'action':'chunk','token':ref,'part':part,'field':field,'items':items});part+=1
+        E.hvc_reference_upload(self.conn,{'action':'commit','token':ref})
+        E.enrich_full(self.conn,enrich_mode='oe',hvc_reference_id=ref)
+        sql=dict(self.conn.execute("SELECT name,analog_list,group_articles,weight,length,width,height FROM products WHERE article='P'").fetchone())
+        root=pathlib.Path(__file__).resolve().parents[2]
+        fixture={'rows':[{'article':'P','brand':'B','oe_norm':'OE1','weight':0,'length':0,'width':0,'height':0}],'reference':reference,'mode':'oe','cat_mode':'artbrand'}
+        browser=json.loads(subprocess.check_output(['node',str(root/'tests/hvc-reference.js')],input=json.dumps(fixture),text=True))[0]
+        compared=('name','analog_list','group_articles','weight','length','width','height')
+        self.assertEqual(sql,{k:browser.get(k) for k in compared})
+        conflict_result=E.enrich_full(self.conn,enrich_mode='oe',cat_mode='oe',hvc_reference_id=ref)
+        sql_category=self.conn.execute("SELECT category FROM products WHERE article='P'").fetchone()[0]
+        fixture['cat_mode']='oe'
+        browser_conflict=json.loads(subprocess.check_output(['node',str(root/'tests/hvc-reference.js')],input=json.dumps(fixture),text=True))[0]
+        self.assertEqual(sql_category or '',browser_conflict.get('category') or '')
+        self.assertGreater(conflict_result['conflicts']['category'],0)
+        reference['parts'][0][1].update(category='Pair category',tnved='222')
+        ref=E.hvc_reference_upload(self.conn,{'action':'begin','total':rows_to_upload,'groupSeparator':' / '})['token'];part=0
+        for field in ('parts','oe','byArt','byOe','unsafeKeys','unsafeOe'):
+            items=reference[field]
+            if items:E.hvc_reference_upload(self.conn,{'action':'chunk','token':ref,'part':part,'field':field,'items':items});part+=1
+        E.hvc_reference_upload(self.conn,{'action':'commit','token':ref})
+        E.enrich_full(self.conn,enrich_mode='oe',cat_mode='auto',hvc_reference_id=ref)
+        fixture['reference']=reference;fixture['cat_mode']='auto';fixture['rows'][0]['category']='';fixture['rows'][0]['tnved']=''
+        browser_auto=json.loads(subprocess.check_output(['node',str(root/'tests/hvc-reference.js')],input=json.dumps(fixture),text=True))[0]
+        row_auto=self.conn.execute("SELECT category,tnved FROM products WHERE article='P'").fetchone()
+        self.assertEqual((row_auto['category'],row_auto['tnved']),(browser_auto.get('category'),browser_auto.get('tnved')))
+        self.assertEqual(tuple(row_auto),('Pair category','222'))
+        evidence={'weight':1,'length':10,'width':8,'height':5,'file':'hvc.csv','identity':'Q|B','oeCodes':['OE2','OE1']}
+        reference['parts'][1][1]['_dimensionEvidence']=evidence
+        reference['parts'][2][1]['_dimensionEvidence']={**evidence,'identity':'R|B','oeCodes':['OE1']}
+        ref=E.hvc_reference_upload(self.conn,{'action':'begin','total':rows_to_upload,'groupSeparator':' / '})['token'];part=0
+        for field in ('parts','oe','byArt','byOe','unsafeKeys','unsafeOe'):
+            items=reference[field]
+            if items:E.hvc_reference_upload(self.conn,{'action':'chunk','token':ref,'part':part,'field':field,'items':items});part+=1
+        E.hvc_reference_upload(self.conn,{'action':'commit','token':ref})
+        E.enrich_full(self.conn,enrich_mode='oe',hvc_reference_id=ref)
+        sqlrow=dict(self.conn.execute("SELECT weight,length,width,height,dimension_review FROM products WHERE article='P'").fetchone())
+        fixture['reference']=reference;fixture['rows'][0].update(name='direct HVC name',analog_list='Q',group_articles='P / Q')
+        browser=json.loads(subprocess.check_output(['node',str(root/'tests/hvc-reference.js')],input=json.dumps(fixture),text=True))[0]
+        self.assertEqual(tuple(sqlrow[k] for k in ('weight','length','width','height')),
+                         tuple(browser[k] for k in ('weight','length','width','height')))
+        review=json.loads(sqlrow['dimension_review'])
+        self.assertEqual({k:review.get(k) for k in ('oe','source','before','after')},
+                         {k:browser['_dimensionOeReview'].get(k) for k in ('oe','source','before','after')})
+        self.assertEqual(review['oe'],'OE2')
+        E.enrich_full(self.conn,enrich_mode='oe',hvc_reference_id=ref)
+        repeated=dict(self.conn.execute("SELECT weight,length,width,height,dimension_review FROM products WHERE article='P'").fetchone())
+        self.assertEqual(json.loads(repeated['dimension_review']),review)
+        self.assertEqual(tuple(repeated[k] for k in ('weight','length','width','height')),
+                         tuple(sqlrow[k] for k in ('weight','length','width','height')))
+        fixture['rows'][0].update({k:browser[k] for k in ('weight','length','width','height')})
+        fixture['rows'][0]['_dimensionOeReview']=browser['_dimensionOeReview']
+        browser_repeat=json.loads(subprocess.check_output(['node',str(root/'tests/hvc-reference.js')],input=json.dumps(fixture),text=True))[0]
+        self.assertEqual(browser_repeat['_dimensionOeReview'],browser['_dimensionOeReview'])
+
+    def test_sql_identity_quarantine_matches_browser_hvc(self):
+        import json, pathlib, shutil, subprocess
+        if not shutil.which('node'):self.skipTest('Node executes browser HVC reference')
+        E.import_rows(self.conn,[{'article':'P','brand':'B','oe_numbers':'OE1'}],'catalog')
+        E.import_donors(self.conn,[{'article':'Q','brand':'B','oe_numbers':'OE1','name':'must not leak'}],'hvc.csv')
+        reference={'parts':[['P|B',{'artikul':'P','brand':'B'}],['Q|B',{'artikul':'Q','brand':'B','name':'must not leak'}]],
+                   'oe':[],'byArt':[['P|B',['OE1']]],'byOe':[['OE1',['P|B','Q|B']]],
+                   'unsafeKeys':['P|B'],'unsafeOe':['OE1'],'groupSeparator':' / '}
+        entries=sum(len(reference[k]) for k in ('parts','oe','byArt','byOe','unsafeKeys','unsafeOe'))
+        ref=E.hvc_reference_upload(self.conn,{'action':'begin','total':entries,'groupSeparator':' / '})['token'];part=0
+        for field in ('parts','oe','byArt','byOe','unsafeKeys','unsafeOe'):
+            items=reference[field]
+            if items:E.hvc_reference_upload(self.conn,{'action':'chunk','token':ref,'part':part,'field':field,'items':items});part+=1
+        E.hvc_reference_upload(self.conn,{'action':'commit','token':ref})
+        E.enrich_full(self.conn,enrich_mode='oe',hvc_reference_id=ref)
+        sql=dict(self.conn.execute("SELECT name,analog_list,group_articles FROM products WHERE article='P'").fetchone())
+        root=pathlib.Path(__file__).resolve().parents[2]
+        fixture={'rows':[{'article':'P','brand':'B','oe_norm':'OE1','name':''}],'reference':reference,'mode':'oe','cat_mode':'artbrand'}
+        browser=json.loads(subprocess.check_output(['node',str(root/'tests/hvc-reference.js')],input=json.dumps(fixture),text=True))[0]
+        self.assertEqual(sql,{k:(browser.get(k) or '') for k in ('name','analog_list','group_articles')})
+        self.assertEqual(sql['name'],'')
+
+    def test_hvc_enrichment_is_published_to_canonical_catalog_revision(self):
+        initial=E.app_catalog_state(self.conn,'begin',{'base':'','total':1,'metadata':{}})['token']
+        E.app_catalog_state(self.conn,'chunk',{'token':initial,'part':0,'chunk':{'rows':[{'article':'P','brand':'B','oe_numbers':'OE1','name':'','weight':0,'length':0,'width':0,'height':0}]}})
+        committed=E.app_catalog_state(self.conn,'commit',{'token':initial})
+        E.import_rows(self.conn,[{'article':'P','brand':'B','oe_numbers':'OE1'}],'catalog')
+        E.import_donors(self.conn,[{'article':'Q','brand':'B','oe_numbers':'OE1','name':'HVC name','weight':1,'length':10,'width':8,'height':5}],'hvc.csv')
+        self.conn.execute('INSERT OR REPLACE INTO app_catalog_normalized VALUES(1,?)',(committed['revision'],))
+        hvc={'parts':[['P|B',{'artikul':'P','brand':'B'}],['Q|B',{'artikul':'Q','brand':'B','name':'HVC name','weight':1,'length':10,'width':8,'height':5,'_dimensionEvidence':{'weight':1,'length':10,'width':8,'height':5,'identity':'Q|B','oeCodes':['OE1']}}]],'oe':[],'byArt':[['P|B',['OE1']]],'byOe':[['OE1',['P|B','Q|B']]],'unsafeKeys':[],'unsafeOe':[],'groupSeparator':' / '}
+        total=sum(len(hvc[k]) for k in ('parts','oe','byArt','byOe','unsafeKeys','unsafeOe'))
+        ref=E.hvc_reference_upload(self.conn,{'action':'begin','total':total,'groupSeparator':' / '})['token'];part=0
+        for field in ('parts','oe','byArt','byOe','unsafeKeys','unsafeOe'):
+            if hvc[field]:E.hvc_reference_upload(self.conn,{'action':'chunk','token':ref,'part':part,'field':field,'items':hvc[field]});part+=1
+        E.hvc_reference_upload(self.conn,{'action':'commit','token':ref})
+        E.enrich_full(self.conn,enrich_mode='oe',hvc_reference_id=ref)
+        published=E._app_catalog_publish_enrichment(self.conn,committed['revision'])
+        page=E.app_catalog_state(self.conn,'read',{'part':0,'revision':published['revision']})['chunk']['rows'][0]
+        self.assertEqual((page['name'],page['analog_list']),('HVC name','Q'))
+        self.assertEqual((page['weight'],page['length'],page['width'],page['height']),(1,10,8,5))
+        self.assertIn('сверьте упаковку',page['_dimensionOeReview']['source'])
+        self.assertEqual(page['_sources']['name']['file'],'Каталог V (OE): аналоги по OE')
+        self.assertIn('нужна проверка',page['_sources']['weight']['file'])
+        self.assertEqual(E.app_catalog_state(self.conn,'read',{'part':0})['revision'],published['revision'])
+        self.assertEqual(self.conn.execute('SELECT revision FROM app_catalog_normalized WHERE id=1').fetchone()[0],published['revision'])
+        snap=E.make_snapshot(self.conn,'HVC import/enrichment round-trip')
+        self.conn.close();self.conn=E.db()
+        reloaded=E.app_catalog_state(self.conn,'read',{'part':0})['chunk']['rows'][0]
+        self.assertEqual(reloaded['name'],'HVC name')
+        self.assertEqual(E.app_catalog_state(self.conn,'read',{'part':0})['revision'],published['revision'])
+        self.assertEqual(self.conn.execute('SELECT total FROM snapshots WHERE id=?',(snap['snapshot_id'],)).fetchone()[0],1)
+        with self.assertRaises(ValueError):E._app_catalog_publish_enrichment(self.conn,committed['revision'])
+        self.assertEqual(E.app_catalog_state(self.conn,'read',{'part':0})['revision'],published['revision'])
+
+    def test_large_hvc_hub_matches_browser_group_omission_and_direct_donors(self):
+        import json, pathlib, shutil, subprocess
+        if not shutil.which('node'):self.skipTest('Node executes browser HVC reference')
+        E.import_rows(self.conn,[{'article':'P','brand':'B','oe_numbers':'OE1'}],'catalog')
+        keys=['P|B']+[f'Q{i}|B' for i in range(2000)]
+        parts=[[key,{'artikul':key.split('|')[0],'brand':'B',**({'name':'first direct donor'} if i==1 else {})}] for i,key in enumerate(keys)]
+        reference={'parts':parts,'oe':[],'byArt':[['P|B',['OE1']]],'byOe':[['OE1',keys]],'unsafeKeys':[],'unsafeOe':[],'groupSeparator':' / '}
+        total=len(parts)+2
+        ref=E.hvc_reference_upload(self.conn,{'action':'begin','total':total,'groupSeparator':' / '})['token']
+        E.hvc_reference_upload(self.conn,{'action':'chunk','token':ref,'part':0,'field':'parts','items':parts})
+        E.hvc_reference_upload(self.conn,{'action':'chunk','token':ref,'part':1,'field':'byArt','items':reference['byArt']})
+        E.hvc_reference_upload(self.conn,{'action':'chunk','token':ref,'part':2,'field':'byOe','items':reference['byOe']})
+        E.hvc_reference_upload(self.conn,{'action':'commit','token':ref})
+        E.enrich_full(self.conn,enrich_mode='oe',hvc_reference_id=ref)
+        sql=dict(self.conn.execute("SELECT name,analog_list,group_articles FROM products WHERE article='P'").fetchone())
+        root=pathlib.Path(__file__).resolve().parents[2]
+        fixture={'rows':[{'article':'P','brand':'B','oe_norm':'OE1','name':'','weight':0,'length':0,'width':0,'height':0}],
+                 'reference':reference,'mode':'oe','cat_mode':'artbrand'}
+        browser=json.loads(subprocess.check_output(['node',str(root/'tests/hvc-reference.js')],input=json.dumps(fixture),text=True))[0]
+        self.assertEqual(sql,{k:browser.get(k) for k in ('name','analog_list','group_articles')})
+        self.assertEqual(sql['group_articles'],'P')
+        self.assertEqual(sql['name'],'first direct donor')
+
+    def test_auto_category_and_tnved_prefer_browser_oe_pass_before_pair_fallback(self):
+        E.import_rows(self.conn,[{'article':'P','brand':'B','oe_numbers':'OE1'}],'catalog')
+        E.import_donors(self.conn,[{'article':'P','brand':'B','category':'Pair category','tnved':'222'}],'pair.csv')
+        ref=E.hvc_reference_upload(self.conn,{'action':'begin','total':4,'groupSeparator':' / '})['token']
+        chunks=[('parts',[['Q|B',{'artikul':'Q','brand':'B','category':'OE category','tnved':'999'}]]),
+                ('oe',[['OE1',{'oe':'OE1','category':'OE category','tnved':'111'}]]),
+                ('byArt',[['P|B',['OE1']]]),('byOe',[['OE1',['Q|B']]])]
+        for i,(field,items) in enumerate(chunks):E.hvc_reference_upload(self.conn,{'action':'chunk','token':ref,'part':i,'field':field,'items':items})
+        E.hvc_reference_upload(self.conn,{'action':'commit','token':ref})
+        E.enrich_full(self.conn,cat_mode='auto',enrich_mode='oe',hvc_reference_id=ref)
+        row=self.conn.execute("SELECT category,tnved FROM products WHERE article='P'").fetchone()
+        self.assertEqual(tuple(row),('OE category','111'))
 
     def test_oe_registry_persists_and_explicit_empty_replaces(self):
         E.import_rows(self.conn, [{'article': 'P', 'brand': 'B', 'oe_numbers': 'OE1'}], 't')
@@ -1146,9 +1696,9 @@ class TestEnrichParity151(unittest.TestCase):
         self.assertEqual(exported[12], 9380)
         self.assertEqual((exported[13], exported[14], exported[15]), (350, 80, 350))
         self.assertEqual(marks, {12, 13, 14, 15})
-        self.assertIn('ОЦЕНКА OZON CSV (не измерено)', exported[-1])
+        self.assertIn('СТАНДАРТ (не измерено) · при выгрузке:', exported[-1])
         self.assertIn('AP-0018', exported[-1])
-        self.assertIn('Оценка: заменить фактическими данными упаковки', exported[-1])
+        self.assertIn('ОЦЕНКА (не измерено)', exported[-1])
 
     def test_price_sales_scenario_does_not_change_inputs(self):
         E.import_rows(self.conn, [{'article': 'P', 'brand': 'B', 'price': 1000,

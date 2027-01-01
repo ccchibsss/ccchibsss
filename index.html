@@ -6760,6 +6760,7 @@ thead th:hover{color:var(--amber)}
 thead th i.sort{opacity:.35;margin-left:3px;font-size:9px}
 thead th.sorted{color:var(--amber)} thead th.sorted i.sort{opacity:1}
 #vscroll{height:calc(100vh - 300px);min-height:330px;overflow:auto;position:relative}
+.sql-catalog-pager{display:flex;align-items:center;justify-content:center;gap:12px;padding:7px;color:#aab5d2;font-size:12px}.sql-catalog-pager button{border:1px solid #39456f;background:#18213a;color:#dbe5ff;border-radius:7px;padding:6px 10px;cursor:pointer}.sql-catalog-pager button:disabled{opacity:.4;cursor:default}
 #vspacer{width:1px}
 /* Строки виртуальной таблицы: ширина по сумме колонок (width:max-content), чтобы
    горизонтальная прокрутка работала. contain:strict убран — его paint/size-часть
@@ -7334,6 +7335,7 @@ html { -webkit-text-size-adjust: 100%; }
       <span class="hint mono" id="renderInfo"></span>
     </div>
     <div id="thead" style="overflow:hidden;background:#1a2039;border-bottom:1px solid var(--line2)"><div id="headRow" style="display:flex;height:32px"></div></div>
+    <div id="sqlCatalogPager" class="sql-catalog-pager" hidden><button id="sqlPagePrev" type="button">← Предыдущая</button><span id="sqlPageInfo"></span><button id="sqlPageNext" type="button">Следующая →</button></div>
     <div id="vscroll"><div id="vspacer"></div><div id="vbody"></div></div>
     <div style="display:flex;gap:8px;align-items:center;padding:7px 11px;border-top:1px solid var(--line);background:#131830">
       <button type="button" class="btn sm gh" onclick="Table.first()"><i class="fa-solid fa-angles-left"></i></button>
@@ -9339,6 +9341,11 @@ try {
         <div class="hint" style="margin-top:5px">Экономия места не создаёт полный дубликат каталога. При полной замене большого каталога режим черновика создаёт временную копию, поэтому может потребовать больше места; сам каталог заменяется одной транзакцией. Оба режима ограничены квотой браузера и местом на диске. Категории и реестры сохраняются отдельно. Обновлённая вкладка проверяет ревизию товаров перед записью; старые версии и внешние изменения могут обходить эту проверку. Для безопасности работайте в одной вкладке.</div>
       </div>
       <div id="cacheDraftInfo" class="hint"></div>
+      <div id="cacheSqlBackupBox" hidden style="border:1px solid var(--line);border-radius:8px;padding:10px;display:grid;gap:7px">
+        <b>Полная резервная копия SQLite движка</b>
+        <div class="hint">Включает товары, настройки, историю, реестры и схему базы. Восстановление заменит всю базу движка; перед ним скачайте текущую копию и подтвердите действие.</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn sm gh" id="cacheSqlBackupDownload">Скачать полную копию SQLite</button><button type="button" class="btn sm dg" id="cacheSqlBackupRestore">Восстановить из копии…</button><input id="cacheSqlBackupFile" type="file" accept=".sqlite,.db,application/vnd.sqlite3" hidden></div>
+      </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button type="button" class="btn sm pri" id="cacheRetry">Повторить сохранение</button>
         <button type="button" class="btn sm gh" id="cacheGoExport">Перейти к экспорту</button>
@@ -13991,6 +13998,24 @@ window.addEventListener('unhandledrejection', ev => {
   Toast.push('err', 'Необработанная ошибка', storageErrorText(ev.reason).slice(0, 400));
 });
 window.addEventListener('error', ev => { if (ev.message) Toast.push('warn', 'Ошибка страницы', ev.message.slice(0, 160)); });
+async function runSettingsUiChange(control,label,settingKey,action,rollback){
+  const clone=value=>{try{return structuredClone(value);}catch(e){return JSON.parse(JSON.stringify(value));}};
+  const prior=clone(S.settings);
+  try{return await action();}
+  catch(error){
+    for(const key of Object.keys(S.settings))if(!Object.prototype.hasOwnProperty.call(prior,key))delete S.settings[key];
+    for(const [key,value] of Object.entries(prior))S.settings[key]=clone(value);
+    if(control&&settingKey){
+      if('value' in control)control.value=prior[settingKey]??'';
+      if('checked' in control&&typeof prior[settingKey]==='boolean')control.checked=prior[settingKey];
+      if(control.classList&&typeof prior[settingKey]==='boolean')control.classList.toggle('on',prior[settingKey]);
+    }
+    try{await UI2.saveSettings();}catch(e){}
+    if(typeof rollback==='function')try{await rollback();}catch(e){console.error('[UC] settings rollback:',e);}
+    Toast.err(label,String(error&&error.message||error).slice(0,250));
+    return false;
+  }
+}
 
 /* v12.9.202 · ЖУРНАЛ ОШИБОК.
    Тост живёт 4,2 с, а текст ошибки выгрузки — до 400 символов: прочитать его
@@ -19014,6 +19039,24 @@ const StorageCtl = {
       await this.refresh();
     };
     $('#cacheGoExport').onclick = () => { $('#mCache').classList.remove('on'); Exp.open(); };
+    const sqlBackupBox=$('#cacheSqlBackupBox'),sqlBackupFile=$('#cacheSqlBackupFile');
+    if(sqlBackupBox)sqlBackupBox.hidden=PyEngine.processingMode()!=='sql';
+    const engineFetch=async(path,opts={})=>{
+      const response=await fetch(PyEngine.base()+path,{...opts,headers:{'X-UC-Token':PyEngine.token(),...(opts.headers||{})}});
+      if(!response.ok){let message='HTTP '+response.status;try{const obj=await response.json();message=obj.error||message;}catch(e){}throw new Error(message);}
+      return response;
+    };
+    $('#cacheSqlBackupDownload').onclick=async()=>{
+      try{const response=await engineFetch('/backup/sqlite');const blob=await response.blob();const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='UC-backup-'+new Date().toISOString().slice(0,10)+'.sqlite';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);Toast.ok('Копия создана','Скачана полная согласованная копия базы SQLite движка.');}
+      catch(e){Toast.err('Резервная копия не создана',String(e.message||e).slice(0,250));}
+    };
+    $('#cacheSqlBackupRestore').onclick=()=>sqlBackupFile&&sqlBackupFile.click();
+    if(sqlBackupFile)sqlBackupFile.onchange=async()=>{
+      const file=sqlBackupFile.files&&sqlBackupFile.files[0];sqlBackupFile.value='';if(!file)return;
+      if(prompt('Восстановление полностью заменит базу движка. Введите RESTORE для подтверждения.')!=='RESTORE')return;
+      try{await engineFetch('/backup/sqlite/restore',{method:'POST',headers:{'Content-Type':'application/vnd.sqlite3','X-UC-Confirm-Restore':'yes'},body:file,timeout:120000});Toast.ok('База восстановлена','Перезагружаем приложение для перечитывания данных.');setTimeout(()=>location.reload(),800);}
+      catch(e){Toast.err('Восстановление не выполнено',String(e.message||e).slice(0,250));}
+    };
     $('#cacheExportMemory').onclick = async () => {
       if (this._exportingMemory) return;
       this._exportingMemory = true; this.refresh();
@@ -23146,7 +23189,7 @@ function syncApplyFilter() {
   S.view = S.rows.filter(p => matchFilterRow(p, f, q));
   S.viewVer = S.catalogVersion || 0;   /* v12.1: версия, для которой построен S.view */
   S.viewFilterSig = filterSignature(f);
-  Table.sort();
+  if(!(PyEngine.processingMode()==='sql'&&S._sqlPaged))Table.sort();
   S.win = 0;
   const vs = $('#vscroll'); if (vs) vs.scrollTop = 0;
   Table.paint();
@@ -23734,7 +23777,18 @@ const FWorker = (function () {
 })();
 /* Диспетчер: малые каталоги — синхронно (быстро), большие — асинхронно в Worker,
    чтобы не замораживать вкладку. */
+function sqlCatalogQuerySignature(f=S.filter) { return JSON.stringify([f?.q||'',f?.cat||'',f?.brand||'',f?.mp||'',f?.status||'',f?.tariff||'',!!S.settings?.showExcluded,S.sort?.k||'',S.sort?.dir||1]); }
 function applyFilter() {
+  if(PyEngine.processingMode()==='sql'&&S._sqlPaged&&S._sqlPaged.revision&&S._sqlPaged.querySig!==sqlCatalogQuerySignature()){
+    const seq=PyEngine._sqlPageQuerySeq=(PyEngine._sqlPageQuerySeq||0)+1,state=S._sqlPaged;
+    PyEngine.querySqlCatalogPage({offset:0,revision:state.revision,q:S.filter?.q||'',cat:S.filter?.cat||'',brand:S.filter?.brand||''}).then(page=>{
+      if(seq!==PyEngine._sqlPageQuerySeq||S._sqlPaged!==state)return;
+      replaceCatalogRows(page.rows);state.part=0;state.total=page.total;state.rownums=page.rownums;state.querySig=sqlCatalogQuerySignature();
+      S.catalogVersion=(S.catalogVersion||0)+1;syncApplyFilter();PyEngine.renderSqlCatalogPager();
+    }).catch(e=>Toast.err('Фильтр каталога не загружен',String(e.message||e)));
+    return;
+  }
+  if(PyEngine.processingMode()==='sql'&&S._sqlPaged){FWorker.release();syncApplyFilter();return;}
   if (!workerFits(S.rows.length)) { FWorker.release();syncApplyFilter(); return; }
   if(!FWorker.setRowsIfNeeded(S.rows, S.catalogVersion || 0)){syncApplyFilter();return;}
   const numeric = !!((TCOLS.find(c => c.k === S.sort.k) || {}).r);
@@ -28912,6 +28966,9 @@ const UI = {
       Table.head();
       Toast.info('Фильтры сброшены', 'показано ' + fmt(S.view.length) + ' SKU');
     };
+    const _sqlPrev=$('#sqlPagePrev'),_sqlNext=$('#sqlPageNext');
+    if(_sqlPrev)_sqlPrev.onclick=()=>PyEngine.loadSqlCatalogPage((S._sqlPaged?.part||0)-1).catch(e=>Toast.err('Страница не загружена',String(e.message||e)));
+    if(_sqlNext)_sqlNext.onclick=()=>PyEngine.loadSqlCatalogPage((S._sqlPaged?.part||0)+1).catch(e=>Toast.err('Страница не загружена',String(e.message||e)));
     $('#vscroll').addEventListener('scroll', () => {
       /* синхронная горизонтальная прокрутка шапки с телом таблицы */
       const th = $('#thead'); if (th) th.scrollLeft = $('#vscroll').scrollLeft;
@@ -28925,9 +28982,7 @@ const UI = {
       applyFilter();
       Toast.info('Показ включён', 'исключённые SKU видны в таблице со статусом «Исключён»');
     };
-    $('#btnImport').onclick = async () => { // v12.9.121: движок встроен в существующую кнопку
-      await PyEngine.processingAvailable(); Import.pick();
-    };
+    $('#btnImport').onclick = async () => { await PyEngine.processingAvailable(); Import.pick(); };
     const _bdi = $('#btnDiskImport'); if (_bdi) _bdi.onclick = () => DiskImport.pick();
     const _bss = $('#btnSettingsSnapshot'); if (_bss) _bss.onclick = () => SettingsSnapshot.download();
     const _bre = $('#btnReviewExport'); if (_bre) _bre.onclick = () => ReviewQueue.exportCsv();
@@ -29721,6 +29776,16 @@ const BrowserExportZip = {
 
 const PyEngine = {
   async saveSqlCatalog() {
+    if(S._sqlPaged&&S._sqlPaged.revision){
+      const metaKeys=['custom','settings','tariffs','cats','rules','excs','sups','orders','hist','imports','snaps','pnl','mprof','eprof'];
+      const metadata=this.encodeRuleRows(Object.fromEntries(metaKeys.map(k=>[k,S[k]])));
+      if(S._sqlPaged.rownums)await this.saveSqlCatalogRows(S.rows,S._sqlPaged.rownums,metadata);
+      else await this.saveSqlCatalogPage(S._sqlPaged.part,S.rows,metadata);
+      S._sqlPaged.total=Math.max(S._sqlPaged.total,(S._sqlPaged.part*1000)+S.rows.length);
+      S._sqlPaged.revision=S._sqlCatalogRevision;
+      _persistDirty=false;S._cacheWriteError='';
+      return true;
+    }
     const revision=S.catalogVersion,rows=S.rows;
     const keys=['custom','settings','tariffs','cats','rules','excs','sups','orders','hist','imports','snaps','pnl','mprof','eprof'];
     const metadata=this.encodeRuleRows(Object.fromEntries(keys.map(k=>[k,S[k]])));
@@ -29750,25 +29815,121 @@ const PyEngine = {
     if(S.rows!==rows||S.catalogVersion!==revision)throw new Error('Каталог изменился во время сохранения SQLite');
     const result=await this._fetch('/app/catalog',{method:'POST',timeout:120000,body:JSON.stringify({action:'commit',token:start.token})});
     S._sqlCatalogRevision=result.revision;
+    S._sqlPaged=null;
     S._lastSqlSaveMs=Date.now()-saveStarted;
     _persistDirty=false;S._cacheWriteError='';
     return true;
   },
+  renderSqlCatalogPager() {
+    const state=S._sqlPaged,pager=$('#sqlCatalogPager');
+    if(!pager)return;
+    pager.hidden=!(this.processingMode()==='sql'&&state&&state.total>0);
+    if(!state)return;
+    const info=$('#sqlPageInfo'),prev=$('#sqlPagePrev'),next=$('#sqlPageNext'),pages=Math.max(1,Math.ceil(state.total/1000));
+    if(info)info.textContent='Строки '+(state.total?state.part*1000+1:0)+'–'+Math.min(state.total,(state.part+1)*1000)+' из '+fmt(state.total)+' · страница '+(state.part+1)+'/'+pages+' · поиск/категория/бренд и сортировка глобально; статус/тариф локально';
+    if(prev)prev.disabled=state.part<=0;
+    if(next)next.disabled=(state.part+1)*1000>=state.total;
+  },
+  async ensureFullSqlCatalog() {
+    if(!S._sqlPaged)return;
+    if(this.processingMode()==='sql'&&S._sqlPaged.total>0&&this.readSqlCatalog){
+      const state=S._sqlPaged,head=await this.readSqlCatalogHead();
+      if(head.revision!==state.revision)throw new Error('Каталог SQLite изменился во время операции');
+      S._sqlPageResume={part:state.part||0};
+      const whole=await this.readSqlCatalog();
+      if(whole.revision!==state.revision||whole.rows.length!==state.total)throw new Error('Полный каталог SQLite не совпадает с постраничной ревизией');
+      S.rows.forEach(codeFieldsToStr);
+      return;
+    }
+    const pageState=S._sqlPaged,head=await this.readSqlCatalogHead();
+    S._sqlPageResume={part:pageState.part||0};
+    const data=await this.readSqlCatalog();
+    if(data.revision!==pageState.revision||data.rows.length!==head.total)throw new Error('Каталог SQLite изменился во время полной загрузки');
+    replaceCatalogRows(data.rows);S._sqlCatalogRevision=data.revision;S._sqlPaged=null;
+    S.rows.forEach(codeFieldsToStr);S.catalogVersion=(S.catalogVersion||0)+1;
+    this.renderSqlCatalogPager();if(typeof applyFilter==='function')applyFilter();
+  },
+  async restoreSqlPage() {
+    const resume=S._sqlPageResume;if(!resume||this.processingMode()!=='sql')return false;
+    if(_persistDirty)await this.saveSqlCatalog();
+    const head=await this.readSqlCatalogHead(),part=Math.min(resume.part,Math.max(0,Math.ceil((head.total||0)/1000)-1));
+    const page=await this.querySqlCatalogPage({offset:part*1000,revision:head.revision,q:S.filter?.q||'',cat:S.filter?.cat||'',brand:S.filter?.brand||''});
+    replaceCatalogRows(page.rows);S._sqlCatalogRevision=head.revision;
+    S._sqlPaged={total:page.total,part,revision:head.revision,rownums:page.rownums,querySig:JSON.stringify([S.filter?.q||'',S.filter?.cat||'',S.filter?.brand||'',S.filter?.mp||'',S.filter?.status||'',S.filter?.tariff||'',!!S.settings?.showExcluded,S.sort?.k||'',S.sort?.dir||1])};
+    S._sqlPageResume=null;S.catalogVersion=(S.catalogVersion||0)+1;
+    this.renderSqlCatalogPager();if(typeof applyFilter==='function')applyFilter();
+    return true;
+  },
+  async loadSqlCatalogPage(part) {
+    const state=S._sqlPaged;
+    if(!state||!Number.isInteger(part)||part<0||part*1000>=state.total)return false;
+    if(_persistDirty)await this.saveSqlCatalog();
+    const head=await this.readSqlCatalogHead();
+    if(head.revision!==state.revision)throw new Error('Каталог SQLite изменён в другой вкладке. Перезагрузите страницу перед продолжением.');
+    const page=await this.querySqlCatalogPage({offset:part*1000,revision:state.revision,q:S.filter?.q||'',cat:S.filter?.cat||'',brand:S.filter?.brand||''});
+    if(!page.rows.length)throw new Error('Страница каталога SQLite пуста');
+    replaceCatalogRows(page.rows);S._sqlPaged.part=part;S._sqlPaged.total=page.total;S._sqlPaged.rownums=page.rownums;S._sqlPaged.querySig=JSON.stringify([S.filter?.q||'',S.filter?.cat||'',S.filter?.brand||'',S.filter?.mp||'',S.filter?.status||'',S.filter?.tariff||'',!!S.settings?.showExcluded,S.sort?.k||'',S.sort?.dir||1]);
+    S.catalogVersion=(S.catalogVersion||0)+1;S.sel.clear();
+    applyFilter();this.renderSqlCatalogPager();
+    return true;
+  },
+  async saveSqlCatalogPage(part,rows,metadata) {
+    if(!Number.isInteger(part)||part<0||!Array.isArray(rows)||rows.length>1000)throw new Error('Неверная страница для сохранения SQLite');
+    const head=await this.readSqlCatalogHead();
+    if(!head.exists||!head.revision)throw new Error('В SQLite нет каталога для частичного сохранения');
+    const start=await this._fetch('/app/catalog',{method:'POST',timeout:120000,body:JSON.stringify({action:'begin',base:head.revision,preserve:true,total:head.total,metadata:metadata||head.metadata||{}})});
+    await this._fetch('/app/catalog',{method:'POST',timeout:120000,body:JSON.stringify({action:'chunk',token:start.token,part,chunk:this.encodeRuleRows(rows)})});
+    const result=await this._fetch('/app/catalog',{method:'POST',timeout:120000,body:JSON.stringify({action:'commit',token:start.token})});
+    S._sqlCatalogRevision=result.revision;
+    return result;
+  },
+  async querySqlCatalogPage(query={}) {
+    const result=await this._fetch('/app/catalog/query',{method:'POST',timeout:120000,body:JSON.stringify({
+      revision:query.revision||S._sqlCatalogRevision||'',offset:Number.isInteger(query.offset)?query.offset:0,limit:1000,
+      q:query.q??'',cat:query.cat??'',brand:query.brand??'',mp:query.mp??S.filter?.mp??'',status:query.status??S.filter?.status??'',tariff:query.tariff??S.filter?.tariff??'',
+      showExcluded:query.showExcluded??!!S.settings?.showExcluded,sort:query.sort??S.sort?.k??'',dir:query.dir??S.sort?.dir??1,
+      numeric:query.numeric??(typeof TCOLS!=='undefined'&&!!((TCOLS.find(c=>c.k===(query.sort||S.sort?.k))||{}).r))})});
+    if(!Array.isArray(result.rows)||!Array.isArray(result.rownums)||result.rows.length!==result.rownums.length||result.rows.length>1000)throw new Error('Неверная страница результата SQL');
+    const rows=this.decodeRuleFields({rows:result.rows},(result.special_values||[]).map(e=>({...e,path:['rows',...e.path]}))).rows;
+    return {...result,rows};
+  },
+  async readSqlCatalogPage(offset=0,revision='') {
+    if(!Number.isInteger(offset)||offset<0)throw new Error('Неверное смещение страницы SQLite');
+    const q='offset='+offset+'&limit=1000'+(revision?'&revision='+encodeURIComponent(revision):'');
+    const page=await this._fetch('/app/catalog/page?'+q,{timeout:120000});
+    if(page.offset!==offset||!Array.isArray(page.rows)||page.rows.length>1000)throw new Error('Неверная страница каталога SQLite');
+    const rows=this.decodeRuleFields({rows:page.rows},(page.special_values||[]).map(e=>({...e,path:['rows',...e.path]}))).rows;
+    return {...page,rows};
+  },
+  async saveSqlCatalogRows(rows,rownums,metadata) {
+    if(!Array.isArray(rows)||!Array.isArray(rownums)||rows.length!==rownums.length||rows.length>1000)throw new Error('Неверные строки SQL-поиска для сохранения');
+    if(!rows.length)return {revision:S._sqlCatalogRevision,total:S._sqlPaged?.total||0};
+    const head=await this.readSqlCatalogHead();
+    if(!head.exists||head.revision!==S._sqlCatalogRevision)throw new Error('Каталог SQLite изменён; обновите страницу перед сохранением');
+    for(const n of rownums)if(!Number.isInteger(n)||n<0||n>=head.total)throw new Error('Неверный номер строки SQL-поиска');
+    const start=await this._fetch('/app/catalog',{method:'POST',timeout:120000,body:JSON.stringify({action:'begin',base:head.revision,preserve:true,total:head.total,metadata:metadata||head.metadata||{}})});
+    const encoded=this.encodeRuleRows(rownums.map((rownum,i)=>({rownum,row:rows[i]})));
+    await this._fetch('/app/catalog',{method:'POST',timeout:120000,body:JSON.stringify({action:'patch_rows',token:start.token,rows:encoded.rows,special_values:encoded.special_values})});
+    const result=await this._fetch('/app/catalog',{method:'POST',timeout:120000,body:JSON.stringify({action:'commit',token:start.token})});
+    S._sqlCatalogRevision=result.revision;if(S._sqlPaged)S._sqlPaged.revision=result.revision;return result;
+  },
+  async readSqlCatalogHead() {
+    return this._fetch('/app/catalog?part=0',{timeout:120000});
+  },
   async readSqlCatalog() {
-    const first=await this._fetch('/app/catalog?part=0',{timeout:120000});
+    const first=await this.readSqlCatalogHead();
     const rows=[];
-    const restore=chunk=>this.decodeRuleFields({rows:chunk.rows},(chunk.special_values||[]).map(e=>({...e,path:['rows',...e.path]}))).rows;
-    for(let part=0;rows.length<first.total;part++){
-      const page=part===0?first:await this._fetch('/app/catalog?part='+part+'&revision='+encodeURIComponent(first.revision),{timeout:120000});
-      if(page.revision!==first.revision||!page.chunk||!Array.isArray(page.chunk.rows)||!page.chunk.rows.length)throw new Error('Неполный каталог SQLite');
-      rows.push(...restore(page.chunk));
+    for(let offset=0;offset<first.total;offset+=1000){
+      const page=await this.readSqlCatalogPage(offset,first.revision);
+      if(page.revision!==first.revision||!page.rows.length)throw new Error('Неполный каталог SQLite');
+      rows.push(...page.rows);
     }
     if(rows.length!==first.total)throw new Error('Размер каталога SQLite не совпадает');
     const meta=first.metadata;
     return {exists:first.exists,revision:first.revision,rows,metadata:meta?.rows?this.decodeRuleFields(meta.rows,meta.special_values||[]):{}};
   },
   async loadSqlCatalog() {
-    const data=await this.readSqlCatalog();
+    const data=this.readSqlCatalogHead?await this.readSqlCatalogHead():(this.readSqlCatalog?await this.readSqlCatalog():await this._fetch('/app/catalog?part=0',{timeout:120000}));
     if(!data.exists){
       // One explicit migration for installations that selected SQL before it
       // owned persistence. Keep the legacy browser copy intact as a backup.
@@ -29778,6 +29939,11 @@ const PyEngine = {
         await loadAll(true);
         S._sqlCatalogRevision=data.revision;
         await this.saveSqlCatalog();
+        if(this.readSqlCatalogHead&&this.readSqlCatalogPage){
+          const migrated=await this.readSqlCatalogHead(),firstPage=migrated.total?await this.readSqlCatalogPage(0,migrated.revision):{rows:[]};
+          replaceCatalogRows(firstPage.rows);S._sqlCatalogRevision=migrated.revision;S._sqlPaged={total:migrated.total||0,part:0,revision:migrated.revision};
+          if(this.renderSqlCatalogPager)this.renderSqlCatalogPager();
+        }
         return;
       }
       // A new SQLite database with no browser catalog is a valid first run,
@@ -29786,12 +29952,16 @@ const PyEngine = {
       if(S.rows.length)throw new Error('В SQLite ещё нет каталога, но во вкладке есть строки. Сначала экспортируйте их или явно перенесите каталог кнопкой режима.');
 
     }
+    const firstPage=data.total?(this.querySqlCatalogPage?await this.querySqlCatalogPage({offset:0,revision:data.revision}):(this.readSqlCatalogPage?await this.readSqlCatalogPage(0,data.revision):{rows:data.rows||[]})):{rows:[],rownums:[],total:0};
     const secret=S.settings.secret,manualToken=S.settings.manualToken;
     const allowed=['custom','settings','tariffs','cats','rules','excs','sups','orders','hist','imports','snaps','pnl','mprof','eprof'];
-    for(const key of allowed)if(data.metadata[key]!==undefined)S[key]=data.metadata[key];
+    const metadata=data.metadata?.rows&&Array.isArray(data.metadata.special_values)?this.decodeRuleFields(data.metadata.rows,data.metadata.special_values):(data.metadata||{});
+    for(const key of allowed)if(metadata[key]!==undefined)S[key]=metadata[key];
     S.settings={...S.settings,secret,manualToken};
-    replaceCatalogRows(data.rows);S._sqlCatalogRevision=data.revision;
+    replaceCatalogRows(firstPage.rows);S._sqlCatalogRevision=data.revision;
+    S._sqlPaged={total:firstPage.total??data.total??0,part:0,revision:data.revision,rownums:firstPage.rownums||null,querySig:JSON.stringify([S.filter?.q||'',S.filter?.cat||'',S.filter?.brand||'',S.filter?.mp||'',S.filter?.status||'',S.filter?.tariff||'',!!S.settings?.showExcluded,S.sort?.k||'',S.sort?.dir||1])};
     S.rows.forEach(codeFieldsToStr);normalizeFormatSettings();
+    if(this.renderSqlCatalogPager)this.renderSqlCatalogPager();
     const localCatalog=await db.meta.get('catalog');
     S._catalogToken=StorageCtl.catalogToken(localCatalog);
     await HVC.load();
@@ -29804,8 +29974,9 @@ const PyEngine = {
     el.checked=sql;
     el.disabled=!!this._switchingMode;
     const status=$('#processingModeStatus');
-    if(status)status.textContent=this._switchingMode?'Перенос каталога…':sql?'SQLite · расчёт и обогащение на движке':'IndexedDB · локальная обработка';
+    if(status)status.textContent=this._switchingMode?'Перенос каталога…':sql?'SQLite · серверная обработка'+(typeof S!=='undefined'&&S._sqlPaged?' · страница '+(S._sqlPaged.part+1):''):'IndexedDB · локальная обработка';
     el.title=sql?'SQL включён. Выключите для обработки в браузере.':'Браузерный режим. Включите для обработки в SQL.';
+    if(this.renderSqlCatalogPager)this.renderSqlCatalogPager();
   },
   async changeProcessingMode(control) {
     // Native change has already flipped checked. Restore actual state until
@@ -29835,8 +30006,9 @@ const PyEngine = {
     try {
       // Transfer, never silently replace either catalogue with an empty one.
       if(next==='sql'){
-        const target=await this.readSqlCatalog();
+        const target=await this.readSqlCatalogHead();
         if(target.exists&&!await askConfirm('Перенос каталога в SQLite','Сохранённый SQL-каталог будет заменён текущим каталогом браузера. Продолжить?','Перенести'))return;
+        S._sqlPaged=null;
         S._sqlCatalogRevision=target.revision;
         await this.saveSqlCatalog();
       }else{
@@ -30029,6 +30201,7 @@ const PyEngine = {
           realfbs_service: g('ozonRealFbsServiceFeeRub', 20), realfbs_units: g('ozonRealFbsUnitsPerShipment', 1),
           nonstd_enabled: String(cfg.ozonNonStdEnabled == null ? '1' : cfg.ozonNonStdEnabled) !== '0',
           nonstd_pct: g('ozonNonStdPct', 3), nonstd_cap: g('ozonNonStdCapRub', 280),
+          nonstd_extra: String(cfg.ozonNonStdExtra || ''),
           /* v12.9.199: формула вознаграждения с 01.12.2026 и сбор «доставка
              отправления до СЦ». Без этих полей движок считал по плоской ставке
              и расходился с приложением на всю сумму скидки площадки. */
@@ -30112,18 +30285,23 @@ const PyEngine = {
      безубыток, целевая цена) к строкам приложения. Используется и кнопкой
      «Пересчёт на движке», и отложенным полным расчётом ensureEconomics(). */
   async recalcAndApply(prog, overrides) {
-      if (!S.rows.length) return { applied: 0, recalculated: 0 };
+      if (!S.rows.length&&!S._sqlPaged) return { applied: 0, recalculated: 0 };
       /* v12.9.155: движок считает все пять площадок (Ozon, WB, ЯМ, ММ, Авито)
          браузерными формулами; unsupported оставлен на случай неизвестного кода. */
       const _scope = String((S.settings && S.settings.activeMarketplace) || 'OZON').toUpperCase();
       if (!['OZON', 'WB', 'YM', 'MM', 'AVITO', 'ALL'].includes(_scope)) return { applied: 0, recalculated: 0, unsupported: _scope };
       const CH = 5000;
       /* A6 (аудит v12.9.133): полная синхронизация перед запуском SQL. */
-      await this._syncCatalog('app-recalc');
+      const syncState=(await this._syncCatalog('app-recalc'))||{};
       const catalogRef=S.rows, catalogVersion=S.catalogVersion, settingsSnapshot=JSON.stringify(S.settings);
+      if(S._sqlPaged){
+        const result=await this._fetch('/catalog/recalc',{method:'POST',timeout:600000,body:JSON.stringify({settings:this._settingsSnapshot(overrides),app_revision:syncState.app_revision})});
+        if(prog)prog('экономика посчитана сервером для '+fmt(result.recalculated||0)+' SKU');
+        S._econPending=false;persistEconPending();return {applied:result.recalculated||0,recalculated:result.recalculated||0,server:true};
+      }
       if (prog) prog('каталог синхронизирован в SQLite: ' + fmt(S.rows.length) + ' SKU');
       const st = this._settingsSnapshot(overrides);
-      const rec = await this._fetch('/catalog/recalc', { method: 'POST', timeout: 600000, body: JSON.stringify({ settings: st }) });
+      const rec = await this._fetch('/catalog/recalc', { method: 'POST', timeout: 600000, body: JSON.stringify({ settings: st, app_revision: syncState.app_revision }) });
       if (prog) prog('экономика посчитана движком: ' + fmt(rec.recalculated || 0) + ' SKU' +
         (rec.skipped ? ', инкрементальный пересчёт: ' + fmt(rec.skipped) + ' SKU без изменений' : ''));
       let applied = 0;
@@ -30135,7 +30313,7 @@ const PyEngine = {
           throw new Error('Каталог или настройки изменились во время применения SQL-расчёта');
         const batch=catalogRef.slice(off,Math.min(off+CH,catalogRef.length));
         const keys=batch.map(p=>[String(p.article||''),String(p.brand||'')]);
-        const page=await this._fetch('/catalog/results/by-keys',{method:'POST',timeout:120000,body:JSON.stringify({keys})});
+        const page=await this._fetch('/catalog/results/by-keys',{method:'POST',timeout:120000,body:JSON.stringify({keys,app_revision:syncState.app_revision})});
         const byKey=new Map((page.rows||[]).map(r=>[normArticle(r.article)+'|'+normArticle(r.brand),r]));
         for(const p of batch){
           const r=byKey.get(normArticle(p.article)+'|'+normArticle(p.brand||''));if(!r)continue;
@@ -30147,7 +30325,9 @@ const PyEngine = {
         await Exp._yield();
       }
       bumpVersion();
-      try { Table.paint(); } catch (e) { }
+      if(S._sqlPageResume)await this.restoreSqlPage();
+      else if(S._sqlPaged)await this.loadSqlCatalogPage(S._sqlPaged.part);
+      else {try { Table.paint(); } catch (e) { }}
       return { applied, ...(rec || {}) };
   },
   async recalcCatalog() {
@@ -30162,14 +30342,17 @@ const PyEngine = {
         ' · средняя прибыль ' + fmt(rec.avg_profit || 0, 2) + ' ₽. Расчёт выполнен в SQLite' + (rec.parallel ? ' параллельно на нескольких ядрах' : '') + ', вкладка не нагружалась.');
     });
   },
-  async _pullProducts() {
-    const out = [];
-    for (let off = 0; ; off += 5000) {
-      const page = await this._fetch('/catalog/products?offset=' + off + '&limit=5000', { timeout: 120000 });
-      out.push(...(page.rows || []));
-      if (!page.rows || !page.rows.length || off + 5000 >= (page.total || 0)) break;
+  async _mergeProductsFromEngine(onlyEmpty=true) {
+    // Keep the response working set bounded; never collect every SQLite product
+    // into one browser array merely to refresh the currently materialized rows.
+    let touched=0,added=0,total=0;
+    for(let off=0;;off+=1000){
+      const page=await this._fetch('/catalog/products?offset='+off+'&limit=1000',{timeout:120000});
+      const rows=page.rows||[];total=page.total||total;
+      if(rows.length){const merged=this._mergeProducts(rows,onlyEmpty);touched+=merged.touched||0;added+=merged.added||0;}
+      if(!rows.length||off+rows.length>=total)break;
     }
-    return out;
+    return {touched,added,total};
   },
   _mergeProducts(products, onlyEmpty, enrichmentLists) {
     const byKey = new Map();
@@ -30218,20 +30401,39 @@ const PyEngine = {
     return Import.pick();
   },
   async _syncCatalog(source) {
-    const CH = 5000, rows=S.rows, version=S.catalogVersion;
-    const validate=()=>{if(S.rows!==rows||S.catalogVersion!==version)throw new Error('Каталог изменился во время синхронизации');};
-    const payloadOf = p => ({ article: p.article, brand: p.brand || '', name: p.name || '', price: num(p.price), cost: num(p.cost),
+    const pageWasActive=!!S._sqlPaged,resumePage=pageWasActive?{part:S._sqlPaged.part||0}:null;
+    if(pageWasActive&&_persistDirty)await this.saveSqlCatalog();
+    if(this.processingMode&&this.processingMode()==='sql'&&S._sqlPaged?.revision){
+      const state=await this._fetch('/app/catalog/normalized?revision='+encodeURIComponent(S._sqlPaged.revision),{timeout:120000});
+      if(state.synced)return {total:S._sqlPaged.total,synced:true,app_revision:S._sqlPaged.revision};
+    }
+    const sqlPaged=this.processingMode&&this.processingMode()==='sql'&&S._sqlPaged;
+    const sqlHead=sqlPaged?await this.readSqlCatalogHead():null;
+    if(sqlPaged&&sqlHead.revision!==S._sqlPaged.revision)throw new Error('Каталог SQLite изменился до синхронизации; обновите страницу');
+    const CH=5000,rows=sqlPaged?null:S.rows,version=S.catalogVersion;
+    const validate=()=>{if(sqlPaged){if(S._sqlPaged?.revision!==sqlHead.revision)throw new Error('Каталог SQLite изменился во время синхронизации');}else if(S.rows!==rows||S.catalogVersion!==version)throw new Error('Каталог изменился во время синхронизации');};
+    const payloadOf = p => {
+      const ozonExport=source==='app-ozon-export';
+      const ozonSource=ozonExport&&typeof ozonSourceAttributes==='function'?ozonSourceAttributes(p):null;
+      let ozonDescriptionOverride='';
+      if(ozonExport&&typeof HVC!=='undefined'&&String(HVC.descTemplate||'').trim()){
+        const mode=S.settings?.ozonDescMode||'source',hasSource=String(p.description||p.annotation||'').trim();
+        if((mode==='replace'||(mode==='fallback'&&!hasSource))&&typeof OzonExport!=='undefined')
+          ozonDescriptionOverride=OzonExport._renderLiquid(HVC.descTemplate,p)||'';
+      }
+      return ({ article: p.article, brand: p.brand || '', name: p.name || '', price: num(p.price), cost: num(p.cost),
       stock: num(p.stock), sales: num(p.sales), weight: num(p.weight), length: num(p.length), width: num(p.width),
       height: num(p.height), volume: num(p.volume), oe_numbers: p.oe_numbers || '', analog_list: p.analog_list || '',
-      category: p.category || '', tnved: p.tnved || '', applicability: p.applicability || '',
-      barcode: p.barcode || p.ean || '', image_url: p.image || p.photo || p.photo_url || p.image_url || '',
-      extra_photos: p.extra_photos || p.photos || '', ozon_sku: p.ozon_sku || p.sku || '',
+      category: p.category || '', tnved: ozonSource ? ozonSource.tnved : (p.tnved || ''), applicability: p.applicability || '',
+      barcode: p.barcode || p.ean || '', image_url: p.image || p.photo || p.photo_url || p.image_url || (p.custom && p.custom.image) || '',
+      extra_photos: p.extra_photos || p.photos || '', photo_article: p.photo_article || '',
+      uei_count: p.uei_count ?? '', wholesale_min: p.wholesale_min ?? '', ozon_sku: p.ozon_sku || p.sku || '',
       ozon_type: p.ozon_type || '', ozon_category: p.ozon_category || '', model: p.model || '',
       hazard_class: p.hazard_class || '', color: p.color || '', material: p.material || '',
-      country: p.country || '', warranty: p.warranty || '', diameter: p.diameter || '',
+      country: ozonSource ? ozonSource.country : (p.country || ''), warranty: ozonSource ? ozonSource.warranty : (p.warranty || ''), diameter: p.diameter || '',
       package_contents: p.package_contents || '', rich_content: p.rich_content || '',
-      description: p.description || p.annotation || '',
-      mark_required: p.markRequired === true ? 'Да' : (p.markRequired === false ? 'Нет' : ''),
+      description: p.description || p.annotation || '', ozon_description_override:ozonDescriptionOverride,
+      mark_required: (p.markRequired === true || p.hasMark === true) ? 'Да' : ((p.markRequired === false || p.hasMark === false) ? 'Нет' : ''),
       group_articles: p.group_articles || '', cross_numbers: p.cross_numbers || '',
       multiplicity: num(p.multiplicity || p.pack || p.qty_in_pack || 0), net_weight: num(p.net_weight || 0),
       old_price: num(p.old_price ?? p.oldPrice ?? p.priceOld ?? p.listPrice ?? 0),
@@ -30266,28 +30468,46 @@ const PyEngine = {
       })(),
       ozon_realfbs_delivery: num(p.ozon_realfbs_delivery || 0), ozon_failed_cost: num(p.ozon_failed_cost || 0),
       min_stock: num(p.minStock || 0), no_buy_pct: forecastNoBuyRateInfo(p, null, S.settings || {}).rate, fixed_cost: num(p.fixed || 0) });
-    const start=await this._fetch('/catalog/sync',{method:'POST',timeout:120000,body:JSON.stringify({action:'begin',total:rows.length,source:source||'app'})});
-    for (let i = 0; i < rows.length; i += CH) {
-      validate();
-      await this._fetch('/catalog/sync', { method: 'POST', timeout: 120000,
-        body: JSON.stringify({ action:'chunk',token:start.token,part:i/CH,rows:rows.slice(i,i+CH).map(payloadOf) }) });
+    };
+    const total=sqlPaged?sqlHead.total:rows.length;
+    const start=await this._fetch('/catalog/sync',{method:'POST',timeout:120000,body:JSON.stringify({action:'begin',total,source:source||'app'})});
+    let part=0;
+    if(sqlPaged){
+      const batch=[];
+      for(let offset=0;offset<sqlHead.total;offset+=1000){
+        validate();const page=await this.readSqlCatalogPage(offset,sqlHead.revision);
+        if(page.revision!==sqlHead.revision||!page.rows.length)throw new Error('Неполная постраничная синхронизация SQL-каталога');
+        batch.push(...page.rows.map(payloadOf));
+        if(batch.length>=CH||offset+1000>=sqlHead.total){
+          await this._fetch('/catalog/sync',{method:'POST',timeout:120000,body:JSON.stringify({action:'chunk',token:start.token,part:part++,rows:batch.splice(0)})});
+        }
+      }
+    }else for(let i=0;i<rows.length;i+=CH){
+      validate();await this._fetch('/catalog/sync',{method:'POST',timeout:120000,body:JSON.stringify({action:'chunk',token:start.token,part:part++,rows:rows.slice(i,i+CH).map(payloadOf)})});
     }
     validate();
-    await this._fetch('/catalog/sync',{method:'POST',timeout:600000,body:JSON.stringify({action:'commit',token:start.token})});
+    const appRevision=sqlPaged?sqlHead.revision:(S._sqlCatalogRevision||'');
+    await this._fetch('/catalog/sync',{method:'POST',timeout:600000,body:JSON.stringify({action:'commit',token:start.token,app_revision:appRevision})});
     validate();
+    if(resumePage&&this.processingMode()==='sql'){
+      const head=await this.readSqlCatalogHead(),part=Math.min(resumePage.part,Math.max(0,Math.ceil(head.total/1000)-1));
+      const page=await this.querySqlCatalogPage({offset:part*1000,revision:head.revision,q:S.filter?.q||'',cat:S.filter?.cat||'',brand:S.filter?.brand||''});replaceCatalogRows(page.rows);S._sqlCatalogRevision=head.revision;
+      S._sqlPaged={total:page.total,part,revision:head.revision,rownums:page.rownums,querySig:sqlCatalogQuerySignature()};this.renderSqlCatalogPager();applyFilter();
+    }
+    return {app_revision:appRevision,total};
   },
   async exportCatalog() {
     if (!await this.health()) { Toast.warn('Python-движок не запущен', 'Экспорт на движке недоступен — используйте обычный экспорт приложения.'); return; }
     await withProgress('Python: экспорт каталога', 'файл собирает движок', async () => {
-      await this._syncCatalog('app-export');
+      const syncState=(await this._syncCatalog('app-export'))||{};
       /* свежий пересчёт, чтобы колонки экономики в файле были актуальны */
       try {
         const st = this._settingsSnapshot();
-        await this._fetch('/catalog/recalc', { method: 'POST', timeout: 600000, body: JSON.stringify({ settings: st }) });
+        await this._fetch('/catalog/recalc', { method: 'POST', timeout: 600000, body: JSON.stringify({ settings: st, app_revision: syncState.app_revision }) });
       } catch (e) { throw new Error('Экспорт остановлен: не удалось обновить расчёты SQLite. ' + (e.message || e)); }
       const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 600000);
       try {
-        const r = await fetch(this.base() + '/export/catalog.xlsx', { signal: ctl.signal, headers: { 'X-UC-Token': this.token() } });
+        const r = await fetch(this.base() + '/export/catalog.xlsx?app_revision=' + encodeURIComponent(syncState.app_revision || ''), { signal: ctl.signal, headers: { 'X-UC-Token': this.token() } });
         if (!r.ok) throw new Error('HTTP ' + r.status);
         const blob = await r.blob();
         const a = document.createElement('a');
@@ -30298,6 +30518,7 @@ const PyEngine = {
           'Файл UC_catalog_engine.xlsx собран движком из SQLite: вкладка не строила XLSX и не зависала. Строк: ' + fmt(S.rows.length) + '.');
       } finally { clearTimeout(to); }
     });
+    if(S._sqlPageResume)await this.restoreSqlPage();
   },
   async dashboard() {
     if (!await this.health()) { Toast.warn('Python-движок не запущен', 'Сводка каталога на движке недоступна.'); return; }
@@ -30311,6 +30532,7 @@ const PyEngine = {
       ' · аномалий: цена<себест. ' + fmt(an.below_cost || 0) + ', нет габаритов ' + fmt(an.no_dims || 0) +
       ', нет OE ' + fmt(an.no_oe || 0) + (top ? ' · топ брендов по прибыли/мес: ' + top : '') +
       '. Один SQL-проход вместо перебора строк вкладки.');
+    if(S._sqlPageResume)await this.restoreSqlPage();
   },
   async priceHistory() {
     if (!await this.health()) { Toast.warn('Python-движок не запущен', 'История цен ведётся движком при импортах.'); return; }
@@ -30320,6 +30542,7 @@ const PyEngine = {
     Toast.ok('История цен на Python-движке (30 дней)',
       'Изменилась цена у ' + fmt(d.changed_sku || 0) + ' SKU: подорожало ' + fmt(d.rises || 0) +
       ', подешевело ' + fmt(d.falls || 0) + (top ? '. Крупнейшие: ' + top : '. История пишется движком при каждом импорте — чем дольше он работает, тем полнее картина.'));
+    if(S._sqlPageResume)await this.restoreSqlPage();
   },
   async snapshot() {
     if (!await this.health()) { Toast.warn('Python-движок не запущен', 'Снапшоты хранит движок в SQLite.'); return; }
@@ -30327,6 +30550,7 @@ const PyEngine = {
     const d = await this._fetch('/snapshots', { method: 'POST', timeout: 120000, body: JSON.stringify({ note: 'из приложения' }) });
     Toast.ok('Снапшот каталога сохранён на движке',
       'Снимок #' + fmt(d.snapshot_id || 0) + ': ' + fmt(d.total || 0) + ' SKU (цены, себестоимость, остатки). Сравнение снимков: GET /snapshots/diff?from=ID&to=ID у движка.');
+    if(S._sqlPageResume)await this.restoreSqlPage();
   },
   async analogHints() {
     if (!await this.health()) { Toast.warn('Python-движок не запущен', 'Подсказки аналогов считает движок.'); return; }
@@ -30336,6 +30560,7 @@ const PyEngine = {
     Toast.ok('Подсказки аналогов от движка — только для ручной проверки',
       'Найдено пар-кандидатов: ' + fmt(d.total_found || 0) + (top ? '. Например: ' + top : '') +
       '. Автоматически аналоги НЕ проставлены (запрет авто-поиска): проверьте пары и внесите вручную или через очередь проверки.');
+    if(S._sqlPageResume)await this.restoreSqlPage();
   },
   async snapshotDiff() {
     if (!await this.health()) { Toast.warn('Python-движок не запущен', 'Снапшоты хранит движок в SQLite.'); return; }
@@ -30390,68 +30615,101 @@ const PyEngine = {
     if(!selectedColumns.length) throw new Error('Колонки не выбраны');
     const isXlsx = format !== 'csv';
     const catalogRows=S.rows,catalogRevision=S.catalogVersion||0,settings=JSON.stringify(S.settings),mode=this.processingMode();
+    const sqlHead=S._sqlPaged?await this.readSqlCatalogHead():null,sqlRevision=sqlHead?.revision||'';
+    if(sqlHead&&sqlRevision!==S._sqlPaged.revision)throw new Error('Каталог SQLite изменился; обновите страницу перед экспортом');
     const validateSnapshot=()=>{
       if(S.rows!==catalogRows||(S.catalogVersion||0)!==catalogRevision||JSON.stringify(S.settings)!==settings||this.processingMode()!==mode)
         throw new Error('Каталог, режим или настройки изменились во время экспорта. Повторите выгрузку.');
     };
     await withProgress('Python: экспорт каталога', 'файл собирает движок из SQLite', async () => {
-      await this._syncCatalog('app-export-fmt');
+      const syncState=(await this._syncCatalog('app-export-fmt'))||{};
       validateSnapshot();
-      await this._fetch('/catalog/recalc', { method: 'POST', timeout: 600000, body: JSON.stringify({ settings: this._settingsSnapshot() }) });
+      await this._fetch('/catalog/recalc', { method: 'POST', timeout: 600000, body: JSON.stringify({ settings: this._settingsSnapshot(),app_revision:syncState.app_revision }) });
       validateSnapshot();
       const requested=articles ? new Set(articles.map(p=>JSON.stringify([p.article,p.brand || '']))) : null;
-      const exportRows=S.rows.filter(p=>!requested || requested.has(JSON.stringify([p.article,p.brand || ''])));
       const useFormulas=isXlsx && (!$('#expFormulas') || $('#expFormulas').classList.contains('on'));
       /* v12.9.204: движок собирает те же два листа, что и браузер, — «Товары»
          со всеми выбранными колонками и короткую «Юнит-экономику» по схеме
          UnitEconSheet (движок сам добавляет её колонки и формулы). */
       const sheets=isXlsx ? [{name:'Товары',indices:selectedColumns.map((c,i)=>i)},
         {name:'Юнит-экономика',indices:selectedColumns.map((c,i)=>i)}] : null;
-      // Shared presentation semantics: src/custom, unavailable values, text codes and numeric formats.
-      const cells=exportRows.map((p,rowIndex)=>({article:p.article,brand:p.brand || '',
-        custom:p.custom || {},
-        custom_dates:Object.keys(p.custom || {}).filter(k=>p.custom[k] instanceof Date),
-        custom_nonfinite:Object.keys(p.custom || {}).filter(k=>typeof p.custom[k]==='number' && !Number.isFinite(p.custom[k])),
-        custom_special:Object.fromEntries(Object.entries(p.custom || {}).filter(([k,v])=>typeof v==='number' && !Number.isFinite(v)).map(([k,v])=>[k,Number.isNaN(v)?'NaN':v<0?'-Infinity':'Infinity'])),
-        values:selectedColumns.map(c=>c.custom ? null : exportCatalogCellValue(c,p)),
-        formula_context:{...Object.fromEntries(['modelReviewRequired','noBuyInconsistent','priceInputsIncomplete','missingTariffBlocked'].filter(k=>p[k]!==undefined).map(k=>[k,p[k]])),mp:Object.fromEntries(Object.entries(p.mp || {}).map(([mp,result])=>[mp,Object.fromEntries(['inputUnavailable','returnRateInvalid','comparisonEligible'].filter(k=>result && result[k]!==undefined).map(k=>[k,result[k]]))]))}}));
-      await this._download('/export/catalog' + (isXlsx ? '.xlsx' : '.csv'),
-        { articles: articles || null, columns: selectedColumns.map((c,i) => ['__export_'+i,c.n]),
-          export_cells:cells, sheets, formula_options:{enabled:useFormulas,dim_unit:currentDimUnit()},
-          column_meta:selectedColumns.map(c=>({key:c.k,group:c.g,server_formula:!!c.xl,custom:c.custom || null,custom_format:!!c.f,custom_text:!!c.txt,width:c.w || 14,format:c.txt ? '@' : c.f || ''})),
+      // Compute presentation cells one SQL page at a time; never hydrate the catalog in the tab.
+      const columns=selectedColumns.map((c,i)=>['__export_'+i,c.n]),column_meta=selectedColumns.map(c=>({key:c.k,group:c.g,server_formula:!!c.xl,custom:c.custom || null,custom_format:!!c.f,custom_text:!!c.txt,width:c.w || 14,format:c.txt ? '@' : c.f || ''}));
+      let stage=null,exportCount=0;
+      const config={columns,column_meta,formula_options:{enabled:useFormulas,dim_unit:currentDimUnit()},sheets,revision:sqlRevision,app_revision:sqlHead?.revision||''};
+      try {
+        if(sqlHead){
+          const begun=await this._fetch('/app/catalog/export-stage',{method:'POST',timeout:120000,body:JSON.stringify({action:'begin',config})});stage=begun.token;
+          for(let offset=0;offset<sqlHead.total;offset+=1000){
+            validateSnapshot();
+            const page=await this.querySqlCatalogPage({offset,revision:sqlRevision,q:'',cat:'',brand:'',mp:'',status:'',tariff:'',showExcluded:true,sort:'',dir:1});
+            if(page.revision!==sqlRevision)throw new Error('Каталог SQLite изменился во время экспорта');
+            const picked=requested?page.rows.filter(p=>requested.has(JSON.stringify([p.article,p.brand||'']))):page.rows;
+            for(let at=0;at<picked.length;at+=1000){
+              const batch=picked.slice(at,at+1000),cells=batch.map(p=>({article:p.article,brand:p.brand||'',custom:p.custom||{},custom_dates:Object.keys(p.custom||{}).filter(k=>p.custom[k] instanceof Date),custom_nonfinite:Object.keys(p.custom||{}).filter(k=>typeof p.custom[k]==='number'&&!Number.isFinite(p.custom[k])),custom_special:Object.fromEntries(Object.entries(p.custom||{}).filter(([k,v])=>typeof v==='number'&&!Number.isFinite(v)).map(([k,v])=>[k,Number.isNaN(v)?'NaN':v<0?'-Infinity':'Infinity'])),values:selectedColumns.map(c=>c.custom?null:exportCatalogCellValue(c,p)),formula_context:{...Object.fromEntries(['modelReviewRequired','noBuyInconsistent','priceInputsIncomplete','missingTariffBlocked'].filter(k=>p[k]!==undefined).map(k=>[k,p[k]])),mp:Object.fromEntries(Object.entries(p.mp||{}).map(([mp,result])=>[mp,Object.fromEntries(['inputUnavailable','returnRateInvalid','comparisonEligible'].filter(k=>result&&result[k]!==undefined).map(k=>[k,result[k]]))]))}}));
+              await this._fetch('/app/catalog/export-stage',{method:'POST',timeout:120000,body:JSON.stringify({action:'chunk',token:stage,offset:exportCount,cells})});exportCount+=cells.length;
+            }
+          }
+        } else {
+          const makeCell=p=>({article:p.article,brand:p.brand||'',custom:p.custom||{},custom_dates:Object.keys(p.custom||{}).filter(k=>p.custom[k] instanceof Date),custom_nonfinite:Object.keys(p.custom||{}).filter(k=>typeof p.custom[k]==='number'&&!Number.isFinite(p.custom[k])),custom_special:Object.fromEntries(Object.entries(p.custom||{}).filter(([k,v])=>typeof v==='number'&&!Number.isFinite(v)).map(([k,v])=>[k,Number.isNaN(v)?'NaN':v<0?'-Infinity':'Infinity'])),values:selectedColumns.map(c=>c.custom?null:exportCatalogCellValue(c,p)),formula_context:{mp:p.mp||{}}});
+
+          const begun=await this._fetch('/app/catalog/export-stage',{method:'POST',timeout:120000,body:JSON.stringify({action:'begin',config})});stage=begun.token;
+          for(let i=0;i<S.rows.length;i+=1000){const batch=S.rows.slice(i,i+1000).map(makeCell);await this._fetch('/app/catalog/export-stage',{method:'POST',timeout:120000,body:JSON.stringify({action:'chunk',token:stage,offset:i,cells:batch})});exportCount+=batch.length;}
+        }
+        validateSnapshot();
+        await this._download('/export/catalog' + (isXlsx ? '.xlsx' : '.csv'),
+        { articles: articles || null, app_revision:syncState.app_revision, columns, export_stage:stage, sheets, formula_options:config.formula_options,
+          column_meta,
           protect:!$('#expProtect') || $('#expProtect').classList.contains('on'),
           enc: $('#expEnc') ? $('#expEnc').value : 'utf-8', delimiter: $('#expDelim') ? $('#expDelim').value : ';' }, isXlsx ? 'UC_catalog_engine.xlsx' : 'UC_catalog_engine.csv', undefined, validateSnapshot);
+      await this._fetch('/app/catalog/export-stage',{method:'POST',timeout:30000,body:JSON.stringify({action:'cancel',token:stage})});stage=null;
       Toast.ok('Каталог экспортирован на Python-движке (SQL)',
         'Файл собран движком из SQLite без сохранения в IndexedDB и без построения XLSX во вкладке. Колонки — выбранные поля, объём: ' +
-        fmt(articles ? articles.length : S.rows.length) + ' SKU.');
+        fmt(exportCount) + ' SKU.');
+      } catch(e) {
+        if(stage)try{await this._fetch('/app/catalog/export-stage',{method:'POST',timeout:30000,body:JSON.stringify({action:'cancel',token:stage})});}catch(ignore){}
+        throw e;
+      }
     });
     return true;
   },
-  async exportOzon(format, articlesOverride) {
+  async exportOzon(format, articlesOverride, optionsOverride) {
     if (!await this.health()) { Toast.warn('Python-движок не запущен', 'Выгрузка OZON на движке недоступна — используйте обычный экспорт OZON приложения.'); return; }
-    const isXlsx = format === 'xlsx';
-    const rows=S.rows,version=S.catalogVersion,settings=JSON.stringify(S.settings),mode=this.processingMode();
-    const reference=()=>JSON.stringify(typeof OzonReference!=='undefined'&&OzonReference.hasData()?OzonReference.entries().map(e=>({category:e.cat,type:e.type})):[]);
-    const pairsSnapshot=reference();
+    const isXlsx = format === 'xlsx',options=optionsOverride||{};
+    let rows,version,settings,mode,pairsSnapshot;
+    const reference=()=>{const has=typeof OzonReference!=='undefined'&&typeof OzonReference.hasData==='function'&&OzonReference.hasData(),ref=has?OzonReference._ref:null;return JSON.stringify({pairs:has?OzonReference.entries().map(e=>({category:e.cat,type:e.type})):[],snapshot:ref?{allItems:Array.isArray(ref.allItems)?ref.allItems:null,items:Array.isArray(ref.items)?ref.items:[]}:null,scope:typeof OzonReference!=='undefined'&&typeof OzonReference.scope==='function'?OzonReference.scope():'auto'});};
     const validate=()=>{if(S.rows!==rows||S.catalogVersion!==version||JSON.stringify(S.settings)!==settings||this.processingMode()!==mode||reference()!==pairsSnapshot)throw new Error('Каталог, настройки или справочник изменились во время выгрузки OZON');};
-    await withProgress('Python: экспорт OZON', (isXlsx ? 'XLSX' : 'CSV') + ' шаблона собирает движок', async () => {
+    await withProgress('Python: экспорт OZON', (isXlsx ? 'XLSX' : 'CSV') + ' шаблона собирает движок', async prog => {
+      if(options.priceMode==='ozon_calc')await this.recalcAndApply(text=>Prog.msg(text));
+      rows=S.rows;version=S.catalogVersion;settings=JSON.stringify(S.settings);mode=this.processingMode();pairsSnapshot=reference();
       await this.prepareOzonTyping(S.rows);
-      await this._syncCatalog('app-ozon-export');
+      const syncState=(await this._syncCatalog('app-ozon-export'))||{};
       validate();
-      await this._fetch('/ozon/pairs/import',{method:'POST',timeout:120000,body:JSON.stringify({pairs:JSON.parse(pairsSnapshot),replace:true})});
+      const refPayload=JSON.parse(pairsSnapshot);
+      await this._fetch('/ozon/pairs/import',{method:'POST',timeout:120000,body:JSON.stringify({...refPayload,replace:true})});
       validate();
-      const discount = (typeof ozonDiscountPct === 'function') ? ozonDiscountPct() : 0;
+      const discount = Number.isFinite(Number(options.discountPct)) ? Number(options.discountPct) : ((typeof ozonDiscountPct === 'function') ? ozonDiscountPct() : 0);
       const selArticles = articlesOverride !== undefined ? articlesOverride
         : (S.sel && S.sel.size && typeof selKey === 'function')
         ? S.rows.filter(p => S.sel.has(selKey(p))).map(p => ({ article: p.article, brand: p.brand || '' })) : null;
+      const selectedKeys=selArticles?new Set(selArticles.map(x=>String(x.article)+'\u001f'+String(x.brand||''))):null;
+      const rateContext={scheme:typeof ozonActiveScheme==='function'?ozonActiveScheme(S.settings):'',global_pct:S.settings?.ozonCommissionPct,
+        global_confirmed:String(S.settings?.ozonRateConfirmed||'0'),global_scheme:String(S.settings?.ozonRateVerifiedScheme||''),
+        global_verified_at:String(S.settings?.ozonRateVerifiedAt||''),ttl_days:Math.max(1,Number(S.settings?.ozonRateTtlDays??30))};
+      const rateAcceptance=S.rows.filter(p=>!selectedKeys||selectedKeys.has(String(p.article)+'\u001f'+String(p.brand||'')))
+        .map(p=>{const pair=typeof OzonReference!=='undefined'&&typeof OzonReference.exportPair==='function'?OzonReference.exportPair(p):{status:'unverified',reason:''};return {article:String(p.article||''),brand:String(p.brand||''),accepted:typeof ozonRateAcceptedByModel==='function'&&ozonRateAcceptedByModel(p,S.settings),
+          own_rate:p.ozon_commission!==undefined&&p.ozon_commission!==null&&p.ozon_commission!=='',commission:p.ozon_commission??null,
+          review_unverified:p._ozonCommissionUnverified,reviewed_scheme:String(p._ozonCommissionVerifiedScheme||''),review_signature:String(p._ozonCommissionSignature||''),reviewed_at:String(p._ozonCommissionVerifiedAt||''),
+          type_source:String(p.ozon_type_src||''),type_basis:String(p.ozon_type_basis||''),pair_status:String(pair.status||''),pair_reason:String(pair.reason||'')};});
+      const body={articles:selArticles,app_revision:syncState.app_revision,rate_context:rateContext,rate_acceptance:rateAcceptance,discount_pct:discount,vat:options.vat||'Не облагается',
+        vehicle_type:options.vehicleType||'Легковые автомобили',fast_reviews:options.fastReviews===true,
+        installment:options.installment||'',price_mode:options.priceMode||'cost',default_brand:options.defaultBrand||'',
+        chz_codes:options._chzRules&&Array.isArray(options._chzRules.items)?options._chzRules.items:[]};
       const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 600000);
       try {
         const ext = isXlsx ? 'xlsx' : 'csv';
-        const r = selArticles
-          ? await fetch(this.base() + '/export/ozon.' + ext, { method: 'POST', signal: ctl.signal,
-              headers: { 'X-UC-Token': this.token(), 'Content-Type': 'application/json' },
-              body: JSON.stringify({ articles: selArticles, discount_pct: discount }) })
-          : await fetch(this.base() + '/export/ozon.' + ext + '?discount_pct=' + encodeURIComponent(discount), { signal: ctl.signal, headers: { 'X-UC-Token': this.token() } });
+        const r = await fetch(this.base() + '/export/ozon.' + ext, { method: 'POST', signal: ctl.signal,
+          headers: { 'X-UC-Token': this.token(), 'Content-Type': 'application/json' },body:JSON.stringify(body) });
         if (!r.ok) throw new Error('HTTP ' + r.status);
         const blob = await r.blob();
         validate();
@@ -30460,8 +30718,8 @@ const PyEngine = {
         document.body.appendChild(a); a.click(); a.remove();
         setTimeout(() => URL.revokeObjectURL(a.href), 5000);
         Toast.ok('Выгрузка OZON собрана на Python-движке (SQL)',
-          'Файл UC_ozon_engine.' + ext + ': шаблон 46 колонок, строк ' + fmt(selArticles ? selArticles.length : S.rows.length) +
-          '. Проверьте колонки «Ошибка/Недочёты» в файле перед загрузкой в кабинет; полная проверка приложения (пары категорий, источники ТН ВЭД) пока остаётся в браузерной выгрузке.');
+          'Файл UC_ozon_engine.' + ext + ': 46 колонок шаблона + 2 справочные колонки, строк ' + fmt(selArticles ? selArticles.length : S.rows.length) +
+          '. Перед загрузкой в кабинет проверьте колонки «Ошибка/Недочёты»: SQL-маршрут запускает общую проверку обязательных полей и сообщает о числе SKU с ошибками; источники ТН ВЭД и пары категорий остаются справочными и требуют проверки по товару.');
       } finally { clearTimeout(to); }
     });
   },
@@ -30881,6 +31139,14 @@ const PyEngine = {
         for(const k of r.removed || []) delete p[k]; Object.assign(p,r.fields); });
     }
   },
+  buildHvcReference() {
+    const scope=HVC.identityScope(S.rows),unsafe=new Set();
+    for(const key of HVC.parts.keys())if(HVC.identityUnsafeKey(key))unsafe.add(key);
+    for(const p of S.rows){const key=HVC.keyOf(p);if(HVC.identityUnsafeKey(key))unsafe.add(key);}
+    for(const p of S.rows)if(HVC.identityUnsafe(p,scope))unsafe.add(HVC.keyOf(p));
+    const unsafeOe={get length(){let n=0;for(const key of HVC.oe.keys())if(HVC.identityUnsafeOe(key))n++;return n;},*[Symbol.iterator](){for(const key of HVC.oe.keys())if(HVC.identityUnsafeOe(key))yield key;}};
+    return {parts:SqlMemory.view(HVC.parts),oe:SqlMemory.view(HVC.oe),byArt:SqlMemory.view(HVC.byArt,([k,v])=>[k,[...v]]),byOe:SqlMemory.view(HVC.byOe,([k,v])=>[k,[...v]]),unsafeKeys:SqlMemory.view(unsafe),unsafeOe,groupSeparator:OE_DELIMITERS[oeMode()].join};
+  },
   async uploadHvcReference(reference,prog) {
     const started=Date.now();
     const fields=['parts','oe','byArt','byOe','unsafeKeys','unsafeOe'];
@@ -30929,12 +31195,7 @@ const PyEngine = {
   async enrichHvcRows(rows,prog,mode) {
     if(!rows.length)return 0;
     await this.processingAvailable();
-    const scope=HVC.identityScope(S.rows),unsafe=new Set();
-    for(const key of HVC.parts.keys())if(HVC.identityUnsafeKey(key))unsafe.add(key);
-    for(const p of S.rows){const key=HVC.keyOf(p);if(HVC.identityUnsafeKey(key))unsafe.add(key);}
-    for(const p of S.rows)if(HVC.identityUnsafe(p,scope))unsafe.add(HVC.keyOf(p));
-    const unsafeOe={get length(){let n=0;for(const key of HVC.oe.keys())if(HVC.identityUnsafeOe(key))n++;return n;},*[Symbol.iterator](){for(const key of HVC.oe.keys())if(HVC.identityUnsafeOe(key))yield key;}};
-    const reference={parts:SqlMemory.view(HVC.parts),oe:SqlMemory.view(HVC.oe),byArt:SqlMemory.view(HVC.byArt,([k,v])=>[k,[...v]]),byOe:SqlMemory.view(HVC.byOe,([k,v])=>[k,[...v]]),unsafeKeys:SqlMemory.view(unsafe),unsafeOe,groupSeparator:OE_DELIMITERS[oeMode()].join};
+    const reference=this.buildHvcReference();
     const before=rows.map(p=>SqlMemory.digest(p)),catalog=S.rows,rowCount=rows.length,catalogCount=catalog.length,version=S.catalogVersion,staged=[];
     let changed=0;
     const referenceId=await this.uploadHvcReference(reference,prog);
@@ -30961,38 +31222,35 @@ const PyEngine = {
   },
   async enrichFull(modeOverride) {
     await this.processingAvailable();
-    return withProgress('SQLite: обогащение HVC', 'пакетная передача графа и строк', async prog => {
-      const processed=S.rows.length;
-      const changed=await this.enrichHvcRows(S.rows,prog,modeOverride || HVC.enrichMode());
-      bumpVersion();
-      S._econPending=true; persistEconPending();
-      await persistImportOrThrow('Результат обогащения не сохранён');
-      Table.paint();
-      Toast.ok('Обогащение HVC выполнено движком',fmt(processed)+' SKU · изменено '+fmt(changed));
-      return {processed,changed};
+    return withProgress('SQLite: обогащение HVC', 'индексы и строки обрабатываются на сервере', async prog => {
+      if(this._syncCatalog)await this._syncCatalog('app-enrich-full');
+      const result=await this._fetch('/catalog/enrich-full',{method:'POST',timeout:600000,body:JSON.stringify({
+        enrich_mode:modeOverride||HVC.enrichMode(),cat_mode:HVC.enrichCatMode(),
+        enrich_cols:Object.fromEntries(HVC.EN_COLS.map(k=>[k,HVC.enCol(k)])),
+        dimension_policy:{limits:AnomalyDetector.limits||[],blocked:AnomalyDetector.blockedPairs||[]},
+        app_revision:S._sqlPaged?.revision||S._sqlCatalogRevision
+      })});
+      if(result.canonical?.revision){S._sqlCatalogRevision=result.canonical.revision;if(S._sqlPaged)S._sqlPaged.revision=result.canonical.revision;}
+      bumpVersion();S._econPending=true;persistEconPending();
+      if(S._sqlPageResume)await this.restoreSqlPage();
+      else if(S._sqlPaged)await this.loadSqlCatalogPage(S._sqlPaged.part);
+      else {try{Table.paint();}catch(e){}}
+      const filled=Object.values(result.filled||{}).reduce((n,v)=>n+(Number(v)||0),0);
+      Toast.ok('Обогащение HVC выполнено движком',fmt(result.processed||0)+' SKU · заполнено полей '+fmt(filled));
+      return result;
     });
   },
   async enrichOe() {
     if (!await this.health()) { Toast.warn('Python-движок не запущен', 'Обогащение на движке недоступно — используйте обогащение приложения.'); return; }
     await withProgress('Python: обогащение по OE', 'группы и заполнение пустых полей в SQLite', async () => {
-      /* актуальный каталог — в движок, затем обогащение и подмешивание обратно */
-      const CH = 5000;
-      const payloadOf = p => ({ article: p.article, brand: p.brand || '', name: p.name || '', price: num(p.price), cost: num(p.cost),
-        stock: num(p.stock), sales: num(p.sales), weight: num(p.weight), length: num(p.length), width: num(p.width),
-        height: num(p.height), volume: num(p.volume), oe_numbers: p.oe_numbers || '', analog_list: p.analog_list || '' });
-      for (let i = 0; i < S.rows.length; i += CH) {
-        await this._fetch('/import/rows', { method: 'POST', timeout: 120000,
-          body: JSON.stringify({ rows: S.rows.slice(i, i + CH).map(payloadOf), source: 'app-enrich', final: i + CH >= S.rows.length }) });
-      }
-      const res = await this._fetch('/catalog/enrich', { method: 'POST', timeout: 600000, body: '{}' });
-      const products = await this._pullProducts();
-      const m = this._mergeProducts(products, true);
+      await this._syncCatalog('app-enrich-oe');
+      const res=await this._fetch('/catalog/enrich',{method:'POST',timeout:600000,body:'{}'});
       bumpVersion();
-      try { Table.paint(); } catch (e) { }
-      Toast.ok('Обогащение по OE выполнено на движке',
-        'OE-групп: ' + fmt(res.groups || 0) + ' · заполнено названий ' + fmt((res.filled || {}).name || 0) +
-        ', габаритов ' + fmt((res.filled || {}).dims || 0) + ', аналогов ' + fmt((res.filled || {}).analog_list || 0) +
-        ' · в таблицу подмешано строк: ' + fmt(m.touched) + '. Заполнялись только пустые поля.');
+      if(S._sqlPageResume)await this.restoreSqlPage();
+      else if(S._sqlPaged)await this.loadSqlCatalogPage(S._sqlPaged.part);
+      else if(this.processingMode()==='sql')await this.loadSqlCatalog();
+      else {await this._mergeProductsFromEngine(true);try{Table.paint();}catch(e){}}
+      Toast.ok('Обогащение по OE выполнено на движке','OE-групп: '+fmt(res.groups||0)+' · заполнено названий '+fmt((res.filled||{}).name||0)+', габаритов '+fmt((res.filled||{}).dims||0)+', аналогов '+fmt((res.filled||{}).analog_list||0)+'. Заполнялись только пустые поля.');
     });
   },
   async enqueuePrices(items) {
@@ -33823,7 +34081,7 @@ const Import = {
       }
       const conflictActions=$('#impConflictActions');if(conflictActions)conflictActions.hidden=true;
       const applyStatus = $('#impApplyStatus'); if (applyStatus) { applyStatus.textContent = ''; applyStatus.hidden = true; }
-      S.pending = { file: file.name, sourceId:source?.id, headers, body, advisorTemplate, map: (guess ? guess.config : autoMap(headers)).map(m => ({ ...m })) };
+      S.pending = { file: file.name, sourceId:source?.id, sqlSource:source?.sql?source.body._sqlSource:null, headers, body, advisorTemplate, map: (guess ? guess.config : autoMap(headers)).map(m => ({ ...m })) };
       Import.normalize();
       Import.render();
       $('#impFileName').innerHTML = `<i class="fa-solid fa-file-lines" style="color:var(--teal)"></i> ${esc(file.name)} · ${fmt(body.length)} строк · ${headers.length} колон${headers.length % 10 === 1 && headers.length % 100 !== 11 ? 'ка' : headers.length % 10 >= 2 && headers.length % 10 <= 4 && (headers.length % 100 < 10 || headers.length % 100 > 20) ? 'ки' : 'ок'}`;
@@ -33935,6 +34193,58 @@ const Import = {
     S.pending.map.push({ src: S.pending.headers[0], field: '', target: name, type: 'text', def: '1', enabled: true, isNew: true, virtual: true });
     Import.render(); Toast.ok('Колонка создана', '«' + name + '» — значение по умолчанию применится ко всем строкам');
   },
+  async applySqlParsedEnrichment() {
+    const pending=S.pending,source=pending?.sqlSource;
+    if(!source||PyEngine.processingMode()!=='sql'||!S._sqlPaged)return false;
+    const allowOe=$('#impOe')?.classList.contains('on')===true;
+    const sqlHead=await PyEngine.readSqlCatalogHead();
+    if(sqlHead.revision!==S._sqlPaged.revision)throw new Error('Каталог SQLite изменился до применения импорта');
+    const firstPrice=sqlHead.total===0;
+    const enrichOnly=!firstPrice&&!!$('#impEnrichOnly')?.checked;
+    this.applyPriceIsCost();
+    const fields=new Set(['article','originalArticle','brand','name','oe_numbers','oe_list','oe','analog_list','group_articles','category','category_type','category_src','ozon_category','ozon_type','ozon_description_category_id','ozon_type_id','tnved','applicability','warranty','country','price','cost','ozon_commission','ozon_limit_price','ozon_logistics','ozon_realfbs_delivery','ozon_failed_cost','weight','net_weight','length','width','height','volume','stock','minStock','sales','noBuyPct','fixed','visible','visibleReason','markRequired','markStatus','markCode','barcode','multiplicity','image_url','dimensions_str','currency']);
+    const mapping=(pending.map||[]).filter(m=>m.enabled&&!isRemovedDbsName(m.src)&&!isRemovedDbsName(m.field)&&!isRemovedDbsName(m.target));
+    if((!mapping.some(m=>m.field==='article')&&!(allowOe&&sqlHead.total>0&&mapping.some(m=>m.field==='oe_numbers')))||mapping.some(m=>m.field?!fields.has(m.field):!String(m.target||'').trim()))return false;
+    const importMode=$('#impMode')?.value||'upsert';
+    if(!['upsert','replace','newonly'].includes(importMode))return false;
+    if(importMode==='replace'&&!mapping.some(m=>m.field==='article'))throw new Error('Режим «Заменить» требует колонку артикула: OE-only файл нельзя использовать для скрытия отсутствующих SKU.');
+    const result=await PyEngine._fetch('/app/catalog/import-parsed',{method:'POST',timeout:600000,body:JSON.stringify({
+      parse_id:source.parseId,revision:S._sqlPaged.revision,enrich_only:enrichOnly,allow_oe:allowOe,mode:importMode,keep_visibility:!!$('#impKeepVisibility')?.checked,dimension_limits:AnomalyDetector.limits,oe_mode:oeMode(),filename:pending.file,mapping:mapping.map(({src,field,enabled,target,type,def,virtual})=>({src,field,enabled,target,type,def,virtual}))
+    })});
+    S._sqlCatalogRevision=result.revision;
+    for(const m of mapping){
+      if(m.field||!String(m.target||'').trim())continue;
+      const key=String(m.target).trim();
+      if(!S.custom.some(c=>c.key===key||c.name===key))S.custom.push({key,name:key,type:['text','num','date'].includes(m.type)?m.type:'text',def:m.def||'',fromFile:pending.file||''});
+    }
+    // SQL parsed imports intentionally defer economics just like browser imports;
+    // persist the pending marker as soon as the catalog transaction commits.
+    S._econPending=true;persistEconPending();
+    if(S._sqlPaged){S._sqlPaged.revision=result.revision;S._sqlPaged.total=result.total||0;S._sqlPaged.part=0;}
+    if(result.total>0)await PyEngine.loadSqlCatalogPage(0);
+    else if(S._sqlPaged){replaceCatalogRows([]);S._sqlPaged.total=0;S._sqlPaged.revision=result.revision;PyEngine.renderSqlCatalogPager();}
+    const hvcFields=new Set(['weight','net_weight','length','width','height','volume','oe_numbers','oe_list','oe','category','subcategory','applicability']);
+    const runHvc=!firstPrice&&mapping.some(m=>hvcFields.has(m.field));
+    if(runHvc){
+      await PyEngine._syncCatalog('app-import-hvc');
+      const hvcReferenceId=await PyEngine.uploadHvcReference(PyEngine.buildHvcReference());
+      let hvcResult;
+      try{hvcResult=await PyEngine._fetch('/catalog/enrich-full',{method:'POST',timeout:600000,body:JSON.stringify({
+        enrich_mode:typeof HVC!=='undefined'?HVC.enrichMode():'auto',cat_mode:typeof HVC!=='undefined'?HVC.enrichCatMode():'artbrand',
+        enrich_cols:typeof HVC!=='undefined'?Object.fromEntries(HVC.EN_COLS.map(k=>[k,HVC.enCol(k)])):null,
+        dimension_policy:{limits:AnomalyDetector.limits||[],blocked:AnomalyDetector.blockedPairs||[],group_separator:OE_DELIMITERS[oeMode()].join},
+        target_source:S.settings.enrichRelatedOnImport===false?String(pending.file||''):null,oe_depth:1,hvc_reference_id:hvcReferenceId,app_revision:S._sqlPaged?.revision||S._sqlCatalogRevision
+      })});}finally{
+        try{await PyEngine._fetch('/catalog/hvc-reference',{method:'POST',timeout:10000,body:JSON.stringify({action:'release',token:hvcReferenceId})});}catch(cleanup){console.warn('[UC] временный HVC-реестр не удалён:',cleanup);}
+      }
+      if(hvcResult.canonical?.revision){S._sqlCatalogRevision=hvcResult.canonical.revision;if(S._sqlPaged)S._sqlPaged.revision=hvcResult.canonical.revision;}
+      if(result.total>0)await PyEngine.loadSqlCatalogPage(Math.min(S._sqlPaged?.part||0,Math.max(0,Math.ceil(result.total/1000)-1)));
+      S._lastSqlImportHvc=hvcResult;
+    }
+    S.pending=null;this._priceFileDone=true;modal('#mImport',false);applyFilter();UI.fillFilters();Table.paint();Dash._agg=null;
+    Toast.ok('SQL-импорт применён на сервере',`Добавлено ${fmt(result.added||0)} · обновлено ${fmt(result.updated||0)} SKU · пропущено ${fmt(result.skipped||0)} · полный каталог в браузер не загружался.`);
+    return true;
+  },
   /* v10.4: явный API программного импорта (почта) — вместо скрытой сборки S.pending снаружи модуля. */
   applyRows({ file, headers, body, map, keyMode, mode, keepVisibility }) {
     BrowserImportIO.assertStorage();
@@ -33949,11 +34259,15 @@ const Import = {
     if (!S.pending || !S.pending.body || !S.pending.body.length) { Toast.err('Нет данных импорта', 'Файл не загружен или пуст'); return; }
     /* v11-аудит: artCol мог устареть после ручных правок маппинга — пересчитываем. */
     Import.normalize();
-    if (S.pending.artCol === -1 && !(S.rows.length&&S.pending.map.some(m=>m.enabled&&['oe_numbers','oe_list','oe'].includes(m.field)))) { Toast.err('Не выбран ключ', 'Для первого прайса нужен артикул; для обогащения — артикул и бренд либо OE'); return; }
+    if (S.pending.artCol === -1 && !(PyEngine.processingMode()==='sql'&&S._sqlPaged&&$('#impOe')?.classList.contains('on')&&S.pending.map.some(m=>m.enabled&&['oe_numbers','oe_list','oe'].includes(m.field))) && !(S.rows.length&&S.pending.map.some(m=>m.enabled&&['oe_numbers','oe_list','oe'].includes(m.field)))) { Toast.err('Не выбран ключ', 'Для первого прайса нужен артикул; для обогащения — артикул и бренд либо OE'); return; }
     const sourceId=S.pending.sourceId;let collisionRun=sourceId?uid('lookup'):null,checkpoint=null,catalogLookup=null;
     if(S.pending.body._sqlSource&&PyEngine.processingMode()!=='sql')throw new Error('SQL-источник нельзя применять в браузерном режиме; откройте файл заново после переключения.');
     if(sourceId&&PyEngine.processingMode()!=='browser')throw new Error('Источник IndexedDB нельзя применять в SQL-режиме');
     return BrowserImportSources.exclusive(()=>withProgress('Применение импорта', 'нормализация → upsert по ключу → OE-группы', async prog => {
+      if(S.pending?.sqlSource&&PyEngine.processingMode()==='sql'){
+        if(await this.applySqlParsedEnrichment())return;
+        throw new Error('Этот SQL-импорт содержит режимы или поля, которые ещё не перенесены на сервер. Каталог не изменён; для сохранения текущего поведения переключитесь в браузерный режим или используйте простой upsert-импорт существующих SKU без OE-объединения и пользовательских колонок.');
+      }
       if(sourceId&&PyEngine.processingMode()!=='browser')throw new Error('Источник IndexedDB нельзя применять в SQL-режиме');
       if(S.pending.body._sqlSource&&PyEngine.processingMode()!=='sql')throw new Error('SQL-источник нельзя применять после переключения режима');
       if(sourceId)BrowserImportSources.active.add(sourceId);
@@ -40634,10 +40948,11 @@ function syncOzonDiscountPct() {
   if ([...el.options].some(o => o.value === want)) el.value = want;
   if (el.dataset.discountBound) return;
   el.dataset.discountBound = '1';
-  el.addEventListener('change', () => {
+  el.addEventListener('change', () => runSettingsUiChange(el,'Не удалось сохранить скидку Ozon','ozonDiscountPct',async()=>{
     S.settings.ozonDiscountPct = Number(el.value) || 0;
-    try { if (typeof UI2 !== 'undefined' && UI2.saveSettings) UI2.saveSettings(); } catch (e) { }
-  });
+    if (typeof UI2 !== 'undefined' && UI2.saveSettings) await UI2.saveSettings();
+    if (typeof OzonExport !== 'undefined') { OzonExport.lastValidation=null; OzonExport.renderInView(); }
+  }));
 }
 const OZON_WORKING_HEADERS = OZON_TEMPLATE_HEADERS.map((row,i)=>row.concat([
   ['Справочная колонка UNIT·CONTROL','ЧЗ по списку ТН ВЭД','Не поле Ozon','Совпадение с пользовательским списком; не определяет юридическую обязанность маркировки.'][i],
@@ -40709,16 +41024,12 @@ const OzonExport = {
      массив (та самая ошибка «фильтр каталога не содержит товаров»).
      currentViewRows() при необходимости пересчитывает выборку синхронно. */
   getRows(scope) {
-    let r;
-    if (scope === 'all') r = S.rows;
-    else if (scope === 'sel') r = S.rows.filter(p => S.sel.has(selKey(p)));
-    else r = currentViewRows();
-    if (!S.settings.showExcluded) r = r.filter(p => !p.excluded);
-    if (S.settings.exportExclusions !== false && typeof HVC !== 'undefined' && HVC.excludedByName) {
-      r = r.filter(p => !HVC.excludedByName(p));
-    }
-    /* Единый барьер для preview, modal, direct CSV/XLSX и fallback. */
-    return filterExportCategories(r.filter(p => !p.dimensionAnomalyBlocked));
+    const source=scope==='all'||scope==='sel'?S.rows:currentViewRows();
+    /* Единый барьер для preview, modal, direct CSV/XLSX и fallback, без промежуточных arrays. */
+    return filterExportCategories(source,p=>(scope!=='sel'||S.sel.has(selKey(p)))
+      &&(S.settings.showExcluded||!p.excluded)
+      &&(S.settings.exportExclusions===false||typeof HVC==='undefined'||!HVC.excludedByName||!HVC.excludedByName(p))
+      &&!p.dimensionAnomalyBlocked);
   },
 
   /* v12.1: строки для выгрузки + защита от «тупика 0 SKU».
@@ -41610,7 +41921,10 @@ const OzonExport = {
         if (PyEngine.processingMode() !== 'browser' && (!opts0.split || opts0.split === 'one') && await PyEngine.processingAvailable()) {
           const pick0 = this.resolveRows(opts0.scope);
           if (!pick0.rows.length) { Toast.warn('Нет строк для выгрузки', this.emptyReason(pick0.stats)); return false; }
-          await PyEngine.exportOzon(opts0.fmt === 'xlsx' ? 'xlsx' : 'csv', pick0.rows.map(p => ({ article: p.article, brand: p.brand || '' })));
+          if (pick0.fallback && !window.confirm('Текущий фильтр не дал строк. Выгрузить весь доступный каталог (' + fmt(pick0.rows.length) + ' SKU) вместо пустой выборки?')) return false;
+          const validation = await this.validateNow(false);
+          if (validation && validation.withErrors) Toast.warn('В рабочей выгрузке есть ошибки', `${fmt(validation.withErrors)} SKU требуют проверки; ошибки и недочёты записаны в файл.`);
+          await PyEngine.exportOzon(opts0.fmt === 'xlsx' ? 'xlsx' : 'csv', pick0.rows.map(p => ({ article: p.article, brand: p.brand || '' })), opts0);
           return true;
         }
       } catch (e) { console.warn('[UC] OzonExport via engine:', e); }
@@ -41627,9 +41941,10 @@ const OzonExport = {
     const pick = this.resolveRows(opts.scope);
     const rows = pick.rows;
     if (pick.fallback) {
+      if (!window.confirm('Текущий фильтр не дал строк. Выгрузить весь доступный каталог (' + fmt(rows.length) + ' SKU) вместо пустой выборки?')) return false;
       const sel = $('#ozViewScope'); if (sel) sel.value = 'all';
       opts.scope = 'all';
-      Toast.warn('Фильтр не дал строк — выгружен весь каталог',
+      Toast.warn('Фильтр не дал строк — выгружаем весь каталог',
         this.emptyReason(pick.stats) + ` Выгружается весь каталог: ${fmt(rows.length)} SKU.`);
       this.renderInView();
     }
@@ -41674,7 +41989,10 @@ const OzonExport = {
     bindBtn('#btnExportOzonCalcDirect', async () => {
       const opts = OzonExport.getOptions('xlsx');
       const pick = OzonExport.resolveRows(opts.scope); let rows = pick.rows;
-      if (pick.fallback) Toast.warn('Фильтр не дал строк — калькулятор для всего каталога', OzonExport.emptyReason(pick.stats));
+      if (pick.fallback) {
+        if (!window.confirm('Текущий фильтр не дал строк. Открыть калькулятор для всего доступного каталога (' + fmt(rows.length) + ' SKU)?')) return;
+        Toast.warn('Фильтр не дал строк — калькулятор для всего каталога', OzonExport.emptyReason(pick.stats));
+      }
       if (!rows.length) return Toast.warn('Нет строк для калькулятора', OzonExport.emptyReason(pick.stats));
       const now = new Date(), pad = n => String(n).padStart(2, '0');
       const fn = `Ozon_калькулятор_${pad(now.getDate())}.${pad(now.getMonth()+1)}.${now.getFullYear()}.xlsx`;
@@ -45170,6 +45488,19 @@ const Goods = {
     });
   },
   async deleteMarked() {
+    if(PyEngine.processingMode()==='sql'&&S._sqlPaged){
+      const revision=S._sqlPaged.revision;
+      const count=await PyEngine._fetch('/app/catalog/delete-marked',{method:'POST',timeout:600000,body:JSON.stringify({revision})});
+      if(!count.marked)return Toast.info('Нет помеченных товаров','Создайте политику с действием «Пометить на удаление» и запустите пайплайн');
+      const answer=await askText('Удаление помеченных',`Будут безвозвратно удалены ${count.marked} SKU из всего SQL-каталога. Введите УДАЛИТЬ для подтверждения`,'');
+      if(answer!=='УДАЛИТЬ')return Toast.warn('Удаление отменено','Подтверждение не совпало');
+      return withProgress('SQL: удаление помеченных товаров',fmt(count.marked)+' SKU',async()=>{
+        const result=await PyEngine._fetch('/app/catalog/delete-marked',{method:'POST',timeout:600000,body:JSON.stringify({revision,confirm:true,expected:count.marked})});
+        S._sqlCatalogRevision=result.revision;S.sel.clear();S._sqlPaged=null;
+        await PyEngine.loadSqlCatalog();
+        Toast.ok('Товары удалены на сервере',fmt(result.deleted)+' SKU · полный каталог в браузер не загружался');return true;
+      });
+    }
     const marked = S.rows.filter(p => p.deletePending);
     if (!marked.length) return Toast.info('Нет помеченных товаров', 'Создайте политику с действием «Пометить на удаление» и запустите пайплайн');
     const answer = await askText('Удаление помеченных', `Будут безвозвратно удалены ${marked.length} SKU. Введите УДАЛИТЬ для подтверждения`, '');
@@ -47587,11 +47918,37 @@ function exportCategoryNames() {
   const raw = document.getElementById('expCategories')?.value || '';
   return new Set(raw.split('|').map(x => x.trim().normalize('NFKC').toLocaleLowerCase('ru-RU')).filter(Boolean));
 }
-function filterExportCategories(rows) {
-  const names = exportCategoryNames();
-  let out = !names.size ? rows : rows.filter(p => names.has(String(p.category || '').trim().normalize('NFKC').toLocaleLowerCase('ru-RU')));
-  if (ChzTnved.isFiltered()) out=out.filter(p=>ChzTnved.result(p).state===ChzTnved.filter);
-  return out;
+const EXPORT_ROW_SELECTIONS = new WeakMap();
+function exportRowSelection(root, candidates, predicate) {
+  const sourceIndices=candidates || null, n=sourceIndices ? sourceIndices.length : root.length;
+  const sourceIndex=i=>sourceIndices ? sourceIndices[i] : i;
+  const accepted=new Uint8Array((n+7)>>>3);let count=0;
+  for(let i=0;i<n;i++)if(predicate(root[sourceIndex(i)],i)){accepted[i>>>3]|=1<<(i&7);count++;}
+  const indices=new Uint32Array(count);let at=0;
+  for(let i=0;i<n;i++)if(accepted[i>>>3]&(1<<(i&7)))indices[at++]=sourceIndex(i);
+  const target=new Array(count);
+  const view=new Proxy(target,{
+    get(t,key,receiver){
+      if(key==='length')return indices.length;
+      if(key==='filter')return (callback,thisArg)=>exportRowSelection(root,indices,(p,i)=>callback.call(thisArg,p,i,view));
+      const m=typeof key==='string'&&/^(0|[1-9][0-9]*)$/.test(key)?Number(key):-1;
+      if(m>=0)return m<indices.length?root[indices[m]]:undefined;
+      return Reflect.get(t,key,receiver);
+    },
+    has(t,key){const m=typeof key==='string'&&/^(0|[1-9][0-9]*)$/.test(key)?Number(key):-1;return m>=0?m<indices.length:Reflect.has(t,key);}
+  });
+  EXPORT_ROW_SELECTIONS.set(view,{root,indices});
+  return view;
+}
+function filterExportCategories(rows,extraPredicate) {
+  const names=exportCategoryNames(),useChz=ChzTnved.isFiltered();
+  const prior=EXPORT_ROW_SELECTIONS.get(rows),root=prior?prior.root:rows,candidates=prior?prior.indices:null;
+  return exportRowSelection(root,candidates,p=>{
+    if(extraPredicate&&!extraPredicate(p))return false;
+    if(names.size&&!names.has(String(p.category||'').trim().normalize('NFKC').toLocaleLowerCase('ru-RU')))return false;
+    if(useChz&&ChzTnved.result(p).state!==ChzTnved.filter)return false;
+    return true;
+  });
 }
 function refreshExportCategoryHint() {
   const hint = document.getElementById('expCategoryHint'); if (!hint) return;
@@ -48388,14 +48745,13 @@ const Exp = {
     $('#expNote').innerHTML = on ? 'CSV — только значения (без формул), BOM для Excel' : 'XLSX — частичные формулы по сохранённым удельным расходам. После изменения цены, маршрута или налога пересчитайте в приложении и выгрузите заново.';
   },
   rows() {
-    const sc = $('#expScope').value;
-    /* v12.1: тот же фикс, что и в OzonExport.getRows — S.view может быть ещё не
-       готов (асинхронный Worker) или устарел; then берём синхронную выборку. */
-    let r = sc === 'all' ? S.rows : sc === 'sel' ? S.rows.filter(p => S.sel.has(selKey(p))) : currentViewRows();
-    if (!S.settings.showExcluded) r = r.filter(p => !p.excluded);
-    /* Каталог V: словесные исключения экспорта («Кузов», «Стекла», «Масла»…) */
-    if (S.settings.exportExclusions !== false) r = r.filter(p => !HVC.excludedByName(p));
-    return filterExportCategories(r.filter(p => !p.dimensionAnomalyBlocked));
+    const sc=$('#expScope').value;
+    /* Одна плотная выборка: не создавать 3–5 промежуточных arrays для каждого фильтра. */
+    const source=sc==='all'||sc==='sel'?S.rows:currentViewRows();
+    return filterExportCategories(source,p=>(sc!=='sel'||S.sel.has(selKey(p)))
+      &&(S.settings.showExcluded||!p.excluded)
+      &&(S.settings.exportExclusions===false||!HVC.excludedByName(p))
+      &&!p.dimensionAnomalyBlocked);
   },
   /* Неблокирующая пауза — отдаём управление браузеру между чанками строк */
   _yield: () => new Promise(r => setTimeout(r, 0)),
@@ -48586,22 +48942,11 @@ const Exp = {
     try {
       try {
       if (await PyEngine.processingAvailable()) {
-        /* v12.9.154: таблица пуста после перезагрузки, а каталог в SQLite
-           движка жив (синхронизации/импорты) — подтягиваем его обратно,
-           вместо «ничего нет». */
-        if (!S.rows.length) {
-          try {
-            const _prods = await PyEngine._pullProducts();
-            if (_prods.length) {
-              const _m = PyEngine._mergeProducts(_prods, false);
-              if (_m.added) {
-                bumpVersion();
-                try { Table.paint(); } catch (e) { }
-                if (typeof persistSoon === 'function') persistSoon();
-                Toast.info('Каталог восстановлен из движка', fmt(_m.added) + ' SKU подтянуто из SQLite движка — браузерная копия после перезагрузки оказалась пуста.');
-              }
-            }
-          } catch (e) { console.warn('[UC] восстановление каталога из движка:', e); }
+        // SQL restore is page-bounded: never pull the entire engine catalogue
+        // into S.rows just to export it after a reload.
+        if(!S.rows.length&&PyEngine.processingMode()==='sql'){
+          const head=await PyEngine.readSqlCatalogHead();
+          if(head.exists&&head.total)await PyEngine.loadSqlCatalog();
         }
         const fmtChoice = $('#expFmt') ? $('#expFmt').value : 'xlsx';
         let rowsE = forceRows || Exp.rows();
@@ -48614,6 +48959,7 @@ const Exp = {
           const _reason = (typeof OzonExport !== 'undefined' && OzonExport.emptyReason) ? OzonExport.emptyReason(_st0) : 'проверьте фильтр и объём экспорта';
           if (!exportCategoryNames().size && !(typeof ChzTnved !== 'undefined' && ChzTnved.isFiltered())) {
             rowsE = S.rows.filter(p => (S.settings.showExcluded || !p.excluded) && !p.dimensionAnomalyBlocked);
+            if (rowsE.length && !window.confirm('Текущий фильтр не дал строк. Выгрузить весь доступный каталог (' + fmt(rowsE.length) + ' SKU) вместо пустой выборки?')) return false;
             if (rowsE.length) Toast.warn('Фильтр не дал строк — выгружаем весь каталог', _reason + ' Строк в файле: ' + fmt(rowsE.length) + '.');
           }
           if (!rowsE.length) { Toast.warn('Нет данных', _reason + ' В каталоге ' + fmt(S.rows.length) + ' SKU — данные на месте, пуста только выборка.'); return; }
@@ -48663,6 +49009,7 @@ const Exp = {
          вместо тупика «Нет данных». Карантин применяется ПОСЛЕ fallback. */
       const st0 = catalogSelectionStats($('#expScope') ? $('#expScope').value : 'filter');
       rows = S.rows.filter(p => (S.settings.showExcluded || !p.excluded));
+      if (!window.confirm('Текущий фильтр не дал строк. Выгрузить весь доступный каталог (' + fmt(rows.length) + ' SKU) вместо пустой выборки?')) return false;
       fallbackReason = OzonExport.emptyReason(st0);
     }
     rows = filterExportCategories(rows);
@@ -55520,40 +55867,24 @@ function bindAll() {
   };
   HVC.EN_COLS.forEach(k => {
     const el = $('#enCol_' + k); if (!el) return;
-    el.onclick = async () => {
-      const cols = ensureEnrichCols();
-      cols[k] = !cols[k];
-      await UI2.saveSettings(); syncEnSw(); renderEnrichCoverage();
-      Toast.info('Обогащение: ' + (EN_LABEL[k] || k), cols[k] ? 'колонка будет обогащаться' : 'колонка не обогащается');
-    };
+    el.onclick=()=>runSettingsUiChange(el,'Не удалось сохранить колонку обогащения «'+(EN_LABEL[k]||k)+'»','enrichCols',async()=>{
+      const cols=ensureEnrichCols();cols[k]=!cols[k];await UI2.saveSettings();syncEnSw();renderEnrichCoverage();Toast.info('Обогащение: '+(EN_LABEL[k]||k),cols[k]?'колонка будет обогащаться':'колонка не обогащается');
+    },async()=>{syncEnSw();renderEnrichCoverage();});
   });
-  $$('#enMode button').forEach(b => b.onclick = async () => {
-    S.settings.enrichMode = ['oe','artbrand','auto'].includes(b.dataset.enmode) ? b.dataset.enmode : 'auto';
-    await UI2.saveSettings(); syncEnSw(); renderEnrichCoverage();
-    Toast.info('Способ обогащения', S.settings.enrichMode === 'oe'
-      ? 'только OE-реестр и артикулы с общим OE'
-      : S.settings.enrichMode === 'auto' ? 'сначала OE, затем недостающее из точной пары SKU+бренд'
-      : 'только артикул + бренд: без OE-аналогов');
-  });
-  $$('#enCatMode button').forEach(b => b.onclick = async () => {
-    S.settings.enrichCatMode = ['oe','artbrand','auto'].includes(b.dataset.encatmode) ? b.dataset.encatmode : 'artbrand';
-    await UI2.saveSettings(); syncEnSw(); renderEnrichCoverage();
-    Toast.info('Категория и ТН ВЭД: способ обогащения', S.settings.enrichCatMode === 'artbrand'
-      ? 'только тот же артикул + бренд (рекомендуется)'
-      : S.settings.enrichCatMode === 'oe' ? 'по OE, только при единогласии всех доноров'
-      : 'сначала OE (при единогласии доноров), затем пара SKU+бренд');
-  });
+  $$('#enMode button').forEach(b=>b.onclick=()=>runSettingsUiChange(b,'Не удалось сохранить способ обогащения','enrichMode',async()=>{
+    S.settings.enrichMode=['oe','artbrand','auto'].includes(b.dataset.enmode)?b.dataset.enmode:'auto';await UI2.saveSettings();syncEnSw();renderEnrichCoverage();
+    Toast.info('Способ обогащения',S.settings.enrichMode==='oe'?'только OE-реестр и артикулы с общим OE':S.settings.enrichMode==='auto'?'сначала OE, затем недостающее из точной пары SKU+бренд':'только артикул + бренд: без OE-аналогов');
+  },async()=>{syncEnSw();renderEnrichCoverage();}));
+  $$('#enCatMode button').forEach(b=>b.onclick=()=>runSettingsUiChange(b,'Не удалось сохранить способ обогащения категории/ТН ВЭД','enrichCatMode',async()=>{
+    S.settings.enrichCatMode=['oe','artbrand','auto'].includes(b.dataset.encatmode)?b.dataset.encatmode:'artbrand';await UI2.saveSettings();syncEnSw();renderEnrichCoverage();
+    Toast.info('Категория и ТН ВЭД: способ обогащения',S.settings.enrichCatMode==='artbrand'?'только тот же артикул + бренд (рекомендуется)':S.settings.enrichCatMode==='oe'?'по OE, только при единогласии всех доноров':'сначала OE (при единогласии доноров), затем пара SKU+бренд');
+  },async()=>{syncEnSw();renderEnrichCoverage();}));
   /* Групповые переключатели (раздел «Категоризация» и окно импорта) — управляют своими колонками */
   [['#enDims', 'dims'], ['#enName', 'name'], ['#enAppl', 'applicability'], ['#enCat', 'category'],
     ['#en2Dims', 'dims'], ['#en2Name', 'name'], ['#en2Appl', 'applicability'], ['#en2Cat', 'category']]
-    .forEach(([sel, g]) => { const el = $(sel); if (!el) return; el.onclick = async () => {
-      const cols = ensureEnrichCols();
-      const on = !EN_GROUP[g].every(k => cols[k]);
-      EN_GROUP[g].forEach(k => { cols[k] = on; });
-      S.settings.enrich[g] = on;
-      await UI2.saveSettings(); syncEnSw(); renderEnrichCoverage();
-      Toast.info('Обогащение: ' + EN_GROUP_LABEL[g], on ? 'включено' : 'выключено');
-    }; });
+    .forEach(([sel,g])=>{const el=$(sel);if(!el)return;el.onclick=()=>runSettingsUiChange(el,'Не удалось сохранить группу обогащения «'+EN_GROUP_LABEL[g]+'»','enrich',async()=>{
+      const cols=ensureEnrichCols(),on=!EN_GROUP[g].every(k=>cols[k]);EN_GROUP[g].forEach(k=>{cols[k]=on;});S.settings.enrich[g]=on;await UI2.saveSettings();syncEnSw();renderEnrichCoverage();Toast.info('Обогащение: '+EN_GROUP_LABEL[g],on?'включено':'выключено');
+    },async()=>{syncEnSw();renderEnrichCoverage();});});
   /* --- v10.4 · Тарифы --- */
   $$('#tariffMode button').forEach(b => b.onclick = () => { UE.setMode(b.dataset.m); $$('#tariffMode button').forEach(x => x.classList.remove('on')); b.classList.add('on'); });
   $('#ueRecalc').onclick = () => UE.applyRates();
@@ -55694,11 +56025,11 @@ function bindAll() {
   $('#ruleAdd').onclick = async () => { S.rules.push({ id: uid('r'), kind: 'enrich', field: 'name', op: 'contains', value: '', target_val: 'price', formula: 'num(p.price)*1.05', enabled: 1 }); await db.rules.add(S.rules[S.rules.length - 1]); Cats.render(); };
   const swMark = $('#swMark'); if (swMark) {
     swMark.classList.toggle('on', S.settings.autoHideMark !== false);
-    swMark.onclick = async e => { e.currentTarget.classList.toggle('on'); S.settings.autoHideMark = e.currentTarget.classList.contains('on'); await UI2.saveSettings(); await runPipeline(true); Cats.render(); Table.paint(); Toast.info('Контроль «Честного знака»', S.settings.autoHideMark ? 'автоскрытие включено' : 'только контроль без автоскрытия'); };
+    swMark.onclick = e => runSettingsUiChange(e.currentTarget,'Не удалось применить контроль Честного знака','autoHideMark',async()=>{e.currentTarget.classList.toggle('on');S.settings.autoHideMark=e.currentTarget.classList.contains('on');await UI2.saveSettings();await runPipeline(true);Cats.render();Table.paint();Toast.info('Контроль «Честного знака»',S.settings.autoHideMark?'автоскрытие включено':'только контроль без автоскрытия');},async()=>{await runPipeline(true);Cats.render();Table.paint();});
     /* v10.8.6 (К#5): пользовательские списки статусов Честного знака */
     const mInv = $('#markInvalidInput'), mVal = $('#markValidInput');
-    if (mInv) { mInv.value = S.settings.markInvalidStatuses || ''; mInv.onchange = async () => { S.settings.markInvalidStatuses = mInv.value; await UI2.saveSettings(); await runPipeline(true); Table.paint(); Toast.info('Честный знак', 'чёрный список статусов сохранён, каталог пересчитан'); }; }
-    if (mVal) { mVal.value = S.settings.markValidStatuses || ''; mVal.onchange = async () => { S.settings.markValidStatuses = mVal.value; await UI2.saveSettings(); await runPipeline(true); Table.paint(); Toast.info('Честный знак', 'белый список статусов сохранён, каталог пересчитан'); }; }
+    if (mInv) { mInv.value = S.settings.markInvalidStatuses || ''; mInv.onchange = () => runSettingsUiChange(mInv,'Не удалось сохранить чёрный список статусов','markInvalidStatuses',async()=>{ S.settings.markInvalidStatuses = mInv.value; await UI2.saveSettings(); await runPipeline(true); Table.paint(); Toast.info('Честный знак', 'чёрный список статусов сохранён, каталог пересчитан'); }); }
+    if (mVal) { mVal.value = S.settings.markValidStatuses || ''; mVal.onchange = () => runSettingsUiChange(mVal,'Не удалось сохранить белый список статусов','markValidStatuses',async()=>{ S.settings.markValidStatuses = mVal.value; await UI2.saveSettings(); await runPipeline(true); Table.paint(); Toast.info('Честный знак', 'белый список статусов сохранён, каталог пересчитан'); }); }
   }
   /* --- Просмотр и выгрузка кода бэкенда Google Apps Script --- */
   /* --- v10.4 · GAS-код: просмотр/копирование/скачивание --- */
@@ -55769,18 +56100,18 @@ function bindAll() {
   $('#apiPull').onclick = () => Api.pull();
   $('#apiClear').onclick = async () => { S.hist = []; await db.hist.clear(); Api.renderHistory(); };
   $('#apiFilter').onchange = () => Api.renderHistory();
-  $('#swProxy').onclick = async e => { e.target.classList.toggle('on'); S.settings.proxy = e.target.classList.contains('on'); await UI2.saveSettings(); };
-  $('#swDry').onclick = async e => { e.target.classList.toggle('on'); S.settings.dry = e.target.classList.contains('on'); await UI2.saveSettings(); Api.render(); Toast.info('Режим записи', S.settings.dry ? 'DRY-RUN: бэкенд не меняет витрину' : 'Боевая запись на Маркет'); };
+  $('#swProxy').onclick = e => runSettingsUiChange(e.currentTarget,'Не удалось сохранить настройки прокси','proxy',async()=>{e.currentTarget.classList.toggle('on');S.settings.proxy=e.currentTarget.classList.contains('on');await UI2.saveSettings();});
+  $('#swDry').onclick = e => runSettingsUiChange(e.currentTarget,'Не удалось сохранить режим записи','dry',async()=>{e.currentTarget.classList.toggle('on');S.settings.dry=e.currentTarget.classList.contains('on');await UI2.saveSettings();Api.render();Toast.info('Режим записи',S.settings.dry?'DRY-RUN: бэкенд не меняет витрину':'Боевая запись на Маркет');});
   const swMem = $('#swMemSecret');
-  if (swMem) swMem.onclick = async e => { e.currentTarget.classList.toggle('on'); S.settings.secretMemoryOnly = e.currentTarget.classList.contains('on'); await UI2.saveSettings(); Toast.info('Хранение секрета', S.settings.secretMemoryOnly ? 'только в памяти: после перезагрузки введите заново' : 'секрет сохраняется локально'); };
+  if (swMem) swMem.onclick = e => runSettingsUiChange(e.currentTarget,'Не удалось сохранить режим хранения секрета','secretMemoryOnly',async()=>{e.currentTarget.classList.toggle('on');S.settings.secretMemoryOnly=e.currentTarget.classList.contains('on');await UI2.saveSettings();Toast.info('Хранение секрета',S.settings.secretMemoryOnly?'только в памяти: после перезагрузки введите заново':'секрет сохраняется локально');});
   $$('[data-api]').forEach(b => b.onclick = () => Api.op(b.dataset.api));
   /* --- v10.4 · Товары: автоскрытие, цены, акции, очередь --- */
-  $('#swAutoHide').onclick = async e => {
-    e.target.classList.toggle('on'); S.settings.autoHide = e.target.classList.contains('on'); await UI2.saveSettings();
-    Toast[e.target.classList.contains('on') ? 'ok' : 'warn']('Автоскрытие при дефиците', S.settings.autoHide ? 'ВКЛ: виртуальный остаток < порога → оффер скрывается (reason: virtual_stock_low)' : 'ВЫКЛ: витрина не меняется автоматически');
-    Goods.autoHideLocal(true); Dash.render();
-    if (S.settings.gasUrl) gas('saveSettings', { settings: { AUTO_HIDE: S.settings.autoHide ? 'true' : 'false', DRY_RUN: S.settings.dry ? 'true' : 'false', YM_BID: S.settings.businessId || '' } }).catch(() => { });
-  };
+  $('#swAutoHide').onclick = e => runSettingsUiChange(e.currentTarget,'Не удалось применить автоскрытие','autoHide',async()=>{
+    e.currentTarget.classList.toggle('on');S.settings.autoHide=e.currentTarget.classList.contains('on');await UI2.saveSettings();
+    Toast[S.settings.autoHide?'ok':'warn']('Автоскрытие при дефиците',S.settings.autoHide?'ВКЛ: виртуальный остаток < порога → оффер скрывается (reason: virtual_stock_low)':'ВЫКЛ: витрина не меняется автоматически');
+    Goods.autoHideLocal(true);Dash.render();
+    if(S.settings.gasUrl)gas('saveSettings',{settings:{AUTO_HIDE:S.settings.autoHide?'true':'false',DRY_RUN:S.settings.dry?'true':'false',YM_BID:S.settings.businessId||''}}).catch(error=>Toast.warn('Настройка не синхронизирована с GAS',String(error&&error.message||error).slice(0,180)));
+  },async()=>{Goods.autoHideLocal(true);Dash.render();});
   $('#prPreview').onclick = () => Goods.preview(20);
   /* v10.8.8 (крит #1): ошибка формулы показывается внятным тостом, а не
      «Необработанная ошибка» из unhandledrejection */
@@ -55884,20 +56215,13 @@ function bindAll() {
     OzonExport.renderInView();
   };
   const sharedExcl = $('#sharedExclToggle');
-  if (sharedExcl) sharedExcl.onchange = async () => {
-    S.settings.exportExclusions = sharedExcl.checked;
-    await UI2.saveSettings();
-    OzonExport.lastValidation = null;
-    syncSharedExclusionControl();
-    OzonExport.renderInView();
-  };
+  if (sharedExcl) sharedExcl.onchange = () => runSettingsUiChange(sharedExcl,'Не удалось сохранить исключения экспорта','exportExclusions',async()=>{
+    S.settings.exportExclusions=sharedExcl.checked;await UI2.saveSettings();OzonExport.lastValidation=null;syncSharedExclusionControl();OzonExport.renderInView();
+  });
   const ozDescMode = $('#ozDescMode');
-  if (ozDescMode) ozDescMode.onchange = async () => {
-    S.settings.ozonDescMode = ozDescMode.value;
-    await UI2.saveSettings();
-    OzonExport.lastValidation = null;
-    OzonExport.renderInView();
-  };
+  if (ozDescMode) ozDescMode.onchange = () => runSettingsUiChange(ozDescMode,'Не удалось сохранить режим описания Ozon','ozonDescMode',async()=>{
+    S.settings.ozonDescMode=ozDescMode.value;await UI2.saveSettings();OzonExport.lastValidation=null;OzonExport.renderInView();
+  });
   /* --- v12.9.10 · шаблонизатор Liquid: переменные, предпросмотр, колонки --- */
   const TPL_EXAMPLES = [
     '{{oem}} | {{brand}} | {{make_name}}',
@@ -56119,13 +56443,10 @@ function bindAll() {
   renderMarkups();
   const ees = $('#expExclSw');
   if (ees) {
-    ees.onclick = async e => {
-      e.currentTarget.classList.toggle('on');
-      S.settings.exportExclusions = e.currentTarget.classList.contains('on');
-      await UI2.saveSettings(); OzonExport.lastValidation = null;
-      syncSharedExclusionControl(); OzonExport.renderInView();
-      Toast.info('Исключения слов', S.settings.exportExclusions !== false ? 'включены: товары со словами-исключениями не попадут в выгрузку' : 'отключены: выгружается всё');
-    };
+    ees.onclick=e=>runSettingsUiChange(e.currentTarget,'Не удалось сохранить исключения слов для экспорта','exportExclusions',async()=>{
+      e.currentTarget.classList.toggle('on');S.settings.exportExclusions=e.currentTarget.classList.contains('on');await UI2.saveSettings();OzonExport.lastValidation=null;syncSharedExclusionControl();OzonExport.renderInView();
+      Toast.info('Исключения слов',S.settings.exportExclusions!==false?'включены: товары со словами-исключениями не попадут в выгрузку':'отключены: выгружается всё');
+    },async()=>{syncSharedExclusionControl();OzonExport.renderInView();});
   }
 
   // Диалог «разбить на части» удалён: потоковый райтер fflate пишет ОДНУ книгу любого объёма.
@@ -56138,7 +56459,7 @@ function bindAll() {
   $('#mpPrev').onclick = () => Products.nav(-1);
   $('#mpNext').onclick = () => Products.nav(1);
   $('#mpVis').onclick = () => { const p = S.openProduct; p.visible = p.visible === false; Goods.queue('visibility', p.article, p.visible); Products.open(p.article,p); Toast.info('Видимость', p.article + ' → ' + (p.visible ? 'виден' : 'скрыт') + ' (в очереди на отправку)'); };
-  $('#swAutosave').onclick = async e => { e.target.classList.toggle('on'); S.settings.autosave = e.target.classList.contains('on'); S.settings.autosaveMin = num($('#autosaveMin').value) || 15; await UI2.saveSettings(); Exp.armAutosave(); Toast.info('Автосохранение', S.settings.autosave ? 'каждые ' + S.settings.autosaveMin + ' мин · снапшот + выгрузка в GAS' : 'остановлено'); };
+  $('#swAutosave').onclick = e => runSettingsUiChange(e.currentTarget,'Не удалось сохранить автосохранение','autosave',async()=>{e.currentTarget.classList.toggle('on');S.settings.autosave=e.currentTarget.classList.contains('on');S.settings.autosaveMin=num($('#autosaveMin').value)||15;await UI2.saveSettings();Exp.armAutosave();Toast.info('Автосохранение',S.settings.autosave?'каждые '+S.settings.autosaveMin+' мин · снапшот + выгрузка в GAS':'остановлено');});
   $('#snapMake').onclick = () => Exp.snap('Ручной снапшот', S.rows.length, exportCatalog().length).then(ok => { if (ok) Toast.ok('Снапшот создан', 'метки KPI и счётчики сохранены'); });
   $('#expFormulas').onclick = e => e.target.classList.toggle('on');
   $('#expProtect').onclick = e => e.target.classList.toggle('on');
@@ -56152,10 +56473,10 @@ function bindAll() {
     $('#mailNorm').classList.toggle('on', S.settings.mailNorm !== false);
     Toast.info('Настройки почты', 'ключ: ' + (S.settings.mailKey || 'article') + ' · исключения: ' + (S.settings.mailExclude ? 'вкл' : 'выкл') + ' · ЧЗ-фильтр: ' + (S.settings.mailSkipMark ? 'вкл' : 'выкл'));
   };
-  const mk = $('#mailKey'); if (mk) mk.onchange = e => { S.settings.mailKey = e.target.value; UI2.saveSettings(); if (Mail.currentFile) Mail.buildPreview(); };
-  const mex = $('#mailExclude'); if (mex) mex.onclick = e => { e.currentTarget.classList.toggle('on'); S.settings.mailExclude = e.currentTarget.classList.contains('on'); UI2.saveSettings(); if (Mail.currentFile) Mail.buildPreview(); };
-  const msm = $('#mailSkipMark'); if (msm) msm.onclick = e => { e.currentTarget.classList.toggle('on'); S.settings.mailSkipMark = e.currentTarget.classList.contains('on'); UI2.saveSettings(); if (Mail.currentFile) Mail.buildPreview(); };
-  const mn2 = $('#mailNorm'); if (mn2) mn2.onclick = e => { e.currentTarget.classList.toggle('on'); S.settings.mailNorm = e.currentTarget.classList.contains('on'); UI2.saveSettings(); if (Mail.currentFile) Mail.buildPreview(); };
+  const mk = $('#mailKey'); if (mk) mk.onchange=e=>runSettingsUiChange(mk,'Не удалось сохранить ключ артикула для почты','mailKey',async()=>{S.settings.mailKey=e.target.value;await UI2.saveSettings();if(Mail.currentFile)await Mail.buildPreview();});
+  const mex = $('#mailExclude'); if (mex) mex.onclick=e=>runSettingsUiChange(e.currentTarget,'Не удалось сохранить исключения почты','mailExclude',async()=>{e.currentTarget.classList.toggle('on');S.settings.mailExclude=e.currentTarget.classList.contains('on');await UI2.saveSettings();if(Mail.currentFile)await Mail.buildPreview();});
+  const msm = $('#mailSkipMark'); if (msm) msm.onclick=e=>runSettingsUiChange(e.currentTarget,'Не удалось сохранить фильтр маркировки почты','mailSkipMark',async()=>{e.currentTarget.classList.toggle('on');S.settings.mailSkipMark=e.currentTarget.classList.contains('on');await UI2.saveSettings();if(Mail.currentFile)await Mail.buildPreview();});
+  const mn2 = $('#mailNorm'); if (mn2) mn2.onclick=e=>runSettingsUiChange(e.currentTarget,'Не удалось сохранить нормализацию почты','mailNorm',async()=>{e.currentTarget.classList.toggle('on');S.settings.mailNorm=e.currentTarget.classList.contains('on');await UI2.saveSettings();if(Mail.currentFile)await Mail.buildPreview();});
   const mfs = $('#mailFileSel'); if (mfs) mfs.onchange = e => { const i = +e.target.value; if (!isNaN(i) && e.target.value !== '') Mail.openFile(i); };
   const ma = $('#mailApply'); if (ma) ma.onclick = () => Mail.apply();
 
@@ -56188,18 +56509,15 @@ function bindAll() {
      12 часов) задаётся полем «FBS: скидка за отгрузку до слота, п.п.» и уже входит в
      список полей, которые пересчитывают каталог. Один источник истины.
 
-  const swop = $('#swOrdersPoll'); if (swop) swop.onclick = async e => {
-    e.currentTarget.classList.toggle('on');
-    S.settings.ordersAutoPoll = e.currentTarget.classList.contains('on');
-    await UI2.saveSettings(); TransitOps.startPoll();
-    Toast.info('Автоопрос заказов', S.settings.ordersAutoPoll ? 'каждые ' + (S.settings.ordersPollMin || 15) + ' мин (пока вкладка открыта)' : 'выключен');
-  };
+  const swop = $('#swOrdersPoll'); if (swop) swop.onclick=e=>runSettingsUiChange(e.currentTarget,'Не удалось сохранить автоопрос заказов','ordersAutoPoll',async()=>{
+    e.currentTarget.classList.toggle('on');S.settings.ordersAutoPoll=e.currentTarget.classList.contains('on');await UI2.saveSettings();TransitOps.startPoll();
+    Toast.info('Автоопрос заказов',S.settings.ordersAutoPoll?'каждые '+(S.settings.ordersPollMin||15)+' мин (пока вкладка открыта)':'выключен');
+  },async()=>TransitOps.startPoll());
   [['#slaHours', 'slaHours'], ['#cashGapLimit', 'workingCapitalLimit'], ['#supplierCutoff', 'supplierCutoff'], ['#supplierLeadTimeHours', 'supplierLeadTimeHours'], ['#supplierPrepayDays', 'supplierPrepayDays'], ['#ymPayoutDelay', 'ymPayoutDelay'], ['#toxicReturnRate', 'toxicReturnRate'], ['#avgCostPctInp', 'avgCostPct']].forEach(pair => {
     const el = $(pair[0]); if (!el) return;
-    el.onchange = debounce(async e => {
-      S.settings[pair[1]] = pair[1] === 'supplierCutoff' ? e.target.value : num(e.target.value);
-      await UI2.saveSettings(); TransitOps.render();
-    }, 400);
+    el.onchange = debounce(e=>runSettingsUiChange(el,'Не удалось сохранить настройку «'+pair[1]+'»',pair[1],async()=>{
+      S.settings[pair[1]]=pair[1]==='supplierCutoff'?e.target.value:num(e.target.value);await UI2.saveSettings();TransitOps.render();
+    },async()=>TransitOps.render()),400);
   });
 
   // === ЦЕНА ДЛЯ API: база, надбавка, кратность ===
@@ -56210,34 +56528,21 @@ function bindAll() {
   if (prBase) {
     prBase.value = S.settings.priceBase || 'current';
     if (wrapBeMarkup) wrapBeMarkup.style.display = prBase.value === 'breakeven' ? 'block' : 'none';
-    prBase.onchange = async e => {
-      S.settings.priceBase = e.target.value;
-      if (wrapBeMarkup) wrapBeMarkup.style.display = e.target.value === 'breakeven' ? 'block' : 'none';
-      await UI2.saveSettings();
-      await runPipeline(true); Table.paint();
-      Toast.ok('База цены обновлена', 'Пересчет колонки «Цена для API» выполнен');
-    };
+    prBase.onchange = () => runSettingsUiChange(prBase,'Не удалось обновить базу цены','priceBase',async()=>{
+      S.settings.priceBase=prBase.value;if(wrapBeMarkup)wrapBeMarkup.style.display=prBase.value==='breakeven'?'block':'none';await UI2.saveSettings();await runPipeline(true);Table.paint();Toast.ok('База цены обновлена','Пересчет колонки «Цена для API» выполнен');
+    },async()=>{if(wrapBeMarkup)wrapBeMarkup.style.display=prBase.value==='breakeven'?'block':'none';await runPipeline(true);Table.paint();});
   }
   if (prBeMarkup) {
     prBeMarkup.value = S.settings.beMarkupPct != null ? S.settings.beMarkupPct : 25;
-    prBeMarkup.onchange = debounce(async e => {
-      S.settings.beMarkupPct = num(e.target.value);
-      await UI2.saveSettings();
-      await runPipeline(true); Table.paint();
-    }, 400);
+    prBeMarkup.onchange=debounce(e=>runSettingsUiChange(prBeMarkup,'Не удалось сохранить процент наценки к безубыточности','beMarkupPct',async()=>{
+      S.settings.beMarkupPct=num(e.target.value);await UI2.saveSettings();await runPipeline(true);Table.paint();
+    },async()=>{await runPipeline(true);Table.paint();}),400);
   }
   if (swMult) {
     swMult.classList.toggle('on', S.settings.useMultiplicity !== false);
-    swMult.onclick = async e => {
-      e.currentTarget.classList.toggle('on');
-      S.settings.useMultiplicity = e.currentTarget.classList.contains('on');
-      await UI2.saveSettings();
-      await runPipeline(true); Table.paint();
-      Toast.info('Кратность',
-        S.settings.useMultiplicity
-          ? 'Закупка SKU = цена поставщика × кратность (в расчёте безубыточности, маржи и цены)'
-          : 'Кратность не влияет на расчёт закупки');
-    };
+    swMult.onclick=e=>runSettingsUiChange(e.currentTarget,'Не удалось применить настройку кратности','useMultiplicity',async()=>{
+      e.currentTarget.classList.toggle('on');S.settings.useMultiplicity=e.currentTarget.classList.contains('on');await UI2.saveSettings();await runPipeline(true);Table.paint();Toast.info('Кратность',S.settings.useMultiplicity?'Закупка SKU = цена поставщика × кратность (в расчёте безубыточности, маржи и цены)':'Кратность не влияет на расчёт закупки');
+    },async()=>{await runPipeline(true);Table.paint();});
   }
 
   /* === НАЦЕНКИ ПО БРЕНДАМ (v12.9.12) === */
@@ -56254,36 +56559,23 @@ const BrandMarkupUI = {
     const base = $('#bmBase'), on = $('#bmOn');
     if (base) {
       base.value = S.settings.markupBasePct != null ? S.settings.markupBasePct : 30;
-      base.onchange = debounce(async e => {
-        S.settings.markupBasePct = Math.max(0, num(e.target.value));
-        await UI2.saveSettings();
-        await runPipeline(true); Table.paint();
-        BrandMarkupUI.render();
-        Toast.ok('Общая наценка обновлена', 'Цена к установке пересчитана: закупка × ' + fmt(S.settings.markupBasePct, 1) + '%');
-      }, 400);
+      base.onchange=debounce(e=>runSettingsUiChange(base,'Не удалось сохранить общую наценку','markupBasePct',async()=>{
+        S.settings.markupBasePct=Math.max(0,num(e.target.value));await UI2.saveSettings();await runPipeline(true);Table.paint();BrandMarkupUI.render();Toast.ok('Общая наценка обновлена','Цена к установке пересчитана: закупка × '+fmt(S.settings.markupBasePct,1)+'%');
+      },async()=>{await runPipeline(true);Table.paint();BrandMarkupUI.render();}),400);
     }
     if (on) {
       on.classList.toggle('on', S.settings.markupEnabled !== false);
-      on.onclick = async e => {
-        e.currentTarget.classList.toggle('on');
-        S.settings.markupEnabled = e.currentTarget.classList.contains('on');
-        await UI2.saveSettings();
-        BrandMarkupUI.render();
-      };
+      on.onclick=e=>runSettingsUiChange(e.currentTarget,'Не удалось сохранить наценку','markupEnabled',async()=>{
+        e.currentTarget.classList.toggle('on');S.settings.markupEnabled=e.currentTarget.classList.contains('on');await UI2.saveSettings();BrandMarkupUI.render();
+      },async()=>BrandMarkupUI.render());
     }
     const ign = $('#bmIgnoreBe');
     if (ign) {
       ign.classList.toggle('on', S.settings.markupIgnoreBreakEven === true);
-      ign.onclick = async e => {
-        e.currentTarget.classList.toggle('on');
-        S.settings.markupIgnoreBreakEven = e.currentTarget.classList.contains('on');
-        await UI2.saveSettings();
-        await runPipeline(true); Table.paint();
-        BrandMarkupUI.render();
-        Toast.info('Цена к установке', S.settings.markupIgnoreBreakEven
-          ? 'ровно по наценке — проверьте, что цена не ниже безубыточности'
-          : 'не ниже цены безубыточности (поднятые позиции видны в таблице)');
-      };
+      ign.onclick=e=>runSettingsUiChange(e.currentTarget,'Не удалось сохранить исключение безубыточности','markupIgnoreBreakEven',async()=>{
+        e.currentTarget.classList.toggle('on');S.settings.markupIgnoreBreakEven=e.currentTarget.classList.contains('on');await UI2.saveSettings();await runPipeline(true);Table.paint();BrandMarkupUI.render();
+        Toast.info('Цена к установке',S.settings.markupIgnoreBreakEven?'ровно по наценке — проверьте, что цена не ниже безубыточности':'не ниже цены безубыточности (поднятые позиции видны в таблице)');
+      },async()=>{await runPipeline(true);Table.paint();BrandMarkupUI.render();});
     }
     const add = $('#bmAdd'); if (add) add.onclick = () => BrandMarkupUI.add();
     const top = $('#bmTop'); if (top) top.onclick = () => BrandMarkupUI.fillFromCatalog();

@@ -194,7 +194,7 @@ CODE_KEYS = ['tnved','tnved_eaes','tnvedEaes','hs_code','hsCode','ТН ВЭД к
 def text(v):
     return '' if v is None else js_string(v)
 
-def norm(v): return re.sub(r'\\s+',' ',unicodedata.normalize('NFKC',text(v)).strip().lower().replace('ё','е'))
+def norm(v): return re.sub(r'\s+',' ',unicodedata.normalize('NFKC',text(v)).strip().lower().replace('ё','е'))
 
 class CategoryTnved:
     def __init__(self, rows, revision, source='Категории12131.csv'):
@@ -847,7 +847,7 @@ HARD={'negative','invalid_number','net_gt_gross','calc_overflow','import_missing
 def number(v):
     if v is None or isinstance(v,bool): return 0
     if isinstance(v,(float,int)): return v if math.isfinite(v) else 0
-    s=re.sub(r'\\s+','',text(v));s=re.sub('%$','',s)
+    s=re.sub(r'\s+','',text(v));s=re.sub('%$','',s)
     if ',' in s and '.' in s:
         s=s.replace('.','').replace(',','.',1) if s.rfind(',')>s.rfind('.') else s.replace(',','')
     elif ',' in s: s=s.replace(',','') if s.count(',')>1 else s.replace(',','.')
@@ -920,7 +920,7 @@ class DimensionQuarantine:
             if k and k not in self.limits: self.limits[k]=lim
 
     @staticmethod
-    def limit_key(v): return re.sub(r'\\s+',' ',text(v).strip().lower().replace('ё','е'))
+    def limit_key(v): return re.sub(r'\s+',' ',text(v).strip().lower().replace('ё','е'))
 
     def evaluate(self,p):
         lim=self.limits.get(self.limit_key(p.get('category'))) or dict(category=text(p.get('category')),maxW=400,maxL=300,maxVol=1000)
@@ -2257,7 +2257,7 @@ SIGNAL_KEYS=CAT_KEYS[:4]+TYPE_KEYS[:4]
 def string(v): return text(v).strip() if not isinstance(v,(dict,list)) else '[object Object]' if isinstance(v,dict) else ','.join(map(string,v))
 def norm(v): return re.sub('[^0-9a-zа-я]+',' ',string(v).lower().replace('ё','е')).strip()
 def norm_oe(v): return re.sub('[^0-9A-ZА-ЯЁ]','',string(v).upper())
-def hvc_key(v): return re.sub(r'\\s+',' ',re.sub(r'[^0-9a-zа-яё`\\-\\s]','',string(v).replace("'",'').lower())).strip()
+def hvc_key(v): return re.sub(r'\s+',' ',re.sub(r'[^0-9a-zа-яё`\\-\\s]','',string(v).replace("'",'').lower())).strip()
 def first(v,keys): return next((v[k] for k in keys if string(v.get(k))),'')
 def conflict(v): return isinstance(v,dict) and (bool(v.get('conflict') or v.get('ozon_conflict')) or any(isinstance(v.get(k),dict) and (v[k].get('conflict') or v[k].get('ozon_conflict')) for k in ('ozon','ozon_mapping')))
 def declared(v):
@@ -2635,10 +2635,10 @@ import unicodedata
 from category_tnved import text
 
 
-def strict_key(v): return re.sub(r'\\s+',' ',unicodedata.normalize('NFC',text(v)).lower()).strip()
+def strict_key(v): return re.sub(r'\s+',' ',unicodedata.normalize('NFC',text(v)).lower()).strip()
 def loose_key(v):
     s=unicodedata.normalize('NFKC',strict_key(v)).replace('ё','е')
-    return re.sub(r'\\s+',' ',''.join(c if unicodedata.category(c)[0] in ('L','N') else ' ' for c in s)).strip()
+    return re.sub(r'\s+',' ',''.join(c if unicodedata.category(c)[0] in ('L','N') else ' ' for c in s)).strip()
 def valid_id(v):
     if isinstance(v,bool): return ''
     if isinstance(v,(int,float)): return str(int(v)) if v>0 and v<=9007199254740991 and int(v)==v else ''
@@ -2879,6 +2879,23 @@ TOKEN_PATH = DATA / 'token.txt'
 SECRETS_PATH = DATA / 'secrets.json'
 VERSION = '12.9.174-pyengine-45'
 
+class RequestBodyError(ValueError):
+    def __init__(self,status,message):
+        super().__init__(message);self.status=status
+
+def _parse_content_length(value):
+    """Accept only unsigned decimal digits in an HTTP Content-Length value."""
+    import re
+    if not isinstance(value,str) or not re.fullmatch(r'[0-9]+',value):
+        raise ValueError('Неверный Content-Length')
+    return int(value)
+
+def _request_content_length(headers):
+    """Reject duplicate Content-Length headers to avoid ambiguous body framing."""
+    values=headers.get_all('Content-Length',[]) if hasattr(headers,'get_all') else []
+    if len(values)>1:raise ValueError('Повторяющийся Content-Length')
+    return _parse_content_length(values[0] if values else '0')
+
 class DiskFullError(Exception):
     """v12.9.144: на диске с базой не хватает места для безопасного импорта."""
 
@@ -3040,7 +3057,7 @@ def _ozon_browser_unit(price, cost, st):
     return_storage = 0.0 if failed_override else (
         rnd(num(oz.get('return_storage')) * rate / (100 - rate), 6) if scheme == 'FBS' and rate < 100 else 0.0)
     nonstd = 0.0
-    if oz.get('nonstd_enabled', True) and scheme != 'REALFBS' and num(st.get('_weight', 0)) > 25:
+    if oz.get('nonstd_enabled', True) and scheme != 'REALFBS' and (num(st.get('_weight', 0)) > 25 or st.get('_nonstd_trigger') is True):
         nonstd = rnd(min(price * num(oz.get('nonstd_pct', 3)) / 100, num(oz.get('nonstd_cap', 280))))
     late = rnd(price * num(oz.get('late_ship_pct')) / 100) if scheme == 'FBS' else 0.0
     pack = num(st.get('pack', 18))
@@ -3173,8 +3190,10 @@ def ym_unit(price, cost, st):
     v = num(st.get('_volume', 0)); dims = st.get('_dims') or (0, 0, 0)
     billable, vol_kg = _billable(st)
     import datetime as _dt
+    # Match the browser's exact cutoff instant: 31 Dec 2026 23:59:59 Moscow time.
+    cutoff = _dt.datetime(2026, 12, 31, 20, 59, 59, tzinfo=_dt.timezone.utc)
     cheap = bool(ym.get('cheap_enabled', True)) and price > 0 and price <= 300 and v > 0 \
-        and int(-(-v // 1)) <= 5 and _dt.date.today() <= _dt.date(2026, 12, 31) \
+        and int(-(-v // 1)) <= 5 and _dt.datetime.now(_dt.timezone.utc) <= cutoff \
         and (all(d > 0 for d in dims) or v > 0)
     placement_pct = num(st['_ym_placement_pct']) if '_ym_placement_pct' in st else num(ym.get('fallback_placement', 47))
     placement = 0.0 if cheap else rnd(price * placement_pct / 100)
@@ -3277,6 +3296,12 @@ def calc_row(row, st):
     # v12.9.201: ПЦТ и модификатор ставки можно задать по SKU — как в браузере,
     # где p.ozon_limit_price перекрывает общую настройку.
     st2['_row_limit_price'] = num(row.get('ozon_limit_price'))
+    raw_nonstd=row.get('ozon_nonstd')
+    nonstd_flag=(str(raw_nonstd).strip().lower() in ('1','true','да','yes')) if raw_nonstd not in (None,'') else False
+    ozon_settings=st.get('ozon') if isinstance(st.get('ozon'),dict) else {}
+    extra_nonstd=[x.strip().lower() for x in str(ozon_settings.get('nonstd_extra') or '').split(',') if x.strip()]
+    nonstd_category=any(word in str(row.get(field) or '').lower() for word in extra_nonstd for field in ('category','ozon_category','name'))
+    st2['_nonstd_trigger']=num(row.get('weight'))>25 or nonstd_flag or nonstd_category
     st2['_row_handover'] = str(row.get('handover') or row.get('handover_mode') or '')
     st2['_dims'] = (num(row.get('length')), num(row.get('width')), num(row.get('height')))
     for field, (market, key) in ROW_ECO_OVERRIDES.items():
@@ -3325,6 +3350,25 @@ def calc_row(row, st):
         st2[market] = options
         if scenario.get('targetMargin') is not None: st2['target_margin'] = max(0, num(scenario['targetMargin']))
     _unit = {'WB': wb_unit, 'MM': mm_unit, 'AVITO': avito_unit, 'YM': ym_unit}.get(_scope, ozon_unit)
+    market_settings=st2.get({'WB':'wb','MM':'mm','AVITO':'avito','YM':'ym','OZON':'ozon'}.get(_scope,'ozon')) or {}
+    # AVITO has no marketplace-specific fulfillment object in the snapshot;
+    # the browser still gates every marketplace on the shared selector.
+    shared_fulfillment=(st2.get('fulfillment') or ((st2.get('ozon') or {}).get('fulfillment') if isinstance(st2.get('ozon'),dict) else None))
+    fulfillment=str(market_settings.get('fulfillment') or shared_fulfillment or 'FBS').upper()
+    invalid_rate=num(st2.get('_ym_no_buy_pct',st2.get('no_buy_pct',0)) if _scope=='YM' else st2.get('no_buy_pct',0))>=100
+    dim_context=row.get('dimension_context') if isinstance(row.get('dimension_context'),dict) else {}
+    if isinstance(row.get('dimension_context'),str):
+        try:dim_context=json.loads(row['dimension_context'])
+        except (TypeError,ValueError):dim_context={}
+    anomaly=bool(row.get('dimensionAnomalyBlocked') or (dim_context.get('blocked') if isinstance(dim_context,dict) else False))
+    unavailable=(fulfillment=='SELECT_MODE' or anomaly or invalid_rate or (_scope=='YM' and row.get('ym_found') is not None and num(row.get('ym_found'))<=0))
+    if unavailable:
+        unavailable_fields={'returnRateInvalid':invalid_rate,'inputUnavailable':bool(_scope=='YM' and row.get('ym_found') is not None and num(row.get('ym_found'))<=0),
+            'dimensionAnomalyBlocked':anomaly,'fulfillmentUnavailable':fulfillment=='SELECT_MODE',
+            'revenue':0.0,'cogs':0.0,'costPerUnit':0.0,'perUnitNet':0.0,'fixedTotal':_fixed_month,'fixedTotalRaw':_fixed_month,
+            'mRevenue':0.0,'mCogs':0.0,'mNetProfit':0.0}
+        return {'article':row.get('article',''),'brand':row.get('brand',''),'total':0.0,'profit':0.0,'margin':0.0,'roi':0.0,
+            'commission':0.0,'tax':0.0,'returns':0.0,'storage':0.0,'volume':rnd(vol,4),'break_even':0,'target':0,'fields':unavailable_fields}
     u = _unit(price, cost, st2)
     net_unit = _net_unit(price, cost, st2, max(0, num(row.get('sales', 1))), u)
     profit = rnd(net_unit)
@@ -3393,6 +3437,7 @@ CREATE TABLE IF NOT EXISTS donors(article TEXT NOT NULL, brand TEXT DEFAULT '', 
   warranty TEXT DEFAULT '', country TEXT DEFAULT '',
   weight REAL DEFAULT 0, length REAL DEFAULT 0, width REAL DEFAULT 0, height REAL DEFAULT 0,
   oe_numbers TEXT DEFAULT '', PRIMARY KEY(article, brand, source));
+CREATE INDEX IF NOT EXISTS idx_donors_source ON donors(source);
 CREATE TABLE IF NOT EXISTS oe_links(oe TEXT NOT NULL, article TEXT NOT NULL, brand TEXT DEFAULT '',
   PRIMARY KEY(oe, article, brand));
 CREATE INDEX IF NOT EXISTS ix_oe_links_article ON oe_links(article, brand);
@@ -3444,7 +3489,7 @@ def db():
             conn.execute(f"ALTER TABLE donors ADD COLUMN {col} TEXT DEFAULT ''")
     cols = {r[1] for r in conn.execute('PRAGMA table_info(products)')}
     for col in ('category', 'tnved', 'applicability',
-                'barcode', 'image_url', 'extra_photos', 'ozon_sku', 'ozon_type', 'ozon_category',
+                'barcode', 'image_url', 'extra_photos', 'photo_article', 'uei_count', 'wholesale_min', 'ozon_description_override', 'ozon_sku', 'ozon_type', 'ozon_category',
                 'model', 'hazard_class', 'color', 'material', 'country', 'warranty', 'diameter',
                 'package_contents', 'rich_content', 'description', 'mark_required',
                 'group_articles', 'cross_numbers'):
@@ -3705,6 +3750,196 @@ def rows_from_csv_bytes(data, mapping=None):
         out.append(_apply_units(item, mp, rows[0]))
     return out
 
+def iter_import_rows_path(filename, path, mapping=None):
+    """Stream normalized application import rows from a disk-backed CSV/XLSX."""
+    import itertools
+    rows=iter(iter_raw_file_rows(filename,path))
+    try:
+        prefix=list(itertools.islice(rows,9))
+        if not prefix:return
+        hi=import_header_index(prefix)
+        headers=[str(x).strip() if x is not None else '' for x in prefix[hi]]
+        mp=resolve_import_mapping(headers,mapping)
+        if 'article' not in mp:return
+        for row in itertools.chain(prefix[hi+1:],rows):
+            if not row or mp['article']>=len(row) or row[mp['article']] in (None,''):continue
+            raw={field:(row[col] if col<len(row) and row[col] is not None else '') for field,col in mp.items()}
+            if not str(raw.get('article') or '').strip():continue
+            yield _apply_units(raw,mp,headers)
+    finally:
+        if hasattr(rows,'close'):rows.close()
+
+
+def _stream_match_key(conn, article, brand):
+    norm=_norm_pair(article,brand)
+    rows=conn.execute('SELECT article,brand FROM temp.uc_import_keys WHERE norm=? LIMIT 2',(norm,)).fetchall()
+    if len(rows)==1:return (rows[0][0],rows[0][1]),False
+    if len(rows)>1:return None,True
+    return None,False
+
+
+def import_file_path(conn, filename, path, enrich_only=False, mapping=None, chunk_size=1000):
+    """Disk-backed import: stream rows and write small batches; never materialize a whole file/catalog."""
+    name=os.path.basename(str(filename or 'file'))
+    size=os.path.getsize(path);ensure_free_space(size)
+    if name.lower().endswith('.zip'):
+        import shutil, tempfile
+        with zipfile.ZipFile(path) as archive:
+            infos=[info for info in archive.infolist() if not info.is_dir() and info.filename.lower().endswith(('.csv','.xlsx'))]
+            if not infos:raise RuntimeError('в ZIP нет CSV/XLSX')
+            if len(infos)!=1:raise ValueError('Для потокового импорта ZIP должен содержать ровно один CSV или XLSX')
+            info=infos[0]
+            if info.file_size>200*1024*1024:raise ValueError('файл в ZIP больше 200 МБ')
+            with tempfile.TemporaryDirectory(prefix='uc-zip-import-') as td:
+                extracted=os.path.join(td,os.path.basename(info.filename))
+                with archive.open(info) as src,open(extracted,'wb') as dst:shutil.copyfileobj(src,dst,1024*1024)
+                return import_file_path(conn,os.path.basename(info.filename),extracted,enrich_only,mapping,chunk_size)
+    if not name.lower().endswith(('.csv','.xlsx')):raise ValueError('Поддерживаются CSV и XLSX')
+    skipped=oe_matched=total=0
+    if enrich_only:
+        conn.execute('PRAGMA temp_store=FILE')
+        conn.execute('CREATE TEMP TABLE IF NOT EXISTS uc_import_keys(norm TEXT,article TEXT,brand TEXT)')
+        conn.execute('DELETE FROM temp.uc_import_keys')
+        conn.execute('CREATE INDEX IF NOT EXISTS temp.uc_import_keys_norm ON uc_import_keys(norm)')
+        pending=[]
+        for article,brand in conn.execute('SELECT article,brand FROM products'):
+            pending.append((_norm_pair(article,brand),article,brand))
+            if len(pending)>=5000:
+                conn.executemany('INSERT INTO temp.uc_import_keys VALUES(?,?,?)',pending);pending.clear()
+        if pending:conn.executemany('INSERT INTO temp.uc_import_keys VALUES(?,?,?)',pending)
+        conn.execute('CREATE TEMP TABLE IF NOT EXISTS uc_import_oe(oe TEXT,article TEXT,brand TEXT)')
+        conn.execute('DELETE FROM temp.uc_import_oe')
+        pending=[]
+        for article,brand,oes in conn.execute('SELECT article,brand,oe_numbers FROM products'):
+            for oe in _oe_codes(oes):
+                pending.append((oe,article,brand))
+                if len(pending)>=5000:
+                    conn.executemany('INSERT INTO temp.uc_import_oe VALUES(?,?,?)',pending);pending.clear()
+        if pending:conn.executemany('INSERT INTO temp.uc_import_oe VALUES(?,?,?)',pending)
+        conn.execute('CREATE INDEX IF NOT EXISTS temp.uc_import_oe_key ON uc_import_oe(oe)')
+    conn.execute('SAVEPOINT uc_stream_import')
+    batch=[]
+    try:
+        for r in iter_import_rows_path(name,path,mapping):
+            if enrich_only:
+                art=str(r.get('article') or '').strip();brand=str(r.get('brand') or '').strip()
+                exact=conn.execute('SELECT 1 FROM products WHERE article=? AND brand=? LIMIT 1',(art,brand)).fetchone()
+                if not exact:
+                    resolved,ambiguous=_stream_match_key(conn,art,brand)
+                    if resolved:
+                        r=dict(r);r['article'],r['brand']=resolved
+                    elif ambiguous:
+                        skipped+=1;continue
+                    else:
+                        candidates=set()
+                        for oe in _oe_codes(r.get('oe_numbers','')):
+                            candidates.update(tuple(x) for x in conn.execute('SELECT article,brand FROM temp.uc_import_oe WHERE oe=? LIMIT 2',(oe,)))
+                            if len(candidates)>1:break
+                        if len(candidates)==1:
+                            r=dict(r);r['article'],r['brand']=next(iter(candidates));oe_matched+=1
+                        else:
+                            if art:skipped+=1
+                            continue
+            batch.append(r)
+            if len(batch)>=max(100,min(5000,int(chunk_size))):
+                total+=import_rows(conn,batch,'file:'+name,rebuild_fts=False,commit=False);batch.clear()
+        if batch:total+=import_rows(conn,batch,'file:'+name,rebuild_fts=False,commit=False)
+        conn.execute("INSERT INTO products_fts(products_fts) VALUES('rebuild')")
+        conn.execute('RELEASE SAVEPOINT uc_stream_import');conn.commit()
+    except Exception:
+        try:conn.execute('ROLLBACK TO SAVEPOINT uc_stream_import');conn.execute('RELEASE SAVEPOINT uc_stream_import');conn.commit()
+        except Exception:conn.rollback()
+        raise
+    log_api(conn,'importFile',name,'ok',f'строк {total}, пропущено {skipped}')
+    return {'file':name,'imported':total,'skipped_outside_price':skipped,'enrich_only':bool(enrich_only),'oe_matched':oe_matched,'streaming':True}
+
+
+def _xlsx_styles(z,namespace):
+    import xml.etree.ElementTree as ET
+    formats={i:code for i,code in ((int(e.get('numFmtId')),e.get('formatCode','')) for e in ET.fromstring(z.read('xl/styles.xml')).findall(namespace+'numFmts/'+namespace+'numFmt'))} if 'xl/styles.xml' in z.namelist() else {}
+    builtin_dates={14,15,16,17,18,19,20,21,22,27,28,29,30,31,32,33,34,35,36,45,46,47,50,51,52,53,54,55,56,57,58}
+    xfs=[]
+    if 'xl/styles.xml' in z.namelist():
+        root=ET.fromstring(z.read('xl/styles.xml'));section=root.find(namespace+'cellXfs')
+        if section is not None:
+            xfs=[int(x.get('numFmtId','0')) for x in section.findall(namespace+'xf')]
+    date1904=False
+    if 'xl/workbook.xml' in z.namelist():
+        wb=ET.fromstring(z.read('xl/workbook.xml'));prop=wb.find(namespace+'workbookPr')
+        date1904=bool(prop is not None and prop.get('date1904') in ('1','true','True'))
+    return xfs,formats,builtin_dates,date1904
+
+def _xlsx_numeric_value(raw,style,xfs,formats,builtin_dates,date1904,cell_ref):
+    import datetime,re
+    try:value=float(raw)
+    except ValueError:return raw
+    style_id=xfs[style] if 0<=style<len(xfs) else 0
+    fmt=formats.get(style_id,'')
+    if re.fullmatch(r'0{2,}',fmt) and value.is_integer():return str(int(value)).zfill(len(fmt))
+    cleaned=re.sub(r'"[^"]*"|\\.', '',fmt).lower()
+    is_date=style_id in builtin_dates or any(ch in cleaned for ch in ('yy','dd','hh','ss')) or ('m' in cleaned and ('d' in cleaned or 'y' in cleaned))
+    if is_date:
+        epoch=datetime.datetime(1904,1,1) if date1904 else datetime.datetime(1899,12,30)
+        try:return (epoch+datetime.timedelta(days=value)).isoformat()
+        except (OverflowError,ValueError):return raw
+    return int(value) if value.is_integer() and '.' not in raw else value
+
+def _xlsx_sheet_rows_path(path):
+    """stdlib streaming XLSX reader for disk-backed uploads; worksheet XML is never materialized whole."""
+    import zipfile,xml.etree.ElementTree as ET
+    NS='{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
+    RNS='{http://schemas.openxmlformats.org/officeDocument/2006/relationships}'
+    with zipfile.ZipFile(path) as z:
+        names=set(z.namelist());xfs,formats,builtin_dates,date1904=_xlsx_styles(z,NS);shared=[]
+        if 'xl/sharedStrings.xml' in names:
+            for _,el in ET.iterparse(z.open('xl/sharedStrings.xml'),events=('end',)):
+                if el.tag==NS+'si':
+                    shared.append(''.join(t.text or '' for t in el.iter(NS+'t')));el.clear()
+        sheet_path='xl/worksheets/sheet1.xml'
+        try:
+            wbroot=ET.fromstring(z.read('xl/workbook.xml'));rels=ET.fromstring(z.read('xl/_rels/workbook.xml.rels'))
+            relmap={r.get('Id'):r.get('Target') for r in rels};first=wbroot.find(NS+'sheets/'+NS+'sheet')
+            if first is not None:
+                target=relmap.get(first.get(RNS+'id'),'')
+                if target:
+                    import posixpath
+                    sheet_path=posixpath.normpath(target.lstrip('/') if target.startswith('/') else posixpath.join('xl',target))
+        except Exception:pass
+        if sheet_path not in names:
+            candidates=sorted(n for n in names if n.startswith('xl/worksheets/sheet'))
+            if not candidates:return
+            sheet_path=candidates[0]
+        def col_idx(ref):
+            n=0
+            for ch in ref:
+                if ch.isalpha():n=n*26+(ord(ch.upper())-64)
+                else:break
+            return n-1
+        with z.open(sheet_path) as stream:
+            for _,row_el in ET.iterparse(stream,events=('end',)):
+                if row_el.tag!=NS+'row':continue
+                cells={};maxc=-1
+                for cell in row_el.findall(NS+'c'):
+                    idx=col_idx(cell.get('r','A1'));typ=cell.get('t');val=None
+                    cached=cell.find(NS+'v')
+                    if cell.find(NS+'f') is not None and (cached is None or cached.text is None):raise ValueError(f'Формула без сохранённого результата: ячейка {cell.get("r","?")}. Пересохраните файл в Excel и повторите импорт')
+                    if typ=='inlineStr':
+                        isel=cell.find(NS+'is');val=''.join(t.text or '' for t in isel.iter(NS+'t')) if isel is not None else ''
+                    else:
+                        v=cell.find(NS+'v')
+                        if v is not None and v.text is not None:
+                            if typ=='s':
+                                try:val=shared[int(v.text)]
+                                except (ValueError,IndexError):val=''
+                            elif typ in ('str','e'):val=v.text
+                            else:
+                                try:val=_xlsx_numeric_value(v.text,int(cell.get('s','0')),xfs,formats,builtin_dates,date1904,cell.get('r','?'))
+                                except ValueError:val=v.text
+                    if val is not None:cells[idx]=val;maxc=max(maxc,idx)
+                if maxc>=0:yield [cells.get(i,'') for i in range(maxc+1)]
+                row_el.clear()
+
+
 def _xlsx_sheet_rows(data):
     """v12.9.141: чтение XLSX чистым stdlib (zip + XML) — движок собирается в
        exe без openpyxl, а импорт XLSX падал с «openpyxl не установлен».
@@ -3715,6 +3950,7 @@ def _xlsx_sheet_rows(data):
     RNS = '{http://schemas.openxmlformats.org/officeDocument/2006/relationships}'
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         names = set(z.namelist())
+        xfs,formats,builtin_dates,date1904=_xlsx_styles(z,NS)
         shared = []
         if 'xl/sharedStrings.xml' in names:
             root = ET.fromstring(z.read('xl/sharedStrings.xml'))
@@ -3753,6 +3989,7 @@ def _xlsx_sheet_rows(data):
             t = c.get('t')
             v = c.find(NS + 'v')
             val = None
+            if c.find(NS+'f') is not None and (v is None or v.text is None):raise ValueError(f'Формула без сохранённого результата: ячейка {c.get("r","?")}. Пересохраните файл в Excel и повторите импорт')
             if t == 'inlineStr':
                 is_el = c.find(NS + 'is')
                 val = ''.join(x.text or '' for x in is_el.iter(NS + 't')) if is_el is not None else ''
@@ -3763,10 +4000,8 @@ def _xlsx_sheet_rows(data):
                 elif t in ('str', 'e'):
                     val = v.text
                 else:
-                    try:
-                        fv = float(v.text)
-                        val = int(fv) if fv == int(fv) and '.' not in v.text else fv
-                    except Exception: val = v.text
+                    try:val=_xlsx_numeric_value(v.text,int(c.get('s','0')),xfs,formats,builtin_dates,date1904,c.get('r','?'))
+                    except Exception:val=v.text
             if val is not None:
                 cells[idx] = val; maxc = max(maxc, idx)
         if maxc >= 0:
@@ -3776,14 +4011,20 @@ def _xlsx_sheet_rows(data):
 def rows_from_xlsx_bytes(data, mapping=None):
     try:
         import openpyxl
-        wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
-        try:
-            ws = wb.worksheets[0]
-            rows = list(ws.iter_rows(values_only=True))
-        finally:
-            wb.close()
     except ImportError:
         rows = _xlsx_sheet_rows(data)
+    else:
+        try:
+            rows = list(_iter_openpyxl_rows(data,False))
+        except Exception as openpyxl_error:
+            # Some lightweight but otherwise readable XLSX producers omit
+            # optional package metadata required by openpyxl. Keep the stdlib
+            # reader as a compatibility fallback; if it also rejects the file,
+            # preserve the original parser error for a useful diagnostic.
+            try:
+                rows = _xlsx_sheet_rows(data)
+            except Exception:
+                raise openpyxl_error
     if not rows: return []
     rows=[r for r in rows if any(str(c if c is not None else '').strip() for c in r)]
     if not rows: return []
@@ -3824,8 +4065,8 @@ def import_rows(conn, rows, source, rebuild_fts=True, commit=True, history=True)
             if old is None: return 0.0
             try: return float(old[k])
             except Exception: return 0.0
-        conn.execute('''INSERT INTO products(article,brand,name,price,cost,stock,sales,weight,length,width,height,volume,oe_numbers,analog_list,category,tnved,applicability,barcode,image_url,extra_photos,ozon_sku,ozon_type,ozon_category,model,hazard_class,color,material,country,warranty,diameter,package_contents,rich_content,description,mark_required,group_articles,cross_numbers,multiplicity,net_weight,old_price,original_article,category_type,category_src,ozon_description_category_id,ozon_type_id,mark_status,mark_code,dimensions_str,currency,ozon_commission,ozon_logistics,ozon_realfbs_delivery,ozon_failed_cost,min_stock,no_buy_pct,fixed_cost,source,updated_at)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,datetime("now"))
+        conn.execute('''INSERT INTO products(article,brand,name,price,cost,stock,sales,weight,length,width,height,volume,oe_numbers,analog_list,category,tnved,applicability,barcode,image_url,extra_photos,photo_article,uei_count,wholesale_min,ozon_sku,ozon_type,ozon_category,model,hazard_class,color,material,country,warranty,diameter,package_contents,rich_content,description,ozon_description_override,mark_required,group_articles,cross_numbers,multiplicity,net_weight,old_price,original_article,category_type,category_src,ozon_description_category_id,ozon_type_id,mark_status,mark_code,dimensions_str,currency,ozon_commission,ozon_logistics,ozon_realfbs_delivery,ozon_failed_cost,min_stock,no_buy_pct,fixed_cost,source,updated_at)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,datetime("now"))
             ON CONFLICT(article,brand) DO UPDATE SET
               name=COALESCE(NULLIF(excluded.name,''),products.name),
               price=CASE WHEN excluded.price>0 THEN excluded.price ELSE products.price END,
@@ -3841,6 +4082,9 @@ def import_rows(conn, rows, source, rebuild_fts=True, commit=True, history=True)
               barcode=CASE WHEN excluded.barcode<>'' THEN excluded.barcode ELSE products.barcode END,
               image_url=CASE WHEN excluded.image_url<>'' THEN excluded.image_url ELSE products.image_url END,
               extra_photos=CASE WHEN excluded.extra_photos<>'' THEN excluded.extra_photos ELSE products.extra_photos END,
+              photo_article=CASE WHEN excluded.photo_article<>'' THEN excluded.photo_article ELSE products.photo_article END,
+              uei_count=CASE WHEN excluded.uei_count<>'' THEN excluded.uei_count ELSE products.uei_count END,
+              wholesale_min=CASE WHEN excluded.wholesale_min<>'' THEN excluded.wholesale_min ELSE products.wholesale_min END,
               ozon_sku=CASE WHEN excluded.ozon_sku<>'' THEN excluded.ozon_sku ELSE products.ozon_sku END,
               ozon_type=CASE WHEN excluded.ozon_type<>'' THEN excluded.ozon_type ELSE products.ozon_type END,
               ozon_category=CASE WHEN excluded.ozon_category<>'' THEN excluded.ozon_category ELSE products.ozon_category END,
@@ -3854,6 +4098,7 @@ def import_rows(conn, rows, source, rebuild_fts=True, commit=True, history=True)
               package_contents=CASE WHEN excluded.package_contents<>'' THEN excluded.package_contents ELSE products.package_contents END,
               rich_content=CASE WHEN excluded.rich_content<>'' THEN excluded.rich_content ELSE products.rich_content END,
               description=CASE WHEN excluded.description<>'' THEN excluded.description ELSE products.description END,
+              ozon_description_override=CASE WHEN excluded.ozon_description_override<>'' THEN excluded.ozon_description_override ELSE products.ozon_description_override END,
               mark_required=CASE WHEN excluded.mark_required<>'' THEN excluded.mark_required ELSE products.mark_required END,
               group_articles=CASE WHEN excluded.group_articles<>'' THEN excluded.group_articles ELSE products.group_articles END,
               cross_numbers=CASE WHEN excluded.cross_numbers<>'' THEN excluded.cross_numbers ELSE products.cross_numbers END,
@@ -3883,11 +4128,12 @@ def import_rows(conn, rows, source, rebuild_fts=True, commit=True, history=True)
              str(r.get('oe_numbers', '')), str(r.get('analog_list', '')), str(r.get('category', '')), str(r.get('tnved', '')),
              str(r.get('applicability', '')),
              str(r.get('barcode', '')), str(r.get('image_url', '')), str(r.get('extra_photos', '')),
-             str(r.get('ozon_sku', '')), str(r.get('ozon_type', '')), str(r.get('ozon_category', '')),
+             str(r.get('photo_article', '')), str(r.get('uei_count', '')), str(r.get('wholesale_min', '')),
+             str(r.get('ozon_sku', '')),  str(r.get('ozon_type', '')), str(r.get('ozon_category', '')),
              str(r.get('model', '')), str(r.get('hazard_class', '')), str(r.get('color', '')),
              str(r.get('material', '')), str(r.get('country', '')), str(r.get('warranty', '')),
              str(r.get('diameter', '')), str(r.get('package_contents', '')), str(r.get('rich_content', '')),
-             str(r.get('description', '')), str(r.get('mark_required', '')), str(r.get('group_articles', '')),
+             str(r.get('description', '')), str(r.get('ozon_description_override', '')), str(r.get('mark_required', '')), str(r.get('group_articles', '')),
              str(r.get('cross_numbers', '')), num(r.get('multiplicity')), num(r.get('net_weight')),
              num(r.get('old_price')),
              str(r.get('original_article', '')), str(r.get('category_type', '')), str(r.get('category_src', '')), str(r.get('ozon_description_category_id', '')), str(r.get('ozon_type_id', '')), str(r.get('mark_status', '')), str(r.get('mark_code', '')), str(r.get('dimensions_str', '')), str(r.get('currency', '')),
@@ -4056,6 +4302,16 @@ def whatif_catalog(conn, settings, scenario_settings, overrides=None, scenario_i
             'pct': (scenario_total - base_total) / abs(base_total) * 100 if base_total else None,
             'included': included, 'skipped': skipped, 'byCat': by_cat}
 
+def _assert_app_catalog_revision(conn, expected):
+    """Reject calculations/exports whose canonical app snapshot is no longer normalized."""
+    if expected in (None, ''):return
+    if not isinstance(expected,str):raise ValueError('Неверная ожидаемая ревизия каталога приложения')
+    head=conn.execute('SELECT revision FROM app_catalog_head WHERE id=1').fetchone()
+    marker=conn.execute('SELECT revision FROM app_catalog_normalized WHERE id=1').fetchone()
+    if not head or not marker or head[0]!=expected or marker[0]!=expected:
+        raise ValueError('Каталог изменился между синхронизацией и расчётом/экспортом; повторите операцию')
+
+
 def recalc_catalog(conn, st, force=False):
     """Инкрементальный SQLite-пересчёт ограниченными порциями.
 
@@ -4158,15 +4414,19 @@ def sync_catalog_snapshot(conn, body):
         if [r[0] for r in parts]!=list(range(len(parts))):raise ValueError('Пропущена часть снимка')
         conn.execute('DELETE FROM products')
         conn.execute('DELETE FROM eco_results')
-        count=0;seen=set()
+        count=0
+        conn.execute('PRAGMA temp_store=FILE')
+        conn.execute('CREATE TEMP TABLE IF NOT EXISTS uc_sync_seen(article TEXT NOT NULL,brand TEXT NOT NULL,PRIMARY KEY(article,brand))')
+        conn.execute('DELETE FROM temp.uc_sync_seen')
         for part, in parts:
             rows=json.loads(conn.execute('SELECT data FROM sync_parts WHERE token=? AND part=?',(token,part)).fetchone()[0])
-            for row in rows:
-                key=(row['article'].strip(),row.get('brand','').strip())
-                if key in seen:raise ValueError('Повторный ключ SKU в снимке')
-                seen.add(key)
+            try:conn.executemany('INSERT INTO temp.uc_sync_seen VALUES(?,?)',((row['article'].strip(),row.get('brand','').strip()) for row in rows))
+            except sqlite3.IntegrityError:raise ValueError('Повторный ключ SKU в снимке')
             count+=import_rows(conn,rows,upload[2],rebuild_fts=False,commit=False,history=False)
-        if count!=upload[1]:raise ValueError('Неполный снимок каталога')
+            conn.executemany('UPDATE products SET photo_article=?,uei_count=?,wholesale_min=?,ozon_description_override=? WHERE article=? AND brand=?',
+                ((str(r.get('photo_article') or ''),str(r.get('uei_count') or ''),str(r.get('wholesale_min') or ''),str(r.get('ozon_description_override') or ''),
+                  str(r.get('article') or '').strip(),str(r.get('brand') or '').strip()) for r in rows if str(r.get('article') or '').strip()))
+        if count!=upload[1]: raise ValueError('Неполный снимок каталога')
         conn.execute("INSERT INTO products_fts(products_fts) VALUES('rebuild')")
         conn.execute('DELETE FROM sync_parts WHERE token=?',(token,))
         conn.execute('DELETE FROM sync_upload WHERE token=?',(token,))
@@ -4228,6 +4488,26 @@ def _norm_key_part(v):
 
 def _norm_pair(article, brand):
     return _norm_key_part(article) + '|' + _norm_key_part(brand)
+
+def _sql_import_number(value,field):
+    """Parse a scalar import value and normalize explicit units to catalog units."""
+    text=str(value or '').strip().replace('−','-')
+    compact=text.replace(' ','').replace(' ','')
+    match=re.search(r'[-+]?\d+(?:[.,]\d+)?',compact)
+    if not match:raise ValueError('Нечисловое значение')
+    number=float(match.group(0).replace(',','.'))
+    unit=compact[match.end():].strip().casefold()
+    if field in ('length','width','height'):
+        if re.search(r'(?:мм|mm)\b',unit):number/=10
+        elif re.search(r'(?:м|m)\b',unit) and not re.search(r'(?:см|cm)',unit):number*=100
+    elif field in ('weight','net_weight'):
+        if re.search(r'(?:г|гр|g)\b',unit) and not re.search(r'(?:кг|kg)',unit):number/=1000
+        elif re.search(r'(?:lb|lbs|фунт)',unit):number*=0.45359237
+    elif field=='volume':
+        if re.search(r'(?:мл|ml)\b',unit):number/=1000
+        elif re.search(r'(?:м3|м³|m3)',unit):number*=1000
+    return number
+
 
 def _oe_codes(raw):
     out = []
@@ -4970,7 +5250,7 @@ def enrich_hvc(conn, reference=None, mode='auto', cat_mode='artbrand', columns=N
             'groupSize': after.get('groupSize')})
     return {'rows': output, 'processed': len(rows)}
 
-def enrich_full(conn, cat_mode='artbrand', enrich_mode='auto', enrich_cols=None, dimension_policy=None, oe_registry=None):
+def enrich_full(conn, cat_mode='artbrand', enrich_mode='auto', enrich_cols=None, dimension_policy=None, oe_registry=None, target_source=None, oe_depth=1, hvc_reference_id=None):
     """Полное обогащение по правилам приложения (HVC):
        - доноры: та же пара Артикул+Бренд (реестр donors) и транзитивная OE-группа;
        - категория/ТН ВЭД: по умолчанию только Артикул+Бренд (cat_mode='artbrand');
@@ -4980,47 +5260,106 @@ def enrich_full(conn, cat_mode='artbrand', enrich_mode='auto', enrich_cols=None,
          совместимость с уже заполненными обязательна, заполняются только пустые;
        - аналоги: артикулы OE-группы (как enrich_oe). Заполненные поля не трогаем."""
     dimension_policy = dimension_policy or {}
+    if hvc_reference_id:
+        try:reference_head=conn.execute('SELECT sealed FROM hvc_ref_upload WHERE id=?',(str(hvc_reference_id),)).fetchone()
+        except sqlite3.OperationalError:reference_head=None
+        if not reference_head or not reference_head['sealed']:raise ValueError('Справочник HVC не загружен полностью')
     reviews = []
     enabled = lambda field: enrich_cols is None or bool(enrich_cols.get(field, True))
-    prods = [dict(r) for r in conn.execute(
-        'SELECT article,brand,name,category,tnved,applicability,warranty,country,weight,length,width,height,oe_numbers,analog_list,group_articles,barcode,image_url,multiplicity,net_weight,volume,dimension_review,dimension_context FROM products')]
-    donors = [dict(r) for r in conn.execute(
-        'SELECT article,brand,name,category,tnved,applicability,warranty,country,weight,length,width,height,oe_numbers,barcode,image_url,multiplicity FROM donors')]
-    # v12.9.145: ключи — как в браузере (normArticle): «F 100» и «F-100» одна пара.
-    donors_by_key = {}
-    for d in donors: donors_by_key.setdefault(_norm_pair(d['article'], d['brand']), []).append(d)
-    # Карантин идентичностей (как HVC.identityUnsafe): один нормализованный ключ
-    # у разных буквальных пар артикул+бренд — такие SKU не обогащаем и их OE не
-    # даём связывать группы, иначе чужие данные протекут не в тот товар.
-    _lit_by_norm = {}
-    for r in prods: _lit_by_norm.setdefault(_norm_pair(r['article'], r['brand']), set()).add((r['article'], r['brand']))
-    unsafe_norms = {k for k, v in _lit_by_norm.items() if len(v) > 1}
-    quarantined = sum(1 for r in prods if _norm_pair(r['article'], r['brand']) in unsafe_norms)
-    # OE-граф: продукты и доноры в одних группах (узел = ('p'|'d', article, brand, idx))
-    nodes = [('p', i) for i in range(len(prods))] + [('d', i) for i in range(len(donors))]
-    oe_map = {}
-    for kind, i in nodes:
-        r = prods[i] if kind == 'p' else donors[i]
-        if kind == 'p' and _norm_pair(r['article'], r['brand']) in unsafe_norms: continue
-        for oe in _oe_codes(r['oe_numbers']): oe_map.setdefault(oe, []).append((kind, i))
+    # Stream products/donors from canonical SQLite tables. The current target
+    # and its exact depth-limited OE neighborhood are materialized in Python;
+    # graph depth is bounded, but node count is not silently truncated.
+    conn.execute('PRAGMA temp_store=FILE')
+    def _record(kind,rowid):
+        table='products' if kind=='p' else 'donors'
+        row=conn.execute(f'SELECT rowid,* FROM {table} WHERE rowid=?',(rowid,)).fetchone()
+        return dict(row) if row else None
+    conn.execute('CREATE TEMP TABLE IF NOT EXISTS uc_hvc_identity(norm TEXT NOT NULL,article TEXT,brand TEXT,UNIQUE(norm,article,brand))')
+    conn.execute('DELETE FROM temp.uc_hvc_identity')
+    conn.execute('CREATE TEMP TABLE IF NOT EXISTS uc_hvc_unsafe(norm TEXT PRIMARY KEY)')
+    conn.execute('DELETE FROM temp.uc_hvc_unsafe')
+    conn.execute('CREATE TEMP TABLE IF NOT EXISTS uc_hvc_ref_unsafe(norm TEXT PRIMARY KEY)')
+    conn.execute('DELETE FROM temp.uc_hvc_ref_unsafe')
+    if hvc_reference_id:
+        conn.execute("INSERT OR IGNORE INTO temp.uc_hvc_ref_unsafe SELECT k FROM hvc_ref_entries WHERE id=? AND field='unsafeKeys'",(hvc_reference_id,))
+    pending=[]
+    for r in conn.execute('SELECT article,brand FROM products'):
+        pending.append((_norm_pair(r['article'],r['brand']),r['article'],r['brand']))
+        if len(pending)>=5000:conn.executemany('INSERT OR IGNORE INTO temp.uc_hvc_identity VALUES(?,?,?)',pending);pending.clear()
+    if pending:conn.executemany('INSERT OR IGNORE INTO temp.uc_hvc_identity VALUES(?,?,?)',pending)
+    conn.execute('INSERT INTO temp.uc_hvc_unsafe SELECT norm FROM temp.uc_hvc_identity GROUP BY norm HAVING COUNT(*)>1')
+    quarantined=0
+    # Count quarantined rows by recomputing their compact normalized pair in batches.
+    for r in conn.execute('SELECT article,brand FROM products'):
+        if conn.execute('SELECT 1 FROM temp.uc_hvc_unsafe WHERE norm=?',(_norm_pair(r['article'],r['brand']),)).fetchone():quarantined+=1
+    conn.execute('CREATE TEMP TABLE IF NOT EXISTS uc_hvc_donor_key(norm TEXT NOT NULL,rowid INTEGER NOT NULL)')
+    conn.execute('DELETE FROM temp.uc_hvc_donor_key')
+    pending=[]
+    for r in conn.execute('SELECT rowid,article,brand FROM donors'):
+        pending.append((_norm_pair(r['article'],r['brand']),r['rowid']))
+        if len(pending)>=5000:conn.executemany('INSERT INTO temp.uc_hvc_donor_key VALUES(?,?)',pending);pending.clear()
+    if pending:conn.executemany('INSERT INTO temp.uc_hvc_donor_key VALUES(?,?)',pending)
+    conn.execute('CREATE INDEX IF NOT EXISTS temp.uc_hvc_donor_key_lookup ON uc_hvc_donor_key(norm)')
+    def _unsafe(article,brand):
+        norm=_norm_pair(article,brand)
+        return conn.execute('SELECT 1 FROM temp.uc_hvc_unsafe WHERE norm=? UNION ALL SELECT 1 FROM temp.uc_hvc_ref_unsafe WHERE norm=? LIMIT 1',(norm,norm)).fetchone() is not None
+    def _pair_donors(article,brand):
+        return [_record('d',r[0]) for r in conn.execute('SELECT rowid FROM temp.uc_hvc_donor_key WHERE norm=?',(_norm_pair(article,brand),))]
+    conn.execute('CREATE TEMP TABLE IF NOT EXISTS uc_hvc_oe(oe TEXT NOT NULL,kind TEXT NOT NULL,rowid INTEGER NOT NULL)')
+    conn.execute('DELETE FROM temp.uc_hvc_oe')
+    pending_oe=[]
+    for kind,table in (('p','products'),('d','donors')):
+        for r in conn.execute(f'SELECT rowid,article,brand,oe_numbers FROM {table}'):
+            if kind=='p' and _unsafe(r['article'],r['brand']):continue
+            for oe in _oe_codes(r['oe_numbers']):
+                pending_oe.append((oe,kind,r['rowid']))
+                if len(pending_oe)>=5000:conn.executemany('INSERT INTO temp.uc_hvc_oe VALUES(?,?,?)',pending_oe);pending_oe.clear()
+    if pending_oe:conn.executemany('INSERT INTO temp.uc_hvc_oe VALUES(?,?,?)',pending_oe)
+    conn.execute('CREATE INDEX IF NOT EXISTS temp.uc_hvc_oe_lookup ON uc_hvc_oe(oe)')
+    def _oe_holders(code):
+        return [(r[0],r[1]) for r in conn.execute('SELECT kind,rowid FROM temp.uc_hvc_oe WHERE oe=?',(code,))]
     # HVC._oeSetOf uses direct OE holders, not transitive connected components.
-    groups = {}
-    for i, product in enumerate(prods):
-        members = [('p', i)]
-        seen = set(members)
-        for oe in _oe_codes(product['oe_numbers']):
-            for node in oe_map.get(oe, []):
-                if node not in seen:
-                    seen.add(node); members.append(node)
-        groups[i] = members
     if oe_registry is not None:
         conn.execute('DELETE FROM oe_registry')
         conn.executemany('INSERT OR REPLACE INTO oe_registry(oe,data) VALUES(?,?)',
                          [(str(r['oe']), json.dumps(r, ensure_ascii=False)) for r in oe_registry if str(r.get('oe', '')).strip()])
-    registry = {r['oe']: json.loads(r['data']) for r in conn.execute('SELECT oe,data FROM oe_registry ORDER BY rowid')}
+    # oe_registry(oe) is already the primary key and has its own SQLite index;
+    # creating a duplicate main-database index here needlessly escalates a
+    # read-heavy enrichment request into a schema write/lock.
+    def _registry_records(codes):
+        records=[];seen=set()
+        for code in codes:
+            record=None
+            if hvc_reference_id:
+                try:
+                    unsafe=conn.execute('SELECT 1 FROM hvc_ref_entries INDEXED BY hvc_ref_lookup WHERE id=? AND field=? AND k=? LIMIT 1',(hvc_reference_id,'unsafeOe',code)).fetchone()
+                    if unsafe:continue
+                    item=conn.execute('SELECT data FROM hvc_ref_entries INDEXED BY hvc_ref_lookup WHERE id=? AND field=? AND k=? ORDER BY part,pos LIMIT 1',(hvc_reference_id,'oe',code)).fetchone()
+                    if item:record=json.loads(item['data'])
+                except sqlite3.OperationalError as exc:
+                    if 'no such table' not in str(exc):raise
+            if record is None and not hvc_reference_id:
+                row=conn.execute('SELECT data FROM oe_registry WHERE oe=? LIMIT 1',(code,)).fetchone()
+                if row:
+                    try:record=json.loads(row['data'])
+                    except (TypeError,ValueError):record=None
+            if isinstance(record,dict) and (record.get('name') or record.get('applicability') or (record.get('category') and str(record['category']).strip().lower() not in {'без категории','разное','прочее','не определено'}) or record.get('length') or record.get('dimensions_str')):
+                marker=json.dumps(record,ensure_ascii=False,sort_keys=True)
+                if marker not in seen:seen.add(marker);records.append(record)
+        return records
+    def _registry_record(codes):
+        records=_registry_records(codes)
+        return records[0] if records else {}
 
     filled = {'name': 0, 'applicability': 0, 'category': 0, 'tnved': 0, 'warranty': 0, 'country': 0, 'dims': 0, 'analog_list': 0, 'group_articles': 0, 'barcode': 0, 'image_url': 0, 'multiplicity': 0}
     conflicts = {'category': 0, 'tnved': 0}
+    target_rowids=None
+    if target_source:
+        conn.execute('CREATE TEMP TABLE IF NOT EXISTS uc_hvc_targets(rowid INTEGER PRIMARY KEY)');conn.execute('DELETE FROM temp.uc_hvc_targets')
+        for donor in conn.execute('SELECT article,brand,oe_numbers FROM donors WHERE source=?',(str(target_source),)):
+            norm=_norm_pair(donor['article'],donor['brand'])
+            conn.execute('INSERT OR IGNORE INTO temp.uc_hvc_targets SELECT p.rowid FROM products p JOIN temp.uc_hvc_identity i ON i.article=p.article AND i.brand=p.brand WHERE i.norm=?',(norm,))
+        target_rowids=True
     def unanimous(values):
         vals = [str(v).strip() for v in values if str(v or '').strip()]
         uniq = set(vals)
@@ -5028,68 +5367,192 @@ def enrich_full(conn, cat_mode='artbrand', enrich_mode='auto', enrich_cols=None,
     def frequent(values):
         vals = [str(v).strip() for v in values if str(v or '').strip()]
         return vals[0] if vals else ''
-    for target_index, members in groups.items():
-        group_prods = [prods[i] for kind, i in members if kind == 'p']
+    def _hvc_part(key):
+        if not hvc_reference_id:return None
+        def fetch(field):
+            row=conn.execute('SELECT data FROM hvc_ref_entries INDEXED BY hvc_ref_lookup WHERE id=? AND field=? AND k=? ORDER BY part,pos LIMIT 1',(hvc_reference_id,field,key)).fetchone()
+            return json.loads(row['data']) if row else None
+        try:
+            if conn.execute('SELECT 1 FROM hvc_ref_entries INDEXED BY hvc_ref_lookup WHERE id=? AND field=? AND k=? LIMIT 1',(hvc_reference_id,'unsafeKeys',key)).fetchone():return None
+            part=fetch('parts')
+            if not isinstance(part,dict):return None
+            donor=dict(part);donor['article']=part.get('artikul') or part.get('article') or key.split('|')[0];donor['brand']=part.get('brand') or key.split('|',1)[-1]
+            for field in ('name','applicability','category','tnved','warranty','country','barcode','image_url','oe_numbers','analog_list'):donor.setdefault(field,'')
+            for field in ('weight','length','width','height','multiplicity'):donor[field]=0
+            evidence=part.get('_dimensionEvidence')
+            if isinstance(evidence,dict) and all(num(evidence.get(field))>0 for field in ('weight','length','width','height')):
+                for field in ('weight','length','width','height'):donor[field]=num(evidence[field])
+            return donor
+        except sqlite3.OperationalError as exc:
+            if 'no such table' in str(exc):raise ValueError('Индексированный HVC-reference недоступен') from exc
+            raise
+    def _hvc_codes(article,brand,codes):
+        if not hvc_reference_id:return list(codes)
+        identity=_norm_pair(article,brand)
+        raw=conn.execute('SELECT data FROM hvc_ref_entries INDEXED BY hvc_ref_lookup WHERE id=? AND field=? AND k=? ORDER BY part,pos LIMIT 1',(hvc_reference_id,'byArt',identity)).fetchone()
+        values=json.loads(raw['data']) if raw else list(codes)
+        return values if isinstance(values,list) and all(isinstance(code,str) for code in values) else list(codes)
+    def _hvc_direct_donors(article,brand,codes):
+        if not hvc_reference_id:return []
+        try:
+            hvc_codes=_hvc_codes(article,brand,codes)
+            holders=[];seen=set();group_oes={}
+            for code in hvc_codes:
+                code=str(code)
+                if conn.execute('SELECT 1 FROM hvc_ref_entries INDEXED BY hvc_ref_lookup WHERE id=? AND field=? AND k=? LIMIT 1',(hvc_reference_id,'unsafeOe',code)).fetchone():continue
+                raw=conn.execute('SELECT data FROM hvc_ref_entries INDEXED BY hvc_ref_lookup WHERE id=? AND field=? AND k=? ORDER BY part,pos LIMIT 1',(hvc_reference_id,'byOe',code)).fetchone()
+                keys=json.loads(raw['data']) if raw else []
+                for key in keys:
+                    if key not in seen:seen.add(key);holders.append((key,code))
+                    if len(keys)<=2000:group_oes.setdefault(key,[]).append(code)
+            donors=[]
+            for key,code in holders:
+                donor=_hvc_part(key)
+                if donor:donor['_hvcKey']=key;donor['_hvcOeCode']=code;donor['_hvcGroupOes']=group_oes.get(key,[]);donors.append(donor)
+            return donors
+        except sqlite3.OperationalError as exc:
+            if 'no such table' in str(exc):raise ValueError('Индексированный HVC-reference недоступен') from exc
+            raise
+    def _hvc_analog_articles(article,brand,codes,donors):
+        if not hvc_reference_id:return None
+        by_key={d.get('_hvcKey'):d for d in donors}
+        own=_norm_key_part(article);seen=set();out=[]
+        for code in _hvc_codes(article,brand,codes):
+            raw=conn.execute('SELECT data FROM hvc_ref_entries INDEXED BY hvc_ref_lookup WHERE id=? AND field=? AND k=? ORDER BY part,pos LIMIT 1',(hvc_reference_id,'byOe',str(code))).fetchone()
+            keys=json.loads(raw['data']) if raw else []
+            per_seen=set();per=[]
+            for key in keys:
+                donor=by_key.get(key)
+                if not donor:continue
+                art=donor.get('article') or '';norm=_norm_key_part(art)
+                if norm and norm not in per_seen:
+                    per_seen.add(norm)
+                    if len(per)<40:per.append(art)
+            for art in per:
+                norm=_norm_key_part(art)
+                if norm!=own and norm not in seen:
+                    seen.add(norm)
+                    if len(out)<40:out.append(art)
+        return out
+    for target_row in conn.execute('SELECT rowid,* FROM products ORDER BY rowid'):
+        target_product=dict(target_row);target_index=target_row['rowid']
+        if target_rowids and not conn.execute('SELECT 1 FROM temp.uc_hvc_targets WHERE rowid=?',(target_index,)).fetchone():continue
+        members = [('p', target_index)]
+        seen = {('p', target_index)}
+        initial_oe_order=list(dict.fromkeys(_hvc_codes(target_product['article'],target_product['brand'],_oe_codes(target_product['oe_numbers']))))
+        if hvc_reference_id:
+            initial_oe_order=[code for code in initial_oe_order if not conn.execute('SELECT 1 FROM hvc_ref_entries INDEXED BY hvc_ref_lookup WHERE id=? AND field=? AND k=? LIMIT 1',(hvc_reference_id,'unsafeOe',code)).fetchone()]
+        initial_oe=set(initial_oe_order)
+        for oe in initial_oe_order:
+            for node in _oe_holders(oe):
+                if node not in seen:
+                    seen.add(node); members.append(node)
+        # Match HVC.relatedGraph's bounded depth-two traversal: use OE numbers
+        # from direct analogs once, but never recurse beyond the second level.
+        level1=members[1:]
+        if oe_depth>=2:
+            level1_oe=set()
+            for kind,rowid in level1:
+                table='products' if kind=='p' else 'donors'
+                holder=conn.execute(f'SELECT oe_numbers FROM {table} WHERE rowid=?',(rowid,)).fetchone()
+                if holder:
+                    level1_oe.update(code for code in _oe_codes(holder[0]) if code not in initial_oe)
+            for oe in level1_oe:
+                for node in _oe_holders(oe):
+                    if node not in seen:
+                        seen.add(node);members.append(node)
+        group_prods = [_record('p',i) for kind,i in members if kind=='p']
         if not group_prods: continue
-        group_donors = [donors[i] for kind, i in members if kind == 'd']
-        for p in [prods[target_index]]:
-            if _norm_pair(p['article'], p['brand']) in unsafe_norms: continue  # карантин
-            pair = donors_by_key.get(_norm_pair(p['article'], p['brand']), [])
+        group_donors = [_record('d',i) for kind,i in members if kind=='d']
+        hvc_donors=_hvc_direct_donors(target_product['article'],target_product['brand'],initial_oe)
+        for hvc_donor in reversed(hvc_donors):group_donors.insert(0,hvc_donor)
+        for p in [target_product]:
+            if _unsafe(p['article'],p['brand']): continue  # карантин
+            pair = _pair_donors(p['article'],p['brand'])
+            hvc_pair=_hvc_part(_norm_pair(p['article'],p['brand']))
+            if hvc_pair:pair.insert(0,hvc_pair)
             updates = {}
             # artbrand never falls back to an OE donor. Auto runs OE first.
             oe_text = group_donors if enrich_mode in ('oe', 'auto') else []
-            rep = next((registry[oe] for oe in _oe_codes(p['oe_numbers']) if oe in registry), {})
+            registry_records=_registry_records(_hvc_codes(p['article'],p['brand'],_oe_codes(p['oe_numbers'])))
+            rep=registry_records[0] if registry_records else {}
             pair_text = pair if enrich_mode in ('artbrand', 'auto') else []
+            try:context=json.loads(p.get('dimension_context') or '{}')
+            except (ValueError,TypeError):context={}
+            sources=context.get('sources') if isinstance(context.get('sources'),dict) else {}
+            source_at=time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime());source_changed=False
+            def mark_source(field,label,route=''):
+                nonlocal source_changed
+                value={'file':('Каталог V ('+route+'): ' if route else 'Каталог V: ')+label,'date':source_at}
+                if sources.get(field)!=value:sources[field]=value;source_changed=True
             for field in ('name', 'applicability'):
-                if enabled(field) and not str(p[field] or '').strip():
-                    v = (str(rep.get(field) or '').strip() if enrich_mode in ('oe', 'auto') else '') or frequent([d[field] for d in oe_text]) or frequent([d[field] for d in pair_text])
-                    if v: updates[field] = v; filled[field] += 1
+                if not enabled(field) or str(p[field] or '').strip():continue
+                value=str(rep.get(field) or '').strip() if enrich_mode in ('oe','auto') else ''
+                label='OE-реестр' if value else ''
+                if not value and oe_text:
+                    value=frequent([d[field] for d in oe_text]);label='аналоги по OE' if value else ''
+                if not value and pair_text:
+                    value=frequent([d[field] for d in pair_text]);label='Артикул + Бренд' if value else ''
+                if value:
+                    updates[field]=value;filled[field]+=1;mark_source(field,label,'OE' if label in ('OE-реестр','аналоги по OE') else 'Артикул + Бренд')
             for field in ('category', 'tnved'):
                 if not enabled(field): continue
                 _placeholders = {'без категории', 'разное', 'прочее', 'не определено'}
                 _cur = str(p[field] or '').strip()
                 if _cur and not (field == 'category' and _cur.lower() in _placeholders): continue
-                _vals = [d[field] for d in (pair if cat_mode in ('artbrand', 'auto') else []) if not (field == 'category' and str(d[field] or '').strip().lower() in _placeholders)]
-                v, conf = unanimous(_vals)
-                if conf: conflicts[field] += 1
-                if not v and cat_mode in ('oe', 'auto'):
-                    _pool = [rep.get(field)] + [d[field] for d in group_donors]
-                    if field == 'category': _pool = [x for x in _pool if str(x or '').strip().lower() not in _placeholders]
-                    v, conf2 = unanimous(_pool)
-                    if conf2: conflicts[field] += 1
-                if v: updates[field] = v; filled[field] += 1
+                pair_values=[d[field] for d in pair if not (field=='category' and str(d[field] or '').strip().lower() in _placeholders)]
+                v=None;conf=False;source_label='';source_route=''
+                if cat_mode in ('oe','auto'):
+                    oe_values=[r.get(field) for r in registry_records] if field=='category' else [rep.get(field)]
+                    if field=='category':oe_values.extend(d[field] for d in group_donors if str(d[field] or '').strip().lower() not in _placeholders)
+                    v,conf=unanimous(oe_values)
+                    if conf:conflicts[field]+=1
+                    if v:source_label='OE-реестр' if str(rep.get(field) or '').strip()==v else 'аналоги по OE';source_route='OE'
+                if not v and cat_mode in ('artbrand','auto'):
+                    v,conf=unanimous(pair_values)
+                    if conf:conflicts[field]+=1
+                    if v:source_label='Артикул + Бренд';source_route='Артикул + Бренд'
+                if v:updates[field]=v;filled[field]+=1;mark_source(field,source_label,source_route)
             # гарантия/страна: только точная пара справочника, единогласно (как ozonSourceAttributes)
             for field in ('warranty', 'country'):
                 if str(p[field] or '').strip(): continue
                 v, conf = unanimous([d[field] for d in pair])
                 if v: updates[field] = v; filled[field] = filled.get(field, 0) + 1
             cur = _dims_of(p)
-            context = json.loads(p.get('dimension_context') or '{}')
             existing_review = json.loads(p.get('dimension_review') or '{}')
             blocked = bool(existing_review or context.get('blocked')) or _norm_pair(p['article'], p['brand']) in dimension_policy.get('blocked', [])
             if not blocked and any(enabled(f) and not cur[i] > 0 for i, f in enumerate(('length', 'width', 'height', 'weight'))):
-                cands = []
+                candidates=[]
                 _oe_pool = (group_donors + group_prods) if enrich_mode in ('oe', 'auto') else []
-                for d in pair + _oe_pool:
-                    t = _dims_of(d)
-                    if all(v > 0 for v in t): cands.append(t)
-                # Minimum complete tuple, using the browser's ordering:
+                def add_dimension_candidate(d,source,oe=''):
+                    t=_dims_of(d)
+                    if all(v>0 for v in t):candidates.append({'tuple':t,'source':source,'oe':oe})
+                for d in pair:
+                    identity=_norm_pair(d.get('article'),d.get('brand'))
+                    add_dimension_candidate(d,'снимок того же артикула и бренда' if identity==_norm_pair(p['article'],p['brand']) and d.get('_dimensionEvidence') else 'комплект ОВХ')
+                for d in _oe_pool:
+                    source='меньший комплект по схожему OE' if d.get('_hvcOeCode') and d.get('_dimensionEvidence') else 'комплект ОВХ'
+                    add_dimension_candidate(d,source,d.get('_hvcOeCode') or '')
+                # Minimum complete tuple, using browser ordering:
                 # (объём л, наибольшая сторона, вес, сумма сторон)
-                pair_cands = [_dims_of(d) for d in pair if all(v > 0 for v in _dims_of(d))]
-                _measure = lambda t: (rnd(t[0] * t[1] * t[2] / 1000, 6), rnd(max(t[:3]), 4), rnd(t[3], 6), rnd(sum(t[:3]), 4))
-                pool = sorted(pair_cands + cands, key=_measure)
-                for t in pool:
-                    if _dimension_candidate_allowed(p, t, dimension_policy) and all(not (c > 0) or c == tv for c, tv in zip(cur, t)):  # совместимость с заполненным
-                        for i, f in enumerate(('length', 'width', 'height', 'weight')):
-                            if enabled(f) and not cur[i] > 0: updates[f] = t[i]
-                        filled['dims'] += 1
-                        before = dict(zip(('length', 'width', 'height', 'weight'), cur))
-                        after = {f: updates.get(f, v) for f, v in before.items()}
-                        reviews.append({'article': p['article'], 'brand': p['brand'],
-                            'before': before, 'after': after,
-                            'source': 'Каталог V: комплект ОВХ · сверьте упаковку', 'at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())})
-                        conn.execute('UPDATE products SET dimension_review=? WHERE article=? AND brand=?',
-                                     (json.dumps(reviews[-1], ensure_ascii=False), p['article'], p['brand']))
+                _measure=lambda c:(rnd(c['tuple'][0]*c['tuple'][1]*c['tuple'][2]/1000,6),rnd(max(c['tuple'][:3]),4),rnd(c['tuple'][3],6),rnd(sum(c['tuple'][:3]),4))
+                candidates.sort(key=_measure)
+                for candidate in candidates:
+                    t=candidate['tuple']
+                    if _dimension_candidate_allowed(p,t,dimension_policy) and all(not (c>0) or c==tv for c,tv in zip(cur,t)):
+                        for i,f in enumerate(('length','width','height','weight')):
+                            if enabled(f) and not cur[i]>0:
+                                updates[f]=t[i]
+                                mark_source(f,candidate['source']+' (нужна проверка)')
+                        filled['dims']+=1
+                        before=dict(zip(('length','width','height','weight'),cur))
+                        after={f:updates.get(f,v) for f,v in before.items()}
+                        review={'article':p['article'],'brand':p['brand'],'oe':candidate['oe'],
+                            'before':before,'after':after,'source':'Каталог V: '+candidate['source']+' · сверьте упаковку',
+                            'at':time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime())}
+                        reviews.append(review)
+                        conn.execute('UPDATE products SET dimension_review=? WHERE rowid=?',
+                                     (json.dumps(review,ensure_ascii=False),target_index))
                         break
             # штрихкод/фото/кратность — только та же пара донора (как HVC.enrichOne)
             if pair:
@@ -5105,13 +5568,15 @@ def enrich_full(conn, cat_mode='artbrand', enrich_mode='auto', enrich_cols=None,
             # Lists follow the direct holder order; HVC caps analogs at 40.
             active = (enrich_mode in ('oe', 'auto') and bool(_oe_codes(p['oe_numbers']))) or (enrich_mode in ('artbrand', 'auto') and bool(pair))
             if active:
-                seen_articles = {_norm_key_part(p['article'])}
-                analogs = []
-                for donor in group_donors:
-                    normalized = _norm_key_part(donor['article'])
-                    if normalized and normalized not in seen_articles:
-                        seen_articles.add(normalized)
-                        if len(analogs) < 40: analogs.append(donor['article'])
+                hvc_analogs=_hvc_analog_articles(p['article'],p['brand'],initial_oe_order,hvc_donors)
+                if hvc_analogs is None:
+                    seen_articles={_norm_key_part(p['article'])};analogs=[]
+                    for donor in group_donors:
+                        normalized=_norm_key_part(donor['article'])
+                        if normalized and normalized not in seen_articles:
+                            seen_articles.add(normalized)
+                            if len(analogs)<40:analogs.append(donor['article'])
+                else:analogs=hvc_analogs
                 if enabled('analog_list'):
                     value = ', '.join(analogs)
                     if value != str(p['analog_list'] or ''):
@@ -5119,25 +5584,33 @@ def enrich_full(conn, cat_mode='artbrand', enrich_mode='auto', enrich_cols=None,
                 if enabled('group_articles'):
                     group_articles = [p['article']]
                     group_seen = {_norm_key_part(p['article'])}
-                    for oe in _oe_codes(p['oe_numbers']):
-                        holders = oe_map.get(oe, [])
+                    for oe in initial_oe_order:
+                        holders = _oe_holders(oe)
                         if len(holders) > 2000: continue
                         for kind, index in holders:
-                            row = prods[index] if kind == 'p' else donors[index]
+                            row = _record(kind,index)
                             normalized = _norm_key_part(row['article'])
                             if normalized and normalized not in group_seen and len(group_articles) < 500:
                                 group_seen.add(normalized); group_articles.append(row['article'])
+                    for row in hvc_donors:
+                        if not row.get('_hvcGroupOes'):continue
+                        normalized=_norm_key_part(row.get('article'))
+                        if normalized and normalized not in group_seen and len(group_articles)<500:
+                            group_seen.add(normalized);group_articles.append(row.get('article'))
                     value = dimension_policy.get('group_separator', ' / ').join(group_articles)
                     if value != str(p.get('group_articles') or ''):
                         updates['group_articles'] = value; filled['group_articles'] += 1
+            if source_changed:
+                context['sources']=sources
+                updates['dimension_context']=json.dumps(context,ensure_ascii=False)
             updates = {k: v for k, v in updates.items() if enabled(k)}
             if updates:
                 sets = ', '.join(f'{k}=?' for k in updates)
-                conn.execute(f'UPDATE products SET {sets} WHERE article=? AND brand=?',
-                             (*updates.values(), p['article'], p['brand']))
+                conn.execute(f'UPDATE products SET {sets} WHERE rowid=?',
+                             (*updates.values(), target_index))
     conn.commit()
     log_api(conn, 'enrichFull', 'sqlite', 'ok', f'cat_mode={cat_mode}, заполнено {filled}, конфликты {conflicts}')
-    return {'cat_mode': cat_mode, 'filled': filled, 'conflicts': conflicts, 'donors': len(donors), 'quarantined': quarantined, 'dimension_reviews': reviews}
+    return {'cat_mode': cat_mode, 'filled': filled, 'conflicts': conflicts, 'processed': conn.execute('SELECT COUNT(*) FROM products').fetchone()[0], 'donors': conn.execute('SELECT COUNT(*) FROM donors').fetchone()[0], 'quarantined': quarantined, 'dimension_reviews': reviews}
 
 # ---------------- обобщённый разбор файлов (п.5 аудита, v12.9.111) ----------------
 def iter_raw_file_rows(filename,data):
@@ -5150,32 +5623,91 @@ def iter_raw_file_rows(filename,data):
         if len(files)!=1:raise ValueError('Для импорта с маппингом выберите один CSV/XLSX, а не архив с несколькими файлами')
         name,data=files[0]
     def nonempty(row):return any(str(v).strip() for v in row if v is not None)
+    is_path = isinstance(data, (str, os.PathLike))
+    if name.lower().endswith('.zip'):
+        # Keep the established single-file ZIP contract, but extract to disk so
+        # the compressed payload is not duplicated in RAM for path uploads.
+        import tempfile, shutil
+        zsrc = zipfile.ZipFile(data if is_path else io.BytesIO(data))
+        with zsrc:
+            infos=[i for i in zsrc.infolist() if i.filename.lower().endswith(('.csv','.xlsx'))]
+            if not infos: raise RuntimeError('в ZIP нет CSV/XLSX')
+            if len(infos)!=1: raise ValueError('Для импорта с маппингом выберите один CSV/XLSX, а не архив с несколькими файлами')
+            info=infos[0]
+            if info.file_size>200*1024*1024: raise ValueError('файл в ZIP больше 200 МБ')
+            with tempfile.TemporaryDirectory(prefix='uc-zip-') as td:
+                extracted=os.path.join(td,os.path.basename(info.filename))
+                with zsrc.open(info) as src, open(extracted,'wb') as dst: shutil.copyfileobj(src,dst,1024*1024)
+                yield from iter_raw_file_rows(os.path.basename(info.filename),extracted)
+        return
     if name.lower().endswith('.xlsx'):
         try:import openpyxl
         except ImportError:
-            for row in _xlsx_sheet_rows(data):
-                if nonempty(row):yield list(row)
+            if is_path:
+                for row in _xlsx_sheet_rows_path(data):
+                    if nonempty(row):yield list(row)
+            else:
+                for row in _xlsx_sheet_rows(data):
+                    if nonempty(row):yield list(row)
             return
-        wb=openpyxl.load_workbook(io.BytesIO(data),read_only=True,data_only=True)
-        try:
-            for row in wb.worksheets[0].iter_rows(values_only=True):
-                if nonempty(row):yield list(row)
-        finally:wb.close()
+        yield from _iter_openpyxl_rows(data,is_path)
     else:
         import codecs
-        encoding='utf-8-sig'
-        try:
-            decoder=codecs.getincrementaldecoder(encoding)()
-            for off in range(0,len(data),65536):decoder.decode(data[off:off+65536])
-            decoder.decode(b'',final=True)
-        except UnicodeDecodeError:encoding='cp1251'
-        with io.TextIOWrapper(io.BytesIO(data),encoding=encoding,newline='') as stream:
+        if is_path:
+            # Validate the whole file incrementally like rows_from_csv_bytes;
+            # the first 64 KiB alone can be ASCII while later text is CP1251.
+            encoding='utf-8-sig'
+            try:
+                decoder=codecs.getincrementaldecoder(encoding)()
+                with open(data,'rb') as probe:
+                    while True:
+                        chunk=probe.read(65536)
+                        if not chunk:break
+                        decoder.decode(chunk)
+                    decoder.decode(b'',final=True)
+            except UnicodeDecodeError:encoding='cp1251'
+            raw=open(data,'rb');stream=io.TextIOWrapper(raw,encoding=encoding,newline='')
+        else:
+            encoding='utf-8-sig'
+            try:
+                decoder=codecs.getincrementaldecoder(encoding)()
+                for off in range(0,len(data),65536):decoder.decode(data[off:off+65536])
+                decoder.decode(b'',final=True)
+            except UnicodeDecodeError:encoding='cp1251'
+            stream=io.TextIOWrapper(io.BytesIO(data),encoding=encoding,newline='')
+        with stream:
             sample=stream.read(2048);stream.seek(0);first=sample.split('\n',1)[0]
             delim=';' if first.count(';')>=first.count(',') and first.count(';')>=first.count('\t') else ('\t' if first.count('\t')>first.count(',') else ',')
             try:delim=csv.Sniffer().sniff(sample,delimiters=';,\t|').delimiter
             except csv.Error:pass
             for row in csv.reader(stream,delimiter=delim):
                 if nonempty(row):yield row
+
+def _iter_openpyxl_rows(source, is_path=False):
+    """First-sheet contract: ISO dates, preserve zero-padded numeric codes, reject formulas without cached results."""
+    import openpyxl, datetime, re
+    from openpyxl.utils import get_column_letter
+    wb=openpyxl.load_workbook(str(source) if is_path else io.BytesIO(source),read_only=True,data_only=True)
+    formulas=openpyxl.load_workbook(str(source) if is_path else io.BytesIO(source),read_only=True,data_only=False)
+    try:
+        ws=wb.worksheets[0]; fw=formulas.worksheets[0]
+        for r, (cells, formula_cells) in enumerate(zip(ws.iter_rows(),fw.iter_rows()),1):
+            out=[]
+            for col, (c,f) in enumerate(zip(cells,formula_cells),1):
+                coordinate=getattr(c,'coordinate',f'{get_column_letter(col)}{r}')
+                if getattr(f,'data_type',None)=='f' and c.value is None:
+                    raise ValueError(f'Формула без сохранённого результата: лист «{ws.title}», ячейка {coordinate}. Пересохраните файл в Excel и повторите импорт')
+                v=c.value
+                if isinstance(v,(datetime.datetime,datetime.date,datetime.time)):
+                    v=v.isoformat()
+                else:
+                    number_format=getattr(c,'number_format','') or ''
+                    if isinstance(v,(int,float)) and not isinstance(v,bool) and re.fullmatch(r'0{2,}',str(number_format)) and float(v).is_integer():
+                        v=str(int(v)).zfill(len(number_format))
+                out.append(v)
+            if any(v is not None and str(v).strip() for v in out):yield out
+    finally:
+        wb.close();formulas.close()
 
 def _raw_table(filename,data):
     rows=iter(iter_raw_file_rows(filename,data))
@@ -5259,6 +5791,38 @@ def price_changes(conn, days=30, limit=200):
         d['delta_pct'] = rnd((d['price'] - d['prev_price']) / d['prev_price'] * 100, 2) if d['prev_price'] else 0
         out.append(d)
     return {'days': days, 'changed_sku': agg[0] or 0, 'rises': agg[1] or 0, 'falls': agg[2] or 0, 'rows': out}
+
+def create_sqlite_backup_file(conn):
+    """Create a consistent typed SQLite backup, including schema, indexes and all app tables."""
+    import tempfile,sqlite3,os
+    fd,path=tempfile.mkstemp(prefix='uc-backup-',suffix='.sqlite');os.close(fd)
+    try:
+        target=sqlite3.connect(path)
+        try:
+            conn.backup(target);check=target.execute('PRAGMA integrity_check').fetchone();target.commit()
+            if not check or check[0]!='ok':raise ValueError('Созданная резервная копия не прошла проверку целостности')
+        finally:target.close()
+        return path,open(path,'rb')
+    except Exception:
+        try:os.unlink(path)
+        except OSError:pass
+        raise
+
+def restore_sqlite_backup(conn,source_path):
+    """Restore only a valid UC SQLite DB. Caller must require explicit user confirmation."""
+    import sqlite3
+    source=sqlite3.connect('file:'+str(source_path)+'?mode=ro',uri=True)
+    try:
+        try:
+            result=source.execute('PRAGMA integrity_check').fetchone()
+            tables={r[0] for r in source.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        except sqlite3.DatabaseError as exc:raise ValueError('Файл не является целой резервной копией UC SQLite') from exc
+        if not result or result[0]!='ok' or not {'products','settings','snapshots'}.issubset(tables):
+            raise ValueError('Файл не является целой резервной копией UC SQLite')
+        conn.commit()
+        source.backup(conn)
+        conn.commit()
+    finally:source.close()
 
 def make_snapshot(conn, note=''):
     total = conn.execute('SELECT COUNT(*) FROM products').fetchone()[0]
@@ -5469,6 +6033,33 @@ def _filter_keys(rows, keys):
     ks = {(str(a), str(b)) for a, b in keys}
     return [r for r in rows if (str(r['article'] or ''), str(r['brand'] or '')) in ks]
 
+def export_catalog_csv_to_file(conn,output,enc='utf-8',keys=None,columns=None,delimiter=';'):
+    import csv as _csv
+    if delimiter not in (';',',','\t','|'):raise ValueError('Неверный разделитель CSV')
+    if enc not in ('utf-8','cp1251'):raise ValueError('Неверная кодировка CSV')
+    import io as _io
+    output.write(b'\xef\xbb\xbf' if enc=='utf-8' else b'')
+    text=_io.TextIOWrapper(output,encoding='utf-8' if enc=='utf-8' else 'cp1251',newline='',write_through=True)
+    try:
+        writer=_csv.writer(text,delimiter=delimiter);cols=columns if columns is not None else EXPORT_COLS
+        writer.writerow([safe_csv_text(h) for _,h in cols])
+        for row in export_catalog_records(conn,keys,iter_rows=True):
+            values=[]
+            for key,_ in cols:
+                value=row.get(key)
+                if isinstance(value,(int,float)) and not isinstance(value,bool) and delimiter==';':value=str(value).replace('.',',')
+                value=safe_csv_text(value)
+                if enc=='cp1251' and isinstance(value,str):value=value.replace('₽','руб.')
+                values.append(value)
+            writer.writerow(values)
+        text.flush()
+    except UnicodeEncodeError as exc:
+        raise ValueError('Windows-1251 не содержит часть символов. Выберите CSV UTF-8 или XLSX: подмена символов запрещена.') from exc
+    finally:
+        try:text.detach()
+        except Exception:pass
+    return output
+
 def export_catalog_csv_bytes(conn, enc='utf-8', keys=None, columns=None, delimiter=';'):
     import csv as _csv
     if delimiter not in (';',',','\t','|'): raise ValueError('Неверный разделитель CSV')
@@ -5486,7 +6077,7 @@ def export_catalog_csv_bytes(conn, enc='utf-8', keys=None, columns=None, delimit
     return encode_csv(buf.getvalue(),enc)
 
 
-def store_export_cells(conn, cells, columns, column_meta=None, formula_options=None, sheets=None):
+def store_export_cells(conn, cells, columns, column_meta=None, formula_options=None, sheets=None, order_offset=0, reset=True):
     """Persist a request-scoped presentation snapshot. No arbitrary Python/SQL execution."""
     if not isinstance(columns,list) or any(not isinstance(c,list) or len(c)!=2 for c in columns):
         raise ValueError('Неверное описание экспортных колонок')
@@ -5503,7 +6094,9 @@ def store_export_cells(conn, cells, columns, column_meta=None, formula_options=N
         if any(key not in known for key in identities):raise ValueError('SKU экспорта отсутствует в SQLite; повторите синхронизацию')
     skipped=set()
     staged=[]
-    for order,cell in enumerate(cells):
+    if type(order_offset)is not int or order_offset<0:raise ValueError('Неверное смещение строк экспорта')
+    for local_order,cell in enumerate(cells):
+        order=order_offset+local_order
         if not isinstance(cell,dict):raise ValueError('Неверная строка экспорта')
         values=cell.get('values')
         if not isinstance(values,list) or len(values)!=len(columns): raise ValueError('Неполная строка экспорта')
@@ -5541,7 +6134,7 @@ def store_export_cells(conn, cells, columns, column_meta=None, formula_options=N
     conn.execute('SAVEPOINT prepare_export_cells')
     try:
         conn.execute('CREATE TEMP TABLE IF NOT EXISTS export_cells(article TEXT,brand TEXT,data TEXT,PRIMARY KEY(article,brand))')
-        conn.execute('DELETE FROM export_cells')
+        if reset:conn.execute('DELETE FROM export_cells')
         conn.executemany('INSERT OR REPLACE INTO export_cells VALUES(?,?,?)',staged)
         conn.execute('RELEASE prepare_export_cells')
     except Exception:
@@ -5551,32 +6144,88 @@ def store_export_cells(conn, cells, columns, column_meta=None, formula_options=N
     return {'skipped_formulas':sorted(skipped)}
 
 
-def export_catalog_records(conn,keys=None):
+def app_export_stage(conn,body):
+    """Disk-backed, bounded staging for browser-computed catalog presentation cells."""
+    import secrets,time
+    conn.execute('CREATE TABLE IF NOT EXISTS app_export_stage(token TEXT PRIMARY KEY,config TEXT NOT NULL,created REAL NOT NULL)')
+    conn.execute('CREATE TABLE IF NOT EXISTS app_export_stage_rows(token TEXT NOT NULL,ord INTEGER NOT NULL,article TEXT NOT NULL,brand TEXT NOT NULL,data TEXT NOT NULL,PRIMARY KEY(token,ord),UNIQUE(token,article,brand))')
+    conn.execute('CREATE TABLE IF NOT EXISTS app_export_stage_warnings(token TEXT NOT NULL,key TEXT NOT NULL,PRIMARY KEY(token,key))')
+    action=body.get('action')
+    if action=='begin':
+        config=body.get('config')
+        if not isinstance(config,dict):raise ValueError('Неверные настройки поточного экспорта')
+        if config.get('app_revision'):_assert_app_catalog_revision(conn,config['app_revision'])
+        if config.get('revision'):
+            current=conn.execute('SELECT revision FROM app_catalog_head WHERE id=1').fetchone()
+            if not current or current[0]!=config['revision']:raise ValueError('Каталог изменился перед поточным экспортом')
+        token=secrets.token_hex(24)
+        with conn:
+            old=[r[0] for r in conn.execute('SELECT token FROM app_export_stage WHERE created<?',(time.time()-3600,))]
+            for expired in old:
+                conn.execute('DELETE FROM app_export_stage_rows WHERE token=?',(expired,));conn.execute('DELETE FROM app_export_stage_warnings WHERE token=?',(expired,))
+            conn.execute('DELETE FROM app_export_stage WHERE created<?',(time.time()-3600,))
+            conn.execute('INSERT INTO app_export_stage VALUES(?,?,?)',(token,json.dumps(config,ensure_ascii=False,allow_nan=False),time.time()))
+        return {'token':token,'skipped_formulas':[]}
+    token=str(body.get('token') or '')
+    record=conn.execute('SELECT config FROM app_export_stage WHERE token=?',(token,)).fetchone()
+    if not record:raise ValueError('Сессия поточного экспорта истекла')
+    config=json.loads(record[0])
+    if action=='cancel':
+        with conn:conn.execute('DELETE FROM app_export_stage_rows WHERE token=?',(token,));conn.execute('DELETE FROM app_export_stage_warnings WHERE token=?',(token,));conn.execute('DELETE FROM app_export_stage WHERE token=?',(token,))
+        return {'cancelled':True}
+    if action=='finalize':
+        if config.get('app_revision'):_assert_app_catalog_revision(conn,config['app_revision'])
+        if config.get('revision'):
+            current=conn.execute('SELECT revision FROM app_catalog_head WHERE id=1').fetchone()
+            if not current or current[0]!=config['revision']:raise ValueError('Каталог изменился во время поточного экспорта')
+        conn.execute('CREATE TEMP TABLE IF NOT EXISTS export_cells(article TEXT,brand TEXT,data TEXT,PRIMARY KEY(article,brand))')
+        conn.execute('DELETE FROM temp.export_cells')
+        conn.execute('INSERT INTO temp.export_cells SELECT article,brand,data FROM app_export_stage_rows WHERE token=? ORDER BY ord',(token,))
+        warnings=[r[0] for r in conn.execute('SELECT key FROM app_export_stage_warnings WHERE token=? ORDER BY key',(token,))]
+        return {'loaded':conn.execute('SELECT count(*) FROM temp.export_cells').fetchone()[0],'skipped_formulas':warnings}
+    if action!='chunk':raise ValueError('Неизвестная операция поточного экспорта')
+    cells=body.get('cells');offset=body.get('offset')
+    if not isinstance(cells,list) or not 0<len(cells)<=1000 or type(offset)is not int or offset<0:raise ValueError('Неверный пакет ячеек экспорта')
+    if not isinstance(config.get('columns'),list):raise ValueError('В потоке не заданы колонки экспорта')
+    product_keys={(str(r[0]),str(r[1])) for r in conn.execute('SELECT article,brand FROM products WHERE (article,brand) IN ('+','.join(['(?,?)']*len(cells))+')',[v for cell in cells for v in (str(cell.get('article','')),str(cell.get('brand','')))] )} if cells else set()
+    expected={(str(cell.get('article','')),str(cell.get('brand',''))) for cell in cells}
+    if expected!=product_keys:raise ValueError('В потоке есть SKU, отсутствующий в SQLite')
+    warnings=store_export_cells(conn,cells,config['columns'],config.get('column_meta'),config.get('formula_options'),config.get('sheets'),order_offset=offset,reset=True)
+    pairs=[(token,offset+i,str(cell.get('article','')),str(cell.get('brand','')),conn.execute('SELECT data FROM temp.export_cells WHERE article=? AND brand=?',(str(cell.get('article','')),str(cell.get('brand','')))).fetchone()[0]) for i,cell in enumerate(cells)]
+    with conn:
+        conn.executemany('INSERT INTO app_export_stage_rows VALUES(?,?,?,?,?)',pairs)
+        conn.executemany('INSERT OR IGNORE INTO app_export_stage_warnings VALUES(?,?)',((token,key) for key in warnings.get('skipped_formulas',[])))
+    return {'saved':len(cells),'skipped_formulas':warnings.get('skipped_formulas',[])}
+
+
+def export_catalog_records(conn,keys=None,iter_rows=False):
     # One joined cursor instead of fetchall + filtered copy + two SQL probes
     # per product. Keep the presentation snapshot's original export order.
     saved=bool(conn.execute("SELECT 1 FROM sqlite_temp_master WHERE name='export_cells'").fetchone())
+    where='';params=()
+    if keys is not None:
+        conn.execute('CREATE TEMP TABLE IF NOT EXISTS export_requested_keys(article TEXT,brand TEXT,PRIMARY KEY(article,brand))')
+        conn.execute('DELETE FROM temp.export_requested_keys')
+        conn.executemany('INSERT OR IGNORE INTO temp.export_requested_keys VALUES(?,?)',((str(a),str(b)) for a,b in keys))
+        where='JOIN temp.export_requested_keys requested ON requested.article=p.article AND requested.brand=p.brand '
     query=('SELECT p.*,e.total,e.profit,e.margin,e.roi,e.break_even,e.target,e.fields_json '+
         (',c.data AS __export_saved_cell_data ' if saved else '')+
-        'FROM products p LEFT JOIN eco_results e ON e.article=p.article AND e.brand=p.brand '+
+        'FROM products p '+where+'LEFT JOIN eco_results e ON e.article=p.article AND e.brand=p.brand '+
         ('JOIN export_cells c ON c.article=p.article AND c.brand=p.brand ' if saved else '')+
-        'ORDER BY p.article,p.brand')
-    wanted=None if keys is None else {(str(a),str(b)) for a,b in keys}
-    result=[]
-    for raw in conn.execute(query):
-        if wanted is not None and (str(raw['article'] or ''),str(raw['brand'] or '')) not in wanted:continue
-        row=dict(raw)
-        presentation=row.pop('__export_saved_cell_data',None)
-        try: extra=json.loads(row.pop('fields_json',None) or '{}')
-        except (ValueError,TypeError): extra={}
-        if isinstance(extra,dict):
-            for k,v in extra.items():
-                if k not in row: row[k]=v
-        if saved:
-            row.update(json.loads(presentation))
-            if '__export_order' not in row:continue
-        result.append(row)
-    if saved:result.sort(key=lambda r:r['__export_order'])
-    return result
+        ('ORDER BY CAST(json_extract(c.data,\'$."__export_order"\') AS INTEGER)' if saved else 'ORDER BY p.article,p.brand'))
+    def rows_iter():
+        for raw in conn.execute(query):
+            row=dict(raw);presentation=row.pop('__export_saved_cell_data',None)
+            try: extra=json.loads(row.pop('fields_json',None) or '{}')
+            except (ValueError,TypeError): extra={}
+            if isinstance(extra,dict):
+                for k,v in extra.items():
+                    if k not in row:row[k]=v
+            if saved:
+                row.update(json.loads(presentation))
+                if '__export_order' not in row:continue
+            yield row
+    return rows_iter() if iter_rows else list(rows_iter())
 
 XLSX_CELL_MAX = 32767  # жёсткий лимит Excel на текст одной ячейки
 
@@ -5613,7 +6262,11 @@ def _xml_esc(v, cell_notes=None, column=None):
     return (text.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
             .replace('"', '&quot;'))
 
-def _xlsx_from_rows_file(headers, data_rows, sheet_name='Лист', header_rows=None, yellow=None, formulas=None, cell_notes=None):
+class _XlsxStreamRow:
+    __slots__=('values','formulas')
+    def __init__(self,values,formulas):self.values=values;self.formulas=formulas
+
+def _xlsx_from_rows_file(headers, data_rows, sheet_name='Лист', header_rows=None, yellow=None, formulas=None, cell_notes=None, column_meta=None, meta_indices=None, protect=False):
     """Общий XLSX-писатель без openpyxl: zip из XML (stdlib).
        header_rows — служебные строки перед шапкой (официальный шаблон Ozon);
        yellow — множество (строка_данных_0based, колонка_0based) для жёлтой заливки."""
@@ -5626,6 +6279,11 @@ def _xlsx_from_rows_file(headers, data_rows, sheet_name='Лист', header_rows=
     # Сокращённые ячейки собираются здесь: писатель не знает, попал ли файл в
     # ответ HTTP, поэтому отчёт забирает вызывающий код.
     cell_notes = {} if cell_notes is None else cell_notes
+    meta_indices=list(range(len(headers))) if meta_indices is None else list(meta_indices)
+    last_row=[len(header_rows or [])+1]
+    if column_meta is not None and (not isinstance(column_meta,list) or any(type(i)is not int or not 0<=i<len(column_meta) for i in meta_indices) or len(meta_indices)!=len(headers)):raise ValueError('Неверные форматы колонок XLSX')
+    if len(headers)>16384:raise ValueError('Превышен лимит XLSX по колонкам (16 384)')
+    if len(header_rows or [])+1>1048576:raise ValueError('Превышен лимит XLSX по строкам')
     def sheet_rows():
         rn = 0
         for hrow in (header_rows or []):
@@ -5634,18 +6292,24 @@ def _xlsx_from_rows_file(headers, data_rows, sheet_name='Лист', header_rows=
                             for i, v in enumerate(hrow) if v not in (None, ''))
             yield (f'<row r="{rn}">{cells}</row>')
         rn += 1
-        header = ''.join(f'<c r="{col_letter(i)}{rn}" t="inlineStr"><is><t>{_xml_esc(h)}</t></is></c>'
+        header = ''.join(f'<c r="{col_letter(i)}{rn}"'+(' s="1"' if column_meta is not None else '')+f' t="inlineStr"><is><t>{_xml_esc(h)}</t></is></c>'
                          for i, h in enumerate(headers))
+        last_row[0]=rn
         yield (f'<row r="{rn}">{header}</row>')
         marks = yellow if yellow is not None else set()
         for di, row in enumerate(data_rows):
+            row_formulas=row.formulas if isinstance(row,_XlsxStreamRow) else {}
+            if isinstance(row,_XlsxStreamRow):row=row.values
             rn += 1
+            if rn>1048576:raise ValueError('Превышен лимит XLSX по строкам (1 048 576)')
+            last_row[0]=rn
             cells = []
             for i, v in enumerate(row):
-                formula=(formulas or {}).get((di,i))
+                formula=row_formulas.get(i) or (formulas or {}).get((di,i))
                 if (v is None or v == '') and not formula: continue
                 ref = f'{col_letter(i)}{rn}'
-                st = ' s="1"' if (di, i) in marks else ''
+                style=1 if (di,i) in marks else (meta_indices[i]+2 if column_meta is not None and i<len(meta_indices) else None)
+                st=f' s="{style}"' if style is not None else ''
                 if formula:
                     f=_xml_esc(formula.lstrip('='))
                     numeric=isinstance(v,(int,float)) and not isinstance(v,bool)
@@ -5657,6 +6321,30 @@ def _xlsx_from_rows_file(headers, data_rows, sheet_name='Лист', header_rows=
                 else:
                     cells.append(f'<c r="{ref}"{st} t="inlineStr"><is><t>{_xml_esc(v, cell_notes, headers[i] if i < len(headers) else None)}</t></is></c>')
             yield (f'<row r="{rn}">{"".join(cells)}</row>')
+    def col_letter0(i):
+        n=i+1;out=''
+        while n:n,r=divmod(n-1,26);out=chr(65+r)+out
+        return out
+    def conditional_xml():
+        if column_meta is None:return ''
+        scales={'margin':[0,15,30],'roi':[0,50,100],'deficit':[-20,0,20]}
+        bars={'netProfit':'FF2FD6A3','specialFee':'FFFB923C','paymentTransfer':'FF38BDF8','acquiring':'FF5C9DFF','price':'FF5C9DFF','effPrice':'FF38BDF8','stock':'FF2FD6A3','minStock':'FF98A2B3','costPerUnit':'FFF7B32B','contribution':'FF8B7CFF','fixedTotal':'FF38BDF8','fcProfit':'FF8B7CFF','sales':'FF2FD6A3','revenue':'FF5C9DFF','stockValue':'FFF7B32B','daysCover':'FF5C9DFF'}
+        profits={'netProfit','perUnitNet','fcProfit'};out=[];priority=0;last=last_row[0]
+        if last<=len(header_rows or [])+1:return ''
+        for ci,mi in enumerate(meta_indices):
+            key=column_meta[mi].get('key');letter=col_letter0(ci)
+            if key not in scales and key not in bars and key not in profits:continue
+            rules=[]
+            if key in scales:
+                priority+=1;vals=''.join(f'<cfvo type="num" val="{x}"/>' for x in scales[key]);colors=''.join(f'<color rgb="{c}"/>' for c in ('FFFF6B6B','FFFFD166','FF5FF0A6'))
+                rules.append(f'<cfRule type="colorScale" priority="{priority}"><colorScale>{vals}{colors}</colorScale></cfRule>')
+            if key in profits:
+                for op,dxf in (('greaterThan',0),('lessThan',1)):
+                    priority+=1;rules.append(f'<cfRule type="cellIs" operator="{op}" dxfId="{dxf}" priority="{priority}"><formula>0</formula></cfRule>')
+            if key in bars:
+                priority+=1;rules.append(f'<cfRule type="dataBar" priority="{priority}"><dataBar showValue="1"><cfvo type="min"/><cfvo type="max"/><color rgb="{bars[key]}"/></dataBar></cfRule>')
+            if rules:out.append(f'<conditionalFormatting sqref="{letter}{len(header_rows or [])+2}:{letter}{last}">'+''.join(rules)+'</conditionalFormatting>')
+        return ''.join(out)
     sheet_title = _xml_esc(str(sheet_name)[:31] or 'Лист')
     parts = {
         '[Content_Types].xml': '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -5687,6 +6375,12 @@ def _xlsx_from_rows_file(headers, data_rows, sheet_name='Лист', header_rows=
             '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
             '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>',
         }
+    if column_meta is not None:parts['xl/styles.xml']=_export_styles(column_meta)
+    views='<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>' if column_meta is not None else ''
+    cols_xml=''
+    if column_meta is not None:
+        cols_xml='<cols>'+''.join(f'<col min="{i}" max="{i}" width="{float(column_meta[idx].get("width",14))}" customWidth="1"/>' for i,idx in enumerate(meta_indices,1))+'</cols>'
+        if any(not 0<float(column_meta[idx].get('width',14))<=255 for idx in meta_indices):raise ValueError('Неверная ширина колонки')
     out=tempfile.TemporaryFile(mode='w+b')
     try:
         with zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED) as z:
@@ -5694,13 +6388,17 @@ def _xlsx_from_rows_file(headers, data_rows, sheet_name='Лист', header_rows=
             # Row-major, inline-string output: no full sheet XML or shared
             # string dictionary. A fixed byte buffer amortizes ZIP writes.
             with z.open('xl/worksheets/sheet1.xml','w',force_zip64=True) as sheet:
-                sheet.write(b'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>')
+                sheet.write(('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'+views+cols_xml+'<sheetData>').encode())
                 pending=bytearray()
                 for row in sheet_rows():
                     pending.extend(row.encode('utf-8'))
                     if len(pending)>=65536:sheet.write(pending);pending.clear()
                 if pending:sheet.write(pending)
-                sheet.write(b'</sheetData></worksheet>')
+                sheet.write(b'</sheetData>')
+                if protect:sheet.write(b'<sheetProtection sheet="1" objects="1" scenarios="1" formatColumns="0" insertRows="0" deleteRows="0" sort="1" autoFilter="1"/>')
+                if headers and column_meta is not None:sheet.write(f'<autoFilter ref="A1:{col_letter0(len(headers)-1)}{last_row[0]}"/>'.encode())
+                sheet.write(conditional_xml().encode())
+                sheet.write(b'</worksheet>')
         out.seek(0);return out
     except BaseException:
         out.close();raise
@@ -6038,6 +6736,65 @@ def econ_formulas(row_index):
     ]
 
 
+def export_catalog_xlsx_sheets_file(conn,keys,columns,sheets,cell_notes=None,column_meta=None,protect=False):
+    """Build plain multi-sheet exports with disk-backed worksheet XML and row iterators."""
+    import tempfile,shutil,xml.etree.ElementTree as ET
+    if not isinstance(columns,list) or any(not isinstance(c,(list,tuple)) or len(c)!=2 or not all(isinstance(v,str) for v in c) for c in columns):raise ValueError('Неверные колонки XLSX')
+    if column_meta is not None and (not isinstance(column_meta,list) or len(column_meta)!=len(columns) or any(not isinstance(m,dict) for m in column_meta)):raise ValueError('Неверные форматы колонок')
+    if not isinstance(sheets,list) or not 1<=len(sheets)<=10:raise ValueError('Неверный набор листов')
+    names=set();normalized=[]
+    for sheet in sheets:
+        name=sheet.get('name','');indices=sheet.get('indices')
+        if not isinstance(name,str) or not name or len(name)>31 or re.search(r'[\\[\\]:*?/\\\\]',name) or name.lower() in names:raise ValueError('Неверное имя листа')
+        if name==ECON_SHEET:raise ValueError('Расчётный лист требует формульного режима XLSX')
+        if not isinstance(indices,list) or any(type(i)is not int or not 0<=i<len(columns) for i in indices):raise ValueError('Неверные колонки листа')
+        names.add(name.lower());normalized.append({'name':name,'indices':indices})
+    stages=[];out=tempfile.TemporaryFile(mode='w+b')
+    main='http://schemas.openxmlformats.org/spreadsheetml/2006/main';rel='http://schemas.openxmlformats.org/package/2006/relationships';docrel='http://schemas.openxmlformats.org/officeDocument/2006/relationships';content='http://schemas.openxmlformats.org/package/2006/content-types'
+    try:
+        for sheet in normalized:
+            inds=sheet['indices'];rows=export_catalog_records(conn,keys,iter_rows=True)
+            data_rows=([row.get(columns[i][0]) for i in inds] for row in rows)
+            stages.append(_xlsx_from_rows_file([columns[i][1] for i in inds],data_rows,sheet['name'],cell_notes=cell_notes,column_meta=column_meta,meta_indices=inds,protect=protect and len(stages)==0))
+        with zipfile.ZipFile(stages[0]) as first:
+            parts={name:first.read(name) for name in first.namelist() if not name.startswith('xl/worksheets/')}
+        workbook=ET.fromstring(parts['xl/workbook.xml']);target=workbook.find('{'+main+'}sheets');target.clear()
+        types=ET.fromstring(parts['[Content_Types].xml'])
+        for child in list(types):
+            if child.get('PartName','').startswith('/xl/worksheets/'):types.remove(child)
+        rels=ET.Element('{'+rel+'}Relationships')
+        for i,(stage,sheet) in enumerate(zip(stages,normalized),1):
+            ET.SubElement(target,'{'+main+'}sheet',{'name':sheet['name'],'sheetId':str(i),'{'+docrel+'}id':'rId'+str(i)})
+            ET.SubElement(rels,'{'+rel+'}Relationship',{'Id':'rId'+str(i),'Type':docrel+'/worksheet','Target':f'worksheets/sheet{i}.xml'})
+            ET.SubElement(types,'{'+content+'}Override',{'PartName':f'/xl/worksheets/sheet{i}.xml','ContentType':'application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml'})
+        ET.SubElement(rels,'{'+rel+'}Relationship',{'Id':'rIdStyles','Type':docrel+'/styles','Target':'styles.xml'})
+        parts['xl/workbook.xml']=ET.tostring(workbook,encoding='utf-8',xml_declaration=True)
+        parts['xl/_rels/workbook.xml.rels']=ET.tostring(rels,encoding='utf-8',xml_declaration=True)
+        parts['[Content_Types].xml']=ET.tostring(types,encoding='utf-8',xml_declaration=True)
+        with zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED) as targetzip:
+            for path,data in parts.items():targetzip.writestr(path,data)
+            for i,stage in enumerate(stages,1):
+                with zipfile.ZipFile(stage) as src,src.open('xl/worksheets/sheet1.xml') as inp,targetzip.open(f'xl/worksheets/sheet{i}.xml','w',force_zip64=True) as dest:
+                    shutil.copyfileobj(inp,dest,1024*1024)
+        out.seek(0);return out
+    except BaseException:
+        out.close();raise
+    finally:
+        for stage in stages:stage.close()
+
+def export_catalog_xlsx_file(conn,keys=None,columns=None,cell_notes=None,column_meta=None,protect=False):
+    """File-backed streaming writer for plain single-sheet SQL catalog exports."""
+    cols=columns if columns is not None else EXPORT_COLS
+    if not isinstance(cols,list) or any(not isinstance(c,(list,tuple)) or len(c)!=2 or not all(isinstance(v,str) for v in c) for c in cols):raise ValueError('Неверные колонки XLSX')
+    if column_meta is not None and (not isinstance(column_meta,list) or len(column_meta)!=len(cols) or any(not isinstance(m,dict) for m in column_meta)):raise ValueError('Неверные форматы колонок')
+    rows=export_catalog_records(conn,keys,iter_rows=True)
+    def data_rows():
+        for row in rows:
+            values=[row.get(key) for key,_ in cols]
+            source=row.get('__export_formulas') or {};fmap={i:source[key] for i,(key,_) in enumerate(cols) if key in source}
+            yield _XlsxStreamRow(values,fmap) if fmap else values
+    return _xlsx_from_rows_file([label for _,label in cols],data_rows(),'Каталог',cell_notes=cell_notes,column_meta=column_meta,protect=protect)
+
 def export_catalog_xlsx_bytes(conn, keys=None, columns=None, sheets=None, column_meta=None, protect=False, cell_notes=None):
     cols=columns if columns is not None else EXPORT_COLS
     rows=export_catalog_records(conn,keys)
@@ -6085,7 +6842,7 @@ def export_catalog_xlsx_bytes(conn, keys=None, columns=None, sheets=None, column
         return _xlsx_workbook(book,column_meta,protect,cell_notes=cell_notes)
     return _xlsx_from_rows([h for _,h in cols],[[r.get(k) for k,_ in cols] for r in rows],'Каталог',formulas=formulas,cell_notes=cell_notes)
 
-# ---------------- выгрузка Ozon, 46 колонок (этап 1, v12.9.115) ----------------
+# ---------------- Ozon working export: 46 template + 2 informational columns ----------------
 OZON_HEADERS = ['№','Артикул*','Название товара','Предельная цена без акций, руб.*','Зачёркнутая цена, руб.',
   'НДС, %*','Рассрочка','Ускоренный сбор отзывов','Сбор первых отзывов','SKU','Штрихкод (Серийный номер / EAN)',
   'ТН ВЭД коды ЕАЭС*','Вес в упаковке, г*','Ширина упаковки, мм*','Высота упаковки, мм*','Длина упаковки, мм*',
@@ -6094,7 +6851,8 @@ OZON_HEADERS = ['№','Артикул*','Название товара','Пре�
   'Вес товара, г','Класс опасности товара','Количество товара в УЕИ','Минимальное количество оптом','#Хештеги',
   'Аннотация','Rich-контент JSON','Объединить в похожие товары','OEM-номер','Альтернативные артикулы товара',
   'Количество, штук','Внутренний диаметр, мм','Материал','Вид техники','Цвет товара','Гарантия',
-  'Страна-изготовитель','Комплектация','Количество заводских упаковок','Ошибка','Недочёты']
+  'Страна-изготовитель','Комплектация','Количество заводских упаковок','Ошибка','Недочёты',
+  'Справочная колонка UNIT·CONTROL — ЧЗ по списку ТН ВЭД','Справочная колонка UNIT·CONTROL — ОВХ из стандартных весогабаритов']
 
 def _split_codes(raw):
     return [x for x in (p.strip() for p in re.split(r'[,;/|]+', str(raw or ''))) if x]
@@ -6245,7 +7003,7 @@ def _std_match(p, dictionary=None, ozon_dictionary=None, legacy_fields=None, leg
     found, std = _std_ozon_match(p, ozon_dictionary, False)
     return std if found else None
 
-def import_ozon_pairs(conn, pairs, replace=False):
+def import_ozon_pairs(conn, pairs, replace=False, snapshot=None, scope='auto'):
     if not isinstance(pairs,list):raise ValueError('Неверный справочник категорий OZON')
     prepared=[]
     for pr in pairs:
@@ -6260,7 +7018,22 @@ def import_ozon_pairs(conn, pairs, replace=False):
         conn.execute('CREATE TABLE IF NOT EXISTS ozon_pairs(category TEXT NOT NULL, type TEXT NOT NULL, PRIMARY KEY(category, type))')
         if replace:conn.execute('DELETE FROM ozon_pairs')
         conn.executemany('INSERT OR IGNORE INTO ozon_pairs VALUES(?,?)',prepared)
+        conn.execute('CREATE TABLE IF NOT EXISTS ozon_reference_snapshot(id INTEGER PRIMARY KEY CHECK(id=1),snapshot TEXT NOT NULL,scope TEXT NOT NULL)')
+        if replace:
+            if snapshot is None: conn.execute('DELETE FROM ozon_reference_snapshot WHERE id=1')
+            else:
+                if not isinstance(snapshot,dict) or not isinstance(snapshot.get('items'),list):raise ValueError('Неверный снимок дерева Ozon')
+                if snapshot.get('allItems') is not None and not isinstance(snapshot.get('allItems'),list):raise ValueError('Неверный полный снимок дерева Ozon')
+                if len(snapshot.get('items',[]))>200000 or len(snapshot.get('allItems') or [])>600000:raise ValueError('Снимок дерева Ozon слишком велик')
+                if scope not in ('auto','all'):raise ValueError('Неверная область дерева Ozon')
+                conn.execute('INSERT OR REPLACE INTO ozon_reference_snapshot VALUES(1,?,?)',(json.dumps(snapshot,ensure_ascii=False,allow_nan=False),scope))
     return {'ok':True,'imported':len(prepared),'total':conn.execute('SELECT COUNT(*) FROM ozon_pairs').fetchone()[0]}
+
+def _pair_snapshot(conn):
+    try:
+        row=conn.execute('SELECT snapshot,scope FROM ozon_reference_snapshot WHERE id=1').fetchone()
+        return (json.loads(row[0]),row[1]) if row else (None,'auto')
+    except (sqlite3.Error,TypeError,ValueError): return None,'auto'
 
 def _pairs_map(conn):
     try: rows = conn.execute('SELECT category,type FROM ozon_pairs').fetchall()
@@ -6269,25 +7042,46 @@ def _pairs_map(conn):
     for cat, typ in rows: out.setdefault(cat, []).append(typ)
     return out
 
+def _ozon_source_value(p, keys):
+    """Browser-compatible first scalar source value across canonical/custom fields."""
+    containers=[p]
+    for box_name in ('custom','enriched','attributes'):
+        box=p.get(box_name)
+        if isinstance(box,str):
+            try: box=json.loads(box)
+            except (TypeError,ValueError): box=None
+        if isinstance(box,dict): containers.append(box)
+    for box in containers:
+        for key in keys:
+            value=box.get(key)
+            if value is not None and not isinstance(value,(dict,list)) and str(value).strip():
+                return str(value).strip()
+    return ''
+
 def ozon_row(p, idx, vat='Не облагается', discount_pct=0, vehicle_type='Легковые автомобили'):
     return ozon_row_meta(p, idx, vat, discount_pct, vehicle_type)[0]
 
 def ozon_row_meta(p, idx, vat='Не облагается', discount_pct=0, vehicle_type='Легковые автомобили',
-                  pairs=None, chz_codes=None):
+                  pairs=None, chz_codes=None, fast_reviews=False, installment='', price_mode='current',
+                  reference_snapshot=None, reference_scope='auto', rate_accepted=None, default_brand=''):
     """Строка шаблона Ozon из полей карточки. Правила приложения, которые
        портированы 1-в-1: цена не выдумывается (нет цены — пустая ячейка);
        зачёркнутая — только явная старая цена выше цены или выбранная
        продавцом надбавка; габариты сортируются длина>=ширина>=высота;
        вес в граммы, размеры в миллиметры; аннотация — описание или
        шаблон «Название. Артикул детали: … Производитель: …»."""
-    art = str(p.get('article', '')).strip()
+    art = str(p.get('article') or p.get('original_article') or p.get('originalArticle') or '').strip()
     name = str(p.get('name', '')).strip()
-    brand = str(p.get('brand', '')).strip()
-    price = num(p.get('price'))
-    price_out = int(round(price)) if price > 0 else ''
-    old = num(p.get('old_price'))
-    if old > price and price > 0: old_out = int(round(old))
-    elif discount_pct > 0 and price > 0: old_out = int(round(price * (1 + discount_pct / 100)))
+    brand = str(p.get('brand') or default_brand or '').strip()
+    price_mode=str(price_mode or 'cost')
+    if price_mode=='cost':price=num(p.get('cost'))
+    elif price_mode=='ozon_calc':price=num(p.get('ozon_target')) if not (isinstance(rate_accepted,dict) and rate_accepted.get('accepted') is False) else 0
+    else:price=num(p.get('effPrice') or p.get('price'))
+    price_out = js_round(price) if price > 0 else ''
+    old_raw = next((p[k] for k in ('old_price','oldPrice','priceOld','listPrice') if k in p and p[k] is not None), 0)
+    old = num(old_raw)
+    if old > price and price > 0: old_out = js_round(old)
+    elif discount_pct > 0 and price > 0: old_out = js_round(price * (1 + discount_pct / 100))
     else: old_out = ''
     std_fields = []
     std = None
@@ -6302,6 +7096,20 @@ def ozon_row_meta(p, idx, vat='Не облагается', discount_pct=0, vehic
     ozon_type = str(p.get('ozon_type', '')).strip()
     ozon_cat = str(p.get('ozon_category', '')).strip()
     pair_bad = False
+    pair_status=''
+    pair_item=None
+    rate_hint=rate_accepted if isinstance(rate_accepted,dict) else {'accepted':rate_accepted}
+    if reference_snapshot:
+        try:
+            from ozon_reference import OzonReference as _OzonReference
+            _ref=_OzonReference(reference_snapshot,reference_scope)
+            _cid=str(p.get('ozon_description_category_id') or '')
+            _tid=str(p.get('ozon_type_id') or '')
+            _ids={'catId':_cid,'typeId':_tid} if _cid and _tid else None
+            pair_result=_ref.find_pair(ozon_cat,ozon_type,_ids)
+            pair_status=pair_result.get('status','');pair_item=pair_result.get('item')
+        except Exception: pair_status='invalid_reference'
+    elif ozon_type and ozon_cat: pair_status='no_reference'
     if pairs:
         if not ozon_type and ozon_cat and len(pairs.get(ozon_cat, [])) == 1:
             ozon_type = pairs[ozon_cat][0]
@@ -6309,74 +7117,175 @@ def ozon_row_meta(p, idx, vat='Не облагается', discount_pct=0, vehic
             cats = [c for c, ts in pairs.items() if ozon_type in ts]
             if len(cats) == 1: ozon_cat = cats[0]
         pair_bad = bool(ozon_type and ozon_cat and ozon_type not in pairs.get(ozon_cat, []))
-    mark = str(p.get('mark_required', ''))
-    tnved_digits = re.sub(r'\D', '', str(p.get('tnved', '')))
+    client_status=rate_hint.get('pair_status')
+    if pair_item:item_type_out=str(pair_item.get('type') or '')
+    elif client_status and client_status not in ('valid','unverified','missing','type_only_unverified','type_only'):item_type_out=''
+    elif client_status in ('type_only','type_only_unverified'):item_type_out=ozon_type
+    elif (pair_status in ('unverified','no_reference') or not pair_status) and ozon_cat and ozon_type:item_type_out=ozon_type
+    else:item_type_out=''
+    mark_raw=next((p[k] for k in ('mark_required','markRequired','hasMark') if k in p and p[k] is not None and str(p[k]).strip()!=''),None)
+    if isinstance(mark_raw,bool):mark='Да' if mark_raw else 'Нет'
+    else:
+        mark_text=str(mark_raw or '').strip().lower()
+        if mark_text in ('1','true','yes','да'):mark='Да'
+        elif mark_text in ('0','false','no','нет'):mark='Нет'
+        else:mark=''
+    tnved_value=_ozon_source_value(p,('tnved','tnved_eaes','tnvedEaes','hs_code','hsCode','ТН ВЭД код ЕАЭС','ТН ВЭД коды ЕАЭС','ТН ВЭД','Код ТН ВЭД','ТНВД'))
+    tnved_digits = re.sub(r'\D', '', tnved_value)
+    # User's TNVED watch-list is informational only; it is not legal evidence
+    # and must never assert that a marking code is required.
     chz_hit = bool(chz_codes) and any(tnved_digits.startswith(re.sub(r'\D', '', str(c))) for c in chz_codes if str(c).strip())
-    if chz_hit and not mark: mark = 'Да'
-    def grams(v): return int(round(num(v) * 1000)) if num(v) > 0 and round(num(v) * 1000) > 0 else ''
-    def millis(v): return int(round(num(v) * 10)) if num(v) > 0 and round(num(v) * 10) > 0 else ''
+    def grams(v): return js_round(num(v) * 1000) if num(v) > 0 and js_round(num(v) * 1000) > 0 else ''
+    def millis(v): return js_round(num(v) * 10) if num(v) > 0 and js_round(num(v) * 10) > 0 else ''
     dims = [millis(p.get('length')), millis(p.get('width')), millis(p.get('height'))]
     if all(isinstance(d, int) for d in dims):
         dims.sort(reverse=True)  # длина — наибольшее, высота — наименьшее (документация Ozon)
         length_mm, width_mm, height_mm = dims
     else:
         width_mm, height_mm, length_mm = dims[1], dims[2], dims[0]
-    oem = '; '.join(_split_codes(p.get('oe_numbers')))
+    oem = '; '.join(_split_codes(p.get('oe_numbers') or p.get('oe_list')))
     cross = '; '.join(c for c in _split_codes(p.get('cross_numbers') or p.get('group_articles'))
                       if c != art and c != oem)
     bnorm = _norm_article(brand).lower()
     hashtags = ('#автозапчасти #запчасти' + (' #' + bnorm if bnorm else '')).strip()
-    annotation = (str(p.get('description', '')).strip() or f'{name}. Артикул детали: {art}. Производитель: {brand}.')[:6000]
-    model = str(p.get('group_articles') or p.get('model') or art)
+    annotation = (str(p.get('ozon_description_override') or p.get('description') or p.get('annotation') or '').strip() or f'{name}. Артикул детали: {art}. Производитель: {brand}.')[:6000]
+    model = str(p.get('group_articles') or p.get('model') or p.get('article') or '')
     errors, notes = [], []
-    if not brand: errors.append('не заполнен бренд')
-    if not ozon_type: errors.append('не определён тип Ozon')
-    if pair_bad: errors.append('пара «категория/тип» не найдена в справочнике Ozon')
-    if std_fields:
-        if std and std.get('estimated'):
-            note = 'ОЦЕНКА OZON CSV (не измерено): ОВХ — ' + ', '.join(std_fields) + ' · ' + str(std.get('source') or '')
-            status = str(std.get('reference_status') or '')
-            if status and status not in note: note += ' · ' + status
-            notes.append(note)
-        else:
-            notes.append('СТАНДАРТ (не измерено): ОВХ из справочника — ' + ', '.join(std_fields))
+    price_model_note=''
+    if price_mode=='ozon_calc' and not price:
+        errors.append('Не рассчитана цена Ozon: проверьте закупку, выкупленные продажи, весогабариты, ставку, маршрут и невыкуп'
+                      if isinstance(rate_accepted,dict) and rate_accepted.get('accepted') is False
+                      else 'Цена Ozon для целевой маржи не найдена в диапазоне модели')
+    elif price_mode=='ozon_calc' and price>0:price_model_note='Цена Ozon — ориентир модели; после изменения цены проверьте комиссию, маршрут, все расходы и налоги'
+    elif price_mode=='cost' and not num(p.get('cost')):price_model_note='Себестоимость не заполнена — цена без акций остаётся пустой'
+    if pair_bad and not reference_snapshot and ozon_cat and ozon_type: errors.append('Пары нет среди доступных категорий/типов загруженного дерева')
+    if pair_status and pair_status not in ('valid','missing','no_reference') and not isinstance(rate_accepted,dict):
+        pair_messages={'ambiguous':'Несколько пар с такими названиями: уточните ID','id_conflict':'Названия и ID категории/типа противоречат друг другу или пара ID отсутствует','disabled':'Пара отключена в загруженном снимке; сохранённый ручной выбор не изменён','unknown':'Статус пары неизвестен в загруженном снимке; нужна проверка','conflict':'Одна пара ID имеет противоречивые записи в снимке; нужна проверка','out_of_scope':'Пара вне выбранной области дерева; переключите область или проверьте товар','not_found':'Пары нет среди доступных категорий/типов загруженного дерева','invalid_reference':'Снимок дерева Ozon не удалось проверить'}
+        errors.append(pair_messages.get(pair_status,'Пара категории/типа Ozon не подтверждена: '+pair_status))
+    elif pair_status=='valid' and p.get('ozon_type_src')=='keyword' and not isinstance(rate_accepted,dict):
+        notes.append('пара Ozon найдена в дереве, но черновой подбор по названию требует проверки')
+    elif pair_status=='no_reference' and ozon_type and ozon_cat and client_status in (None,'unverified'):
+        notes.append('категория и тип не сверены с деревом Seller API — проверьте в кабинете')
+    if not item_type_out: errors.append('не определён тип Ozon')
+    # Standard-dimension provenance belongs to the dedicated final CSV column,
+    # not the preflight-notes cell (the browser keeps these channels separate).
     if chz_hit: notes.append('ЧЗ по списку ТН ВЭД')
+    # Keep SQL's exported row preflight aligned with OzonTemplate.check in index.html.
+    if not art: errors.append('не заполнен артикул')
+    elif len(art)>50: errors.append('артикул длиннее 50 символов')
+    if not price_out or num(price_out)<=0: errors.append('цена не заполнена или 0')
     if not name: errors.append('не заполнено название товара')
-    _tnv = str(p.get('tnved', '')).strip()
+    vat_text=str(vat or '').strip(); vat_key=re.sub(r'\s+','',vat_text)
+    if not vat_text: errors.append('не указан НДС')
+    elif vat_key not in {'Необлагается','0%','5%','7%','10%','20%','22%'}:
+        errors.append('ставка НДС «'+vat_text+'» не из списка Ozon')
+    elif vat_key=='20%': notes.append('20 % — ставка до 2026 года; с 01.01.2026 базовая ставка 22 %')
+    _tnv=str(tnved_value or '').strip()
     if not _tnv: notes.append('нет кода ТН ВЭД (Ozon требует для автозапчастей)')
-    elif len(re.sub(r'\D', '', _tnv)) != 10: errors.append('ТН ВЭД должен быть 10 цифр')
-    if not grams(p.get('weight')) or not all(isinstance(d, int) for d in (width_mm, height_mm, length_mm)):
-        errors.append('не заполнены ОВХ (вес/габариты)')
-    if not str(p.get('image_url', '')).strip(): notes.append('нет ссылки на главное фото — товар загрузится, но не выйдет в продажу, пока фото не добавят')
-    if not str(p.get('barcode', '')).strip(): notes.append('нет штрихкода — Ozon не сможет принять поставку без него')
-    if not price_out: errors.append('не заполнена цена')
-    row = [idx, art, name, price_out, old_out, vat, '', '', '', str(p.get('ozon_sku', '')),
-            str(p.get('barcode', '')), str(p.get('tnved', '')), grams(p.get('weight')), width_mm, height_mm, length_mm,
-            str(p.get('image_url', '')), str(p.get('extra_photos', '')), '', brand,
+    elif not re.fullmatch(r'\d{10}',re.sub(r'\s','',_tnv)):
+        errors.append('ТН ВЭД: несколько кодов через | — проверьте формат актуального шаблона Ozon' if '|' in _tnv else 'ТН ВЭД должен быть 10 цифр')
+    weight_g=grams(p.get('weight'))
+    if not weight_g: errors.append('вес упаковки после округления меньше 1 г — проверьте единицы и минимум категории' if num(p.get('weight'))>0 else 'не указан вес упаковки (Ozon считает по нему доставку)')
+    elif weight_g<10: notes.append('вес упаковки меньше 10 г — сверьте допустимый минимум категории')
+    if not all(isinstance(d,int) for d in (width_mm,height_mm,length_mm)):
+        errors.append('сторона упаковки после округления меньше 1 мм — проверьте единицы и минимум категории' if any(num(p.get(k))>0 and js_round(num(p.get(k))*10)<1 for k in ('length','width','height')) else 'не заполнены габариты упаковки')
+    elif min(width_mm,height_mm,length_mm)<10:
+        notes.append('сторона упаковки меньше 10 мм — сверьте допустимый минимум категории')
+    custom_box=p.get('custom') if isinstance(p.get('custom'),dict) else {}
+    photo=str(p.get('image') or p.get('photo') or p.get('photo_url') or p.get('image_url') or custom_box.get('image') or '').strip()
+    if not photo: notes.append('нет ссылки на главное фото — товар загрузится, но не выйдет в продажу, пока фото не добавят')
+    elif not re.match(r'^https?://\S+\.(?:jpe?g|png|webp)(?:\?.*)?$',photo,re.I):notes.append('ссылка на фото не похожа на прямой файл .jpg/.png')
+    if not brand:errors.append('не заполнен бренд')
+    part=str(p.get('original_article','')).strip() or art
+    if not part: notes.append('нет партномера (артикул производителя)')
+    if not model: errors.append('не заполнено «Название модели»')
+    elif len(model)>100: notes.append('название модели длиннее лимита')
+    if not mark: notes.append('не указано, нужен ли код маркировки')
+    if price_model_note:notes.append(price_model_note)
+    rate_ok=_ozon_rate_is_accepted(p,rate_hint,rate_hint.get('context'))
+    if rate_ok is False: notes.append('ставка вознаграждения Ozon не подтверждена — сверьте в кабинете («Расходы по схемам продаж»)')
+    if rate_hint.get('type_source')=='keyword' and item_type_out:
+        notes.append('тип Ozon подобран по виду внутренней категории из Категории12131.csv (черновой) — сверьте соответствие товару'
+            if rate_hint.get('type_basis')=='category_dictionary' else 'тип Ozon подобран по названию (черновой) — сверьте соответствие товару')
+    client_pair_status=rate_hint.get('pair_status')
+    if client_pair_status and client_pair_status not in ('valid','unverified','missing','type_only_unverified','type_only'):
+        reason=rate_hint.get('pair_reason') or 'Пара категории/типа Ozon требует проверки'
+        if reason not in errors: errors.append(reason)
+    elif pair_status and client_pair_status and client_pair_status!=pair_status and not (pair_status=='no_reference' and client_pair_status=='unverified'):
+        errors.append('Снимок пары Ozon изменился между проверкой браузера и SQL-экспортом')
+    if len(name)>200: errors.append('название длиннее 200 символов — Ozon отклонит')
+    elif max((len(w) for w in name.split()),default=0)>27: notes.append('в названии слово длиннее 27 символов — Ozon отклонит')
+    if re.search(r'[™®©\[\]=\\«»\u00a0]',name): notes.append('в названии запрещённые символы (™ ® © [ ] = \\\\ « » или неразрывный пробел) — Ozon заменит их')
+    packed_g=grams(p.get('weight'))
+    if isinstance(packed_g,int) and packed_g>1000000: errors.append('вес больше 1 000 000 г — предел Ozon')
+    if any(isinstance(d,int) and d>13500 for d in (width_mm,height_mm,length_mm)): errors.append('габарит больше 13 500 мм — предел Ozon')
+    net_g=num(p.get('net_weight'))*1000
+    if not net_g: notes.append('вес товара без упаковки не указан — проверьте обязательность и вес комплекта в категории')
+    elif grams(p.get('weight')) and net_g>grams(p.get('weight')): notes.append('вес товара (нетто) больше веса в упаковке — проверьте ОВХ')
+    if len(annotation)>6000: errors.append('аннотация длиннее 6 000 символов')
+    barcode_digits=re.sub(r'\s','',str(p.get('barcode') or p.get('ean') or ''))
+    if not barcode_digits:notes.append('нет штрихкода — Ozon не сможет принять поставку без него')
+    if barcode_digits and not re.fullmatch(r'\d{8,14}',barcode_digits): notes.append('штрихкод не 8–14 цифр')
+    elif len(barcode_digits)==13:
+        ds=[int(x) for x in barcode_digits]
+        if (10-sum(ds[i]*(3 if i%2 else 1) for i in range(12))%10)%10!=ds[12]: notes.append('контрольная сумма штрихкода EAN-13 не сходится — Ozon может отклонить')
+    valid_chz=bool(chz_codes) and all(re.fullmatch(r'\d{10}|\d{2,9}\*',str(c).strip()) for c in chz_codes)
+    chz_label='Проверить' if not valid_chz or len(tnved_digits)!=10 else ('Да' if chz_hit else 'Нет')
+    std_parts=[]
+    applied=p.get('_stdDimsApplied')
+    if isinstance(applied,dict) and isinstance(applied.get('fields'),list) and applied['fields']:
+        prefix=('ОЦЕНКА OZON CSV (не измерено): ' if applied.get('estimated') and applied.get('referenceId') else
+                'МЕДИАНА ПО КАТЕГОРИИ (не измерено): ' if applied.get('estimated') else '')
+        historical=prefix+'исторически из стандарта: '+', '.join(str(x) for x in applied['fields'])
+        if applied.get('source'): historical+=' ('+str(applied['source'])+')'
+        std_parts.append(historical)
+    if std_fields:
+        source=str((std or {}).get('source') or '')
+        current='при выгрузке: '+', '.join(std_fields)
+        if source: current+=' ('+source+')'
+        std_parts.append(current)
+    std_note='СТАНДАРТ (не измерено) · '+' · '.join(std_parts) if std_parts else ''
+    net_weight_g=(js_round(num(p.get('net_weight'))*1000*1_000_000)/1_000_000 if num(p.get('net_weight'))>0 else '')
+    if isinstance(net_weight_g,float) and net_weight_g.is_integer():net_weight_g=int(net_weight_g)
+    row = [idx, art, name, price_out, old_out, vat, installment or '', 'Да' if fast_reviews else '', '', str(p.get('ozon_sku') or p.get('sku') or ''),
+            str(p.get('barcode') or p.get('ean') or ''), tnved_value, grams(p.get('weight')), width_mm, height_mm, length_mm,
+            photo, str(p.get('extra_photos') or p.get('photos') or ''), str(p.get('photo_article', '')), brand,
             str(p.get('original_article', '')).strip() or art,
-            ozon_type, model, mark,
-            max(1, int(round(num(p.get('multiplicity')) or 1))),
-            (round(num(p.get('net_weight')) * 1000, 6) if num(p.get('net_weight')) > 0 else ''),
-            str(p.get('hazard_class', '')), '', '', hashtags, annotation,
+            item_type_out, model, mark,
+            max(1, js_round(num(p.get('pack') or p.get('qty_in_pack') or p.get('multiplicity')) or 1)),
+            net_weight_g,
+            str(p.get('hazard_class', '')), str(p.get('uei_count', '')), str(p.get('wholesale_min', '')), hashtags, annotation,
             _xlsx_cell_text(p.get('rich_content', '')), str(p.get('group_articles', '')), oem, cross, '1',
             str(p.get('diameter', '')), str(p.get('material', '')), vehicle_type, str(p.get('color', '')),
-            str(p.get('warranty', '')), str(p.get('country', '')),
-            str(p.get('package_contents', '')).strip() or f'{name} - 1 шт., упаковка', '1',
-            '; '.join(errors), '; '.join(notes)]
+            _ozon_source_value(p,('warranty','guarantee','Гарантия','Гарантийный срок')), _ozon_source_value(p,('country','country_of_origin','countryOfOrigin','manufacturerCountry','Страна-изготовитель','Страна изготовления','Страна производства','Страна','Country')),
+            (str(p.get('package_contents', '')).strip() or f'{name} - 1 шт., упаковка')[:3000], '1',
+            '; '.join(errors), '; '.join(notes), chz_label, std_note]
     cols = {'weight': 12, 'width': 13, 'height': 14, 'length': 15}
     return row, {cols[k] for k in std_fields}
 
-def _iter_ozon_rows_meta(conn,keys=None,discount_pct=0,vat='Не облагается',chz_codes=None):
+def _iter_ozon_rows_meta(conn,keys=None,discount_pct=0,vat='Не облагается',chz_codes=None,
+                        vehicle_type='Легковые автомобили',fast_reviews=False,installment='',price_mode='current',rate_acceptance=None,default_brand=''):
     pairs=_pairs_map(conn) or None
-    cursor=conn.execute('SELECT * FROM products ORDER BY article,brand')
+    reference_snapshot,reference_scope=_pair_snapshot(conn)
+    cursor=conn.execute('''SELECT p.*,e.target AS ozon_target,e.fields_json AS eco_fields_json FROM products p
+        LEFT JOIN eco_results e ON e.article=p.article AND e.brand=p.brand ORDER BY p.article,p.brand''')
     count=0
     try:
         for raw in cursor:
-            d=dict(raw)
+            d=dict(raw);extra=d.pop('eco_fields_json',None)
+            if extra:
+                try:d.update(json.loads(extra))
+                except (TypeError,ValueError):pass
+            d.setdefault('effPrice',d.get('eff_price'))
+            d.setdefault('markRequired',d.get('mark_required'))
             if str(d.get('visible','1')).lower() in ('0','0.0','false','нет'):continue
             if str(d.get('excluded','0')).lower() in ('1','true','да'):continue
             if keys is not None and (d['article'],d['brand']) not in keys:continue
-            row,marks=ozon_row_meta(d,count+1,vat=vat,discount_pct=discount_pct,pairs=pairs,chz_codes=chz_codes)
+            row,marks=ozon_row_meta(d,count+1,vat=vat,discount_pct=discount_pct,pairs=pairs,chz_codes=chz_codes,
+                vehicle_type=vehicle_type,fast_reviews=fast_reviews,installment=installment,price_mode=price_mode,
+                reference_snapshot=reference_snapshot,reference_scope=reference_scope,
+                rate_accepted=rate_acceptance.get((d['article'],d['brand'])) if isinstance(rate_acceptance,dict) else None,
+                default_brand=default_brand)
             count+=1;yield row,marks
     finally:cursor.close()
 
@@ -6389,7 +7298,72 @@ def _ozon_rows_data(conn,keys=None,discount_pct=0,vat='Не облагается
     return out,yellow
 
 
-def export_ozon_csv_file(conn,discount_pct=0,vat='Не облагается',enc='utf-8',keys=None,chz_codes=None):
+def _ozon_working_header_rows():
+    tpl=ozon_template_rows();custom=OZON_HEADERS[46:]
+    if not tpl:return [OZON_HEADERS]
+    return [tpl[0]+['Справочная колонка UNIT·CONTROL']*2,
+        tpl[1]+custom,tpl[2]+['Не поле Ozon']*2,
+        tpl[3]+['Совпадение с пользовательским списком; не определяет юридическую обязанность маркировки.',
+                'Пометка источника стандартных весогабаритов; значения следует проверить.']]
+
+def _ozon_rate_is_accepted(p,hint,context):
+    if not isinstance(hint,dict) or not isinstance(context,dict) or 'own_rate' not in hint:
+        return hint.get('accepted') if isinstance(hint,dict) else None
+    import datetime as _dt
+    scheme=str(context.get('scheme') or '')
+    own=hint.get('own_rate') is True
+    raw=hint.get('commission') if own else context.get('global_pct')
+    if raw is None or isinstance(raw,bool) or not str(raw).strip():return False
+    try:rate=float(str(raw).strip().replace(',','.'))
+    except (TypeError,ValueError):return False
+    if not math.isfinite(rate) or rate<0 or rate>100:return False
+    stamp=hint.get('reviewed_at') if own else context.get('global_verified_at')
+    verified_scheme=str(hint.get('reviewed_scheme') or '') if own else str(context.get('global_scheme') or '')
+    if own:
+        if hint.get('review_unverified') is not False or verified_scheme!=scheme:return False
+        def jsn(v):
+            v=num(v)
+            return int(v) if float(v).is_integer() else v
+        eff=num(p.get('eff_price') or p.get('effPrice') or p.get('price'))
+        sig=json.dumps([scheme,jsn(hint.get('commission')),str(p.get('ozon_category') or ''),str(p.get('ozon_type') or ''),jsn(eff)],ensure_ascii=False,separators=(',',':'),allow_nan=False)
+        if sig!=str(hint.get('review_signature') or ''):return False
+    else:
+        if str(context.get('global_confirmed') or '0')!='1' or verified_scheme!=scheme:return False
+    try:
+        dt=_dt.datetime.fromisoformat(str(stamp).replace('Z','+00:00'))
+        if dt.tzinfo is None:dt=dt.replace(tzinfo=_dt.timezone.utc)
+        age=(_dt.datetime.now(_dt.timezone.utc)-dt).total_seconds()/86400
+        ttl=max(1,num(context.get('ttl_days') or 30))
+        return age>=-1 and age<=ttl
+    except (TypeError,ValueError,OverflowError):return False
+
+def _ozon_rate_acceptance_map(rows,context=None):
+    if rows is None:return None
+    if not isinstance(rows,list) or len(rows)>100000:raise ValueError('Неверный список проверки ставки Ozon')
+    if context is not None:
+        if not isinstance(context,dict) or not isinstance(context.get('scheme'),str) or len(context['scheme'])>32:
+            raise ValueError('Неверный контекст проверки ставки Ozon')
+        for key in ('global_confirmed','global_scheme','global_verified_at'):
+            if not isinstance(context.get(key,''),str) or len(context.get(key,''))>200:raise ValueError('Неверный контекст ставки Ozon')
+        if context.get('global_pct') is not None and (isinstance(context['global_pct'],bool) or not isinstance(context['global_pct'],(int,float,str))):raise ValueError('Неверная общая ставка Ozon')
+        if context.get('ttl_days') is not None and (isinstance(context['ttl_days'],bool) or not isinstance(context['ttl_days'],(int,float))):raise ValueError('Неверный срок актуальности ставки Ozon')
+    out={}
+    for row in rows:
+        if not isinstance(row,dict) or not isinstance(row.get('article'),str) or not isinstance(row.get('brand',''),str) or type(row.get('accepted')) is not bool:
+            raise ValueError('Неверная запись проверки ставки Ozon')
+        if any(k in row and (not isinstance(row[k],str) or len(row[k])>4000) for k in ('type_source','type_basis','pair_status','pair_reason','reviewed_scheme','review_signature','reviewed_at')):
+            raise ValueError('Неверные метаданные классификатора Ozon')
+        if 'own_rate' in row and type(row['own_rate']) is not bool:raise ValueError('Неверная метка собственной ставки Ozon')
+        if 'review_unverified' in row and row['review_unverified'] is not None and type(row['review_unverified']) is not bool:raise ValueError('Неверная метка проверки ставки Ozon')
+        if 'commission' in row and row['commission'] is not None and (isinstance(row['commission'],bool) or not isinstance(row['commission'],(int,float,str))):raise ValueError('Неверная собственная ставка Ozon')
+        key=(row['article'],row.get('brand',''))
+        if key in out:raise ValueError('Повтор проверки ставки Ozon')
+        out[key]={k:row.get(k) for k in ('accepted','type_source','type_basis','pair_status','pair_reason','own_rate','commission','review_unverified','reviewed_scheme','review_signature','reviewed_at')}
+        out[key]['context']=context
+    return out
+
+def export_ozon_csv_file(conn,discount_pct=0,vat='Не облагается',enc='utf-8',keys=None,chz_codes=None,
+                         vehicle_type='Легковые автомобили',fast_reviews=False,installment='',price_mode='current',rate_acceptance=None,default_brand=''):
     import csv as _csv,tempfile
     output=tempfile.TemporaryFile(mode='w+b')
     class Sink:
@@ -6401,13 +7375,17 @@ def export_ozon_csv_file(conn,discount_pct=0,vat='Не облагается',enc
             output.write(encode_csv(text,enc) if enc=='cp1251' else text.encode('utf-8'))
             self.parts.clear();self.chars=0
         def write(self,text):
-            self.parts.append(text);self.chars+=len(text)
-            if self.chars>=65536:self.flush()
+            # fflate/browser emits a large four-row header as one string; split
+            # before buffering so even that metadata does not exceed the cap.
+            for start in range(0,len(text),16384):
+                part=text[start:start+16384];self.parts.append(part);self.chars+=len(part)
+                if self.chars>=16384:self.flush()
             return len(text)
     try:
         if enc!='cp1251':output.write(b'\xef\xbb\xbf')
-        sink=Sink();writer=_csv.writer(sink,delimiter=';');writer.writerow(OZON_HEADERS)
-        rows=_iter_ozon_rows_meta(conn,keys,discount_pct,vat,chz_codes)
+        sink=Sink();writer=_csv.writer(sink,delimiter=';')
+        for header in _ozon_working_header_rows():writer.writerow([safe_csv_text(v) for v in header])
+        rows=_iter_ozon_rows_meta(conn,keys,discount_pct,vat,chz_codes,vehicle_type,fast_reviews,installment,price_mode,rate_acceptance,default_brand)
         try:
             # Retain formula-injection protection with the optimized common
             # path. Code identifiers remain unchanged; XLSX writes them as text.
@@ -6422,17 +7400,25 @@ def export_ozon_csv_bytes(conn,discount_pct=0,vat='Не облагается',en
     with export_ozon_csv_file(conn,discount_pct,vat,enc,keys,chz_codes) as output:return output.read()
 
 
-def export_ozon_xlsx_file(conn,discount_pct=0,vat='Не облагается',keys=None,chz_codes=None):
+def export_ozon_xlsx_file(conn,discount_pct=0,vat='Не облагается',keys=None,chz_codes=None,
+                          vehicle_type='Легковые автомобили',fast_reviews=False,installment='',price_mode='current',rate_acceptance=None,default_brand=''):
     yellow=set()
-    meta=_iter_ozon_rows_meta(conn,keys,discount_pct,vat,chz_codes)
+    meta=_iter_ozon_rows_meta(conn,keys,discount_pct,vat,chz_codes,vehicle_type,fast_reviews,installment,price_mode,rate_acceptance,default_brand)
     def rows():
         for i,(row,marks) in enumerate(meta):
             yellow.clear();yellow.update((i,c) for c in marks)
             yield row
     tpl=ozon_template_rows()
+    custom_headers=OZON_HEADERS[46:]
     try:
-        return _xlsx_from_rows_file(tpl[1] if tpl else OZON_HEADERS,rows(),'Ozon',
-            header_rows=[tpl[0],tpl[2],tpl[3]] if tpl else None,yellow=yellow)
+        if tpl:
+            headers=tpl[1]+custom_headers
+            header_rows=[tpl[0]+['Справочная колонка UNIT·CONTROL']*len(custom_headers),
+                tpl[2]+['Не поле Ozon']*len(custom_headers),
+                tpl[3]+['Совпадение с пользовательским списком; не определяет юридическую обязанность маркировки.',
+                        'Пометка источника стандартных весогабаритов; значения следует проверить.']]
+        else:headers=OZON_HEADERS;header_rows=None
+        return _xlsx_from_rows_file(headers,rows(),'Ozon',header_rows=header_rows,yellow=yellow)
     finally:meta.close()
 
 
@@ -6492,6 +7478,27 @@ def get_token():
         TOKEN_PATH.write_text(os.urandom(18).hex(), encoding='utf-8')
     _TOKEN_CACHE = TOKEN_PATH.read_text(encoding='utf-8').strip()
     return _TOKEN_CACHE
+
+def _receive_upload_to_disk(handler, filename, length):
+    """Copy the request body to a bounded-memory temporary file in chunks."""
+    import tempfile
+    ensure_free_space(length)
+    suffix=Path(str(filename or 'upload')).suffix[:16]
+    fd,path=tempfile.mkstemp(prefix='.uc-upload-',suffix=suffix,dir=str(DATA))
+    remaining=int(length)
+    try:
+        with os.fdopen(fd,'wb') as out:
+            while remaining:
+                chunk=handler.rfile.read(min(1024*1024,remaining))
+                if not chunk:raise ValueError('Загрузка оборвалась до получения полного файла')
+                out.write(chunk);remaining-=len(chunk)
+            out.flush();os.fsync(out.fileno())
+        return path
+    except Exception:
+        try:os.unlink(path)
+        except OSError:pass
+        raise
+
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
@@ -6571,12 +7578,17 @@ class Handler(BaseHTTPRequestHandler):
         import hmac as _hmac
         return _hmac.compare_digest(self.headers.get('X-UC-Token', ''), get_token())
     def _body(self):
-        ln = int(self.headers.get('Content-Length', 0) or 0)
-        if ln > 50 * 1024 * 1024:  # A5: потолок JSON-тела
-            raise ValueError('тело запроса больше 50 МБ')
+        try: ln = _request_content_length(self.headers)
+        except (ValueError,TypeError): raise RequestBodyError(400,'Неверный Content-Length')
+        if ln<0: raise RequestBodyError(400,'Неверный Content-Length')
+        if ln > 50 * 1024 * 1024: raise RequestBodyError(413,'тело запроса больше 50 МБ')
         raw = self.rfile.read(ln) if ln else b'{}'
-        try: return json.loads(raw.decode('utf-8') or '{}')
-        except Exception: return {}
+        try:
+            parsed=json.loads(raw.decode('utf-8') or '{}')
+        except (UnicodeDecodeError,json.JSONDecodeError):
+            raise RequestBodyError(400,'Некорректный JSON в теле запроса')
+        if not isinstance(parsed,dict): raise RequestBodyError(400,'JSON-тело должно быть объектом')
+        return parsed
     def do_GET(self):
         if self._deny_bad_host(): return
         if self.path in ('/', '/index.html', '/app'):
@@ -6650,6 +7662,13 @@ class Handler(BaseHTTPRequestHandler):
             from urllib.parse import urlparse, parse_qs
             qs = parse_qs(urlparse(self.path).query)
             return self._send(200, {'ok': True, **snapshot_diff(conn, int(num((qs.get('from') or ['0'])[0])), int(num((qs.get('to') or ['0'])[0])))})
+        if self.path == '/backup/sqlite':
+            path,output=create_sqlite_backup_file(conn)
+            try:return self._send_file(output,'application/vnd.sqlite3','UC-backup.sqlite')
+            finally:
+                output.close()
+                try:os.unlink(path)
+                except OSError:pass
         if self.path == '/snapshots':
             rows = conn.execute('SELECT id,created,note,total FROM snapshots ORDER BY id DESC LIMIT 50').fetchall()
             return self._send(200, {'ok': True, 'rows': [dict(r) for r in rows]})
@@ -6682,6 +7701,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.startswith('/export/catalog'):
             from urllib.parse import urlparse, parse_qs
             qs = parse_qs(urlparse(self.path).query)
+            try:_assert_app_catalog_revision(conn,(qs.get('app_revision') or [''])[0])
+            except ValueError as exc:return self._send(409,{'ok':False,'error':str(exc)})
             enc = (qs.get('enc') or ['utf-8'])[0]
             if '.xlsx' in self.path or (qs.get('format') or [''])[0] == 'xlsx':
                 return self._send_bytes(200, export_catalog_xlsx_bytes(conn),
@@ -6699,6 +7720,33 @@ class Handler(BaseHTTPRequestHandler):
             from urllib.parse import urlparse, parse_qs
             qs=parse_qs(urlparse(self.path).query)
             try:
+                if urlparse(self.path).path=='/app/catalog/normalized':
+                    _app_catalog_state(conn,'read',{'part':0})
+                    head=conn.execute('SELECT revision,total FROM app_catalog_head WHERE id=1').fetchone()
+                    marker=conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='app_catalog_normalized'").fetchone()
+                    normalized=conn.execute('SELECT revision FROM app_catalog_normalized WHERE id=1').fetchone()[0] if marker and conn.execute('SELECT 1 FROM app_catalog_normalized WHERE id=1').fetchone() else ''
+                    requested=(qs.get('revision') or [''])[0]
+                    return self._send(200,{'ok':True,'normalized_revision':normalized,'synced':bool(requested and normalized==requested)})
+                if urlparse(self.path).path=='/app/catalog/page':
+                    _app_catalog_state(conn,'read',{'part':0})
+                    head=conn.execute('SELECT revision,total FROM app_catalog_head WHERE id=1').fetchone()
+                    if not head:return self._send(200,{'ok':True,'exists':False,'revision':'','total':0,'offset':0,'rows':[],'special_values':[]})
+                    revision=(qs.get('revision') or [head['revision']])[0]
+                    if revision!=head['revision']:raise ValueError('Каталог SQLite изменился во время чтения; повторите загрузку')
+                    offset=int((qs.get('offset') or ['0'])[0]);limit=min(1000,int((qs.get('limit') or ['1000'])[0]))
+                    if offset<0 or limit<1:raise ValueError('Неверный диапазон страницы каталога')
+                    part=offset//1000;within=offset%1000
+                    chunk=conn.execute('SELECT data FROM app_catalog_chunks WHERE revision=? AND part=?',(revision,part)).fetchone()
+                    if not chunk and offset<head['total']:raise ValueError('Неполная страница каталога SQLite')
+                    raw=json.loads(chunk['data']) if chunk else {'rows':[],'special_values':[]}
+                    end=min(len(raw.get('rows',[])),within+limit)
+                    rows=raw.get('rows',[])[within:end]
+                    specials=[]
+                    for entry in raw.get('special_values',[]):
+                        path=entry.get('path',[])
+                        if path and type(path[0]) is int and within<=path[0]<end:
+                            specials.append({**entry,'path':[path[0]-within,*path[1:]]})
+                    return self._send(200,{'ok':True,'exists':True,'revision':revision,'total':head['total'],'offset':offset,'rows':rows,'special_values':specials})
                 args={'part':int((qs.get('part') or ['0'])[0])}
                 if 'revision' in qs:args['revision']=qs['revision'][0]
                 return self._send(200,{'ok':True,**app_catalog_state(conn,'read',args)})
@@ -6724,43 +7772,78 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self._deny_bad_host(): return
         if not self._auth(): return self._send(401, {'ok': False, 'error': 'X-UC-Token'})
+        if self.path == '/backup/sqlite/restore':
+            if self.headers.get('X-UC-Confirm-Restore')!='yes':return self._send(400,{'ok':False,'error':'Для полного восстановления требуется явное подтверждение X-UC-Confirm-Restore: yes'})
+            try:ln=_request_content_length(self.headers)
+            except (ValueError,TypeError):return self._send(400,{'ok':False,'error':'Неверный Content-Length'})
+            if ln<=0:return self._send(400,{'ok':False,'error':'Пустой файл резервной копии'})
+            if ln>2*1024*1024*1024:return self._send(413,{'ok':False,'error':'Резервная копия больше 2 ГБ'})
+            staged=None
+            try:
+                staged=_receive_upload_to_disk(self,'UC-backup.sqlite',ln)
+                if not _SQL_BULK_WRITE_LOCK.acquire(timeout=60):raise ValueError('Очередь SQLite занята; восстановление не выполнено')
+                try:restore_sqlite_backup(db(),staged)
+                finally:_SQL_BULK_WRITE_LOCK.release()
+                return self._send(200,{'ok':True,'restored':True,'note':'Перезагрузите приложение, чтобы перечитать восстановленный каталог'})
+            except Exception as e:return self._send(400,{'ok':False,'error':str(e)[:300]})
+            finally:
+                if staged:
+                    try:os.unlink(staged)
+                    except OSError:pass
         if self.path == '/import/file':
             # бинарное тело НЕЛЬЗЯ читать через _body() (JSON): читаем один раз здесь
             from urllib.parse import unquote
             fname = unquote(self.headers.get('X-Filename', 'file.csv'))
-            try: ln = int(self.headers.get('Content-Length', 0) or 0)
+            try: ln = _request_content_length(self.headers)
             except (ValueError,TypeError):return self._send(400, {'ok':False,'error':'Неверный Content-Length'})
             if ln<0:return self._send(400, {'ok':False,'error':'Неверный Content-Length'})
             if ln > 200 * 1024 * 1024:  # A5: потолок файла загрузки
                 return self._send(413, {'ok': False, 'error': 'файл больше 200 МБ'})
-            data = self.rfile.read(ln) if ln else b''
+            staged=None
             try:
-                return self._send(200, {'ok': True, **import_file_bytes(db(), fname, data, enrich_only=(self.headers.get('X-Import-Mode', '') == 'enrich'),
-                    mapping=json.loads(unquote(self.headers['X-Import-Mapping'])) if self.headers.get('X-Import-Mapping') else None)})
+                mapping=json.loads(unquote(self.headers['X-Import-Mapping'])) if self.headers.get('X-Import-Mapping') else None
+                if fname.lower().endswith('.zip'):
+                    data=self.rfile.read(ln) if ln else b''
+                    result=import_file_bytes(db(),fname,data,enrich_only=(self.headers.get('X-Import-Mode','')=='enrich'),mapping=mapping)
+                else:
+                    staged=_receive_upload_to_disk(self,fname,ln)
+                    result=import_file_path(db(),fname,staged,enrich_only=(self.headers.get('X-Import-Mode','')=='enrich'),mapping=mapping)
+                return self._send(200,{'ok':True,**result})
             except Exception as e:
-                # v12.9.144: этот путь раньше возвращал сырой 'database or disk is full'
-                if isinstance(e, DiskFullError) or 'disk is full' in str(e) or 'database or disk' in str(e):
-                    return self._send_disk_full()
-                return self._send(500, {'ok': False, 'error': str(e)[:300]})
+                if isinstance(e,DiskFullError) or 'disk is full' in str(e) or 'database or disk' in str(e):return self._send_disk_full()
+                return self._send(500,{'ok':False,'error':str(e)[:300]})
+            finally:
+                if staged:
+                    try:os.unlink(staged)
+                    except OSError:pass
         if self.path == '/parse/file':
             from urllib.parse import unquote
             fname = unquote(self.headers.get('X-Filename', 'file.csv'))
-            try: ln = int(self.headers.get('Content-Length', 0) or 0)
+            try: ln = _request_content_length(self.headers)
             except (ValueError,TypeError):return self._send(400, {'ok':False,'error':'Неверный Content-Length'})
             if ln<0:return self._send(400, {'ok':False,'error':'Неверный Content-Length'})
             if ln > 200 * 1024 * 1024:  # A5: потолок файла загрузки
                 return self._send(413, {'ok': False, 'error': 'файл больше 200 МБ'})
-            data = self.rfile.read(ln) if ln else b''
+            staged=None
             try:
-                return self._send(200, {'ok': True, **parse_file_bytes(db(), fname, data, catalog_import=self.headers.get('X-Catalog-Import')=='1')})
+                if fname.lower().endswith('.zip'):
+                    data=self.rfile.read(ln) if ln else b''
+                    result=parse_file_bytes(db(),fname,data,catalog_import=self.headers.get('X-Catalog-Import')=='1')
+                else:
+                    staged=_receive_upload_to_disk(self,fname,ln)
+                    result=parse_file_bytes(db(),fname,staged,catalog_import=self.headers.get('X-Catalog-Import')=='1')
+                return self._send(200,{'ok':True,**result})
             except Exception as e:
-                if isinstance(e, DiskFullError) or 'disk is full' in str(e) or 'database or disk' in str(e):
-                    return self._send_disk_full()
-                return self._send(500, {'ok': False, 'error': str(e)[:300]})
+                if isinstance(e,DiskFullError) or 'disk is full' in str(e) or 'database or disk' in str(e):return self._send_disk_full()
+                return self._send(500,{'ok':False,'error':str(e)[:300]})
+            finally:
+                if staged:
+                    try:os.unlink(staged)
+                    except OSError:pass
         try:
             body = self._body()
         except ValueError as e:
-            return self._send(413, {'ok': False, 'error': str(e)})
+            return self._send(getattr(e,'status',413), {'ok': False, 'error': str(e)})
         conn = db()
         try:
             if self.path == '/calc/batch':
@@ -6768,11 +7851,26 @@ class Handler(BaseHTTPRequestHandler):
                 results = [calc_row(r, st) for r in (body.get('rows') or [])[:5000]]
                 return self._send(200, {'ok': True, 'results': results})
             if self.path == '/catalog/sync':
-                return self._send(200, {'ok':True, **sync_catalog_snapshot(conn,body)})
+                def _sync_with_marker(c):
+                    result=sync_catalog_snapshot(c,body)
+                    if body.get('action')=='commit' and isinstance(body.get('app_revision'),str) and body.get('app_revision'):
+                        c.execute('CREATE TABLE IF NOT EXISTS app_catalog_normalized(id INTEGER PRIMARY KEY CHECK(id=1),revision TEXT NOT NULL)')
+                        with c:c.execute('INSERT OR REPLACE INTO app_catalog_normalized VALUES(1,?)',(body['app_revision'],))
+                    return result
+                result=_bulk_write(_sync_with_marker)(conn)
+                return self._send(200, {'ok':True, **result})
             if self.path == '/import/rows':
                 n = import_rows(conn, body.get('rows') or [], body.get('source', 'app'),
                                 rebuild_fts=body.get('final') is not False)
                 return self._send(200, {'ok': True, 'imported': n})
+            if self.path == '/app/catalog/query':
+                return self._send(200,{'ok':True,**app_catalog_query(conn,body)})
+            if self.path == '/app/catalog/delete-marked':
+                return self._send(200,{'ok':True,**_bulk_write(app_catalog_delete_marked)(conn,body)})
+            if self.path == '/app/catalog/import-parsed':
+                return self._send(200,{'ok':True,**_bulk_write(app_catalog_import_parsed)(conn,body)})
+            if self.path == '/app/catalog/export-stage':
+                return self._send(200,{'ok':True,**_bulk_write(app_export_stage)(conn,body)})
             if self.path == '/app/catalog':
                 return self._send(200,{'ok':True,**app_catalog_state(conn,body.get('action'),body)})
             if self.path == '/catalog/enrich':
@@ -6800,9 +7898,9 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == '/catalog/apply-policies':
                 return self._send(200, {'ok':True, **apply_product_policies(conn,body.get('rows') or [],body.get('rules') or [])})
             if self.path == '/catalog/ozon-reference':
-                return self._send(200,{'ok':True,**ozon_reference_upload(conn,body)})
+                return self._send(200,{'ok':True,**_bulk_write(ozon_reference_upload)(conn,body)})
             if self.path == '/catalog/enrich-ozon-preferred':
-                return self._send(200, {'ok':True, **enrich_ozon_preferred(conn,body.get('rows') or [],body.get('reference'),body.get('enabled') is not False,body.get('force') is True,body.get('force_name') is True,reference_id=body.get('reference_id'))})
+                return self._send(200, {'ok':True, **_bulk_write(enrich_ozon_preferred)(conn,body.get('rows') or [],body.get('reference'),body.get('enabled') is not False,body.get('force') is True,body.get('force_name') is True,reference_id=body.get('reference_id'))})
             if self.path == '/catalog/classify-ozon':
                 return self._send(200, {'ok':True, **classify_ozon_rows(conn,body.get('rows') or [],body.get('reference'),body.get('operation','classify'),body.get('force') is True)})
             if self.path == '/catalog/enrich-rules':
@@ -6819,13 +7917,26 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {'ok': True, **enrich_hvc(conn, body.get('reference'),
                     body.get('mode') or 'auto', body.get('cat_mode') or 'artbrand', body.get('columns'), body.get('policy'))})
             if self.path == '/catalog/enrich-full':
-                return self._send(200, {'ok': True, **enrich_full(conn, body.get('cat_mode') or 'artbrand', body.get('enrich_mode') or 'auto', body.get('enrich_cols'), body.get('dimension_policy'), body.get('oe_registry'))})
+                result=_bulk_write(enrich_full)(conn, body.get('cat_mode') or 'artbrand', body.get('enrich_mode') or 'auto', body.get('enrich_cols'), body.get('dimension_policy'), body.get('oe_registry'),body.get('target_source'),body.get('oe_depth',1),body.get('hvc_reference_id'))
+                if body.get('app_revision'):
+                    result['canonical']=_bulk_write(_app_catalog_publish_enrichment)(conn,str(body['app_revision']))
+                return self._send(200, {'ok': True, **result})
             if self.path == '/catalog/whatif':
                 return self._send(200, {'ok': True, **whatif_catalog(conn, body.get('settings') or {},
                     body.get('scenario_settings') or {}, body.get('overrides'), body.get('scenario_inputs'))})
             if self.path == '/catalog/recalc':
-                return self._send(200, {'ok': True, **recalc_catalog(conn, body.get('settings') or {}, force=bool(body.get('force')))})
+                try:
+                    def _recalc_checked(c):
+                        _assert_app_catalog_revision(c,body.get('app_revision'))
+                        return recalc_catalog(c,body.get('settings') or {},force=bool(body.get('force')))
+                    result=_bulk_write(_recalc_checked)(conn)
+                except ValueError as exc:
+                    if 'между синхронизацией' in str(exc):return self._send(409,{'ok':False,'error':str(exc)})
+                    raise
+                return self._send(200, {'ok': True, **result})
             if self.path == '/catalog/results/by-keys':
+                try:_assert_app_catalog_revision(conn,body.get('app_revision'))
+                except ValueError as exc:return self._send(409,{'ok':False,'error':str(exc)})
                 keys=body.get('keys')
                 if not isinstance(keys,list) or len(keys)>5000 or any(not isinstance(k,(list,tuple)) or len(k)!=2 or not all(isinstance(v,str) for v in k) for k in keys):
                     return self._send(400,{'ok':False,'error':'Неверный список ключей результатов (максимум 5000)'})
@@ -6845,22 +7956,30 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == '/snapshots':
                 return self._send(200, {'ok': True, **make_snapshot(conn, body.get('note', ''))})
             if self.path == '/ozon/pairs/import':
-                return self._send(200, import_ozon_pairs(conn, body.get('pairs') or [], replace=body.get('replace') is True))
+                return self._send(200, import_ozon_pairs(conn, body.get('pairs') or [], replace=body.get('replace') is True, snapshot=body.get('snapshot'), scope=body.get('scope','auto')))
             if self.path == '/export/ozon.csv':
+                try:_assert_app_catalog_revision(conn,body.get('app_revision'))
+                except ValueError as exc:return self._send(409,{'ok':False,'error':str(exc)})
                 keys = None
                 if body.get('articles') is not None:
                     keys = {(str(a.get('article', '')), str(a.get('brand', ''))) for a in body['articles']}
+                rate_acceptance=_ozon_rate_acceptance_map(body.get('rate_acceptance'),body.get('rate_context'))
                 with export_ozon_csv_file(conn,
                     discount_pct=num(body.get('discount_pct')),vat=body.get('vat') or 'Не облагается',keys=keys,
-                    chz_codes=body.get('chz_codes')) as output:
+                    chz_codes=body.get('chz_codes'),vehicle_type=body.get('vehicle_type') or 'Легковые автомобили',
+                    fast_reviews=body.get('fast_reviews') is True,installment=body.get('installment') or '',price_mode=body.get('price_mode') or 'current',rate_acceptance=rate_acceptance,default_brand=body.get('default_brand') or '') as output:
                     return self._send_file(output,'text/csv; charset=utf-8','UC_ozon_engine.csv')
             if self.path == '/export/ozon.xlsx':
+                try:_assert_app_catalog_revision(conn,body.get('app_revision'))
+                except ValueError as exc:return self._send(409,{'ok':False,'error':str(exc)})
+                rate_acceptance=_ozon_rate_acceptance_map(body.get('rate_acceptance'),body.get('rate_context'))
                 keys=None
                 if body.get('articles') is not None:
                     keys={(str(a.get('article','')),str(a.get('brand',''))) for a in body['articles']}
                 with export_ozon_xlsx_file(conn,
                     discount_pct=num(body.get('discount_pct')),vat=body.get('vat') or 'Не облагается',keys=keys,
-                    chz_codes=body.get('chz_codes')) as output:
+                    chz_codes=body.get('chz_codes'),vehicle_type=body.get('vehicle_type') or 'Легковые автомобили',
+                    fast_reviews=body.get('fast_reviews') is True,installment=body.get('installment') or '',price_mode=body.get('price_mode') or 'current',rate_acceptance=rate_acceptance,default_brand=body.get('default_brand') or '') as output:
                     return self._send_file(output,'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','UC_ozon_engine.xlsx')
             if self.path in ('/export/data-only.csv','/export/data-only.xlsx'):
                 fmt='xlsx' if self.path.endswith('.xlsx') else 'csv'
@@ -6870,20 +7989,40 @@ class Handler(BaseHTTPRequestHandler):
                     # приходит ответом.
                     return self._send_file(output,'text/csv; charset=utf-8' if fmt=='csv' else 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','UC_data_only.'+fmt,getattr(output,'export_warnings',None))
             if self.path.startswith('/export/catalog'):
+                try:_assert_app_catalog_revision(conn,body.get('app_revision'))
+                except ValueError as exc:return self._send(409,{'ok':False,'error':str(exc)})
                 # Filter before generating row-relative formulas; filtering a
                 # prepared snapshot afterwards would leave references shifted.
                 if body.get('formula_options') is not None and body.get('articles') is not None:
                     wanted={(str(a.get('article','')),str(a.get('brand',''))) for a in body['articles']}
                     body['export_cells']=[c for c in body.get('export_cells',[]) if (str(c.get('article','')),str(c.get('brand',''))) in wanted]
                 export_warnings=None
+                if body.get('export_stage'):
+                    staged=_bulk_write(app_export_stage)(conn,{'action':'finalize','token':body['export_stage']})
+                    record=conn.execute('SELECT token FROM app_export_stage WHERE token=?',(body['export_stage'],)).fetchone()
+                    if not record:raise ValueError('Сессия поточного экспорта истекла')
+                    export_warnings={'skipped_formulas':staged.get('skipped_formulas',[])}
                 if body.get('export_cells') is not None:
                     export_warnings=store_export_cells(conn,body['export_cells'],body.get('columns'),body.get('column_meta'),body.get('formula_options'),body.get('sheets'))
-                else:
+                elif not body.get('export_stage'):
                     conn.execute('DROP TABLE IF EXISTS temp.export_cells')
                 keys = None
                 if body.get('articles') is not None:
                     keys = [(str(a.get('article', '')), str(a.get('brand', ''))) for a in body['articles']]
                 if '.xlsx' in self.path:
+                    cut_notes={}
+                    if body.get('sheets') is None:
+                        with export_catalog_xlsx_file(conn,keys=keys,columns=body.get('columns'),cell_notes=cut_notes,column_meta=body.get('column_meta'),protect=body.get('protect') is True) as payload:
+                            if cut_notes:
+                                export_warnings=dict(export_warnings or {});export_warnings['truncated_cells']=[cut_notes[k] for k in sorted(cut_notes)]
+                            if body.get('export_stage'):
+                                with conn:conn.execute('DELETE FROM app_export_stage_rows WHERE token=?',(body['export_stage'],));conn.execute('DELETE FROM app_export_stage_warnings WHERE token=?',(body['export_stage'],));conn.execute('DELETE FROM app_export_stage WHERE token=?',(body['export_stage'],))
+                            return self._send_file(payload,'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','UC_catalog_engine.xlsx',export_warnings)
+                    plain_stream=(body.get('formula_options') is None and not body.get('export_stage') and not body.get('export_cells') and not conn.execute("SELECT 1 FROM sqlite_temp_master WHERE name='export_cells'").fetchone())
+                    stream_sheets=body.get('sheets')
+                    if plain_stream and isinstance(stream_sheets,list) and body.get('columns') is not None and all(isinstance(s,dict) for s in stream_sheets) and not any(s.get('name')==ECON_SHEET for s in stream_sheets):
+                        with export_catalog_xlsx_sheets_file(conn,keys,body['columns'],body['sheets'],cell_notes={},column_meta=body.get('column_meta'),protect=body.get('protect') is True) as payload:
+                            return self._send_file(payload,'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','UC_catalog_engine.xlsx')
                     # v12.9.203: сокращённые до лимита Excel ячейки сообщаются
                     # тем же ответом, что и пропущенные формулы, — клиент сам
                     # покажет предупреждение и предложит CSV.
@@ -6892,10 +8031,17 @@ class Handler(BaseHTTPRequestHandler):
                     if cut_notes:
                         export_warnings=dict(export_warnings or {})
                         export_warnings['truncated_cells']=[cut_notes[k] for k in sorted(cut_notes)]
+                    if body.get('export_stage'):
+                        with conn:conn.execute('DELETE FROM app_export_stage_rows WHERE token=?',(body['export_stage'],));conn.execute('DELETE FROM app_export_stage_warnings WHERE token=?',(body['export_stage'],));conn.execute('DELETE FROM app_export_stage WHERE token=?',(body['export_stage'],))
                     return self._send_bytes(200, payload,
                         'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'UC_catalog_engine.xlsx',export_warnings)
-                return self._send_bytes(200, export_catalog_csv_bytes(conn, body.get('enc') or 'utf-8', keys=keys, columns=body.get('columns'), delimiter=body.get('delimiter',';')),
-                    'text/csv; charset=utf-8', 'UC_catalog_engine.csv')
+                import tempfile as _tempfile
+                with _tempfile.TemporaryFile(mode='w+b') as payload:
+                    export_catalog_csv_to_file(conn,payload,body.get('enc') or 'utf-8',keys=keys,columns=body.get('columns'),delimiter=body.get('delimiter',';'))
+                    if body.get('export_stage'):
+                        with conn:conn.execute('DELETE FROM app_export_stage_rows WHERE token=?',(body['export_stage'],));conn.execute('DELETE FROM app_export_stage_warnings WHERE token=?',(body['export_stage'],));conn.execute('DELETE FROM app_export_stage WHERE token=?',(body['export_stage'],))
+                    charset='utf-8' if (body.get('enc') or 'utf-8')=='utf-8' else 'windows-1251'
+                    return self._send_file(payload,'text/csv; charset='+charset,'UC_catalog_engine.csv',export_warnings)
             if self.path == '/outbox':
                 n = enqueue(conn, body.get('kind', ''), body.get('marketplace', ''), body.get('items') or [])
                 return self._send(200, {'ok': True, 'queued': n})
@@ -6975,9 +8121,595 @@ def watch_loop():
         time.sleep(300)
 
 
+def _patch_normalized_products(conn,rows,rebuild_fts=True):
+    """Apply a bounded page of canonical SKU inputs to normalized SQL rows without replacing the catalog."""
+    if not rows:return 0
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='products'").fetchone():return 0
+    import_rows(conn,rows,'app-catalog-page',rebuild_fts=False,commit=False,history=False)
+    columns={r[1] for r in conn.execute('PRAGMA table_info(products)')}
+    numeric={'price','cost','stock','sales','weight','length','width','height','volume','multiplicity','net_weight','old_price','eff_price','ozon_commission','ozon_logistics','ozon_realfbs_delivery','ozon_failed_cost','min_stock','no_buy_pct','fixed_cost','wb_commission','wb_failed_cost','mm_commission','mm_logistics','mm_failed_cost','avito_commission','avito_failed_cost','ym_processing_per_unit','ym_failed_cost','ym_placement_pct','ym_transfer_pct','ym_agency_fee','ym_boost_pct','ym_cofin_pct','ym_return_pct','ym_found','visible','excluded'}
+    text_fields={'name','oe_numbers','analog_list','category','tnved','applicability','barcode','image_url','extra_photos','ozon_sku','ozon_type','ozon_category','model','hazard_class','color','material','country','warranty','diameter','package_contents','rich_content','description','mark_required','group_articles','cross_numbers','original_article','category_type','category_src','ozon_description_category_id','ozon_type_id','mark_status','mark_code','dimensions_str','currency'}
+    updates=[]
+    for row in rows:
+        art=str(row.get('article') or '').strip();brand=str(row.get('brand') or '').strip()
+        if not art:raise ValueError('Пустой артикул страницы каталога')
+        values={}
+        for key in numeric:
+            if key in columns and key in row:values[key]=num(row[key])
+        for key in text_fields:
+            if key in columns and key in row:values[key]=str(row[key] or '')
+        if values:
+            sets=','.join(f'{key}=?' for key in values)
+            conn.execute(f'UPDATE products SET {sets} WHERE article=? AND brand=?',(*values.values(),art,brand))
+    if rebuild_fts:conn.execute("INSERT INTO products_fts(products_fts) VALUES('rebuild')")
+    return len(rows)
+
+
+def app_catalog_query(conn,body):
+    """Server-side bounded-memory query over canonical JSON chunks; returns one page plus stable row numbers."""
+    _app_catalog_state(conn,'read',{'part':0})
+    head=conn.execute('SELECT revision,total FROM app_catalog_head WHERE id=1').fetchone()
+    if not head:return {'exists':False,'revision':'','total':0,'rows':[],'rownums':[],'special_values':[]}
+    revision=body.get('revision',head['revision'])
+    if revision!=head['revision']:raise ValueError('Каталог SQLite изменился во время поиска; обновите страницу')
+    offset=body.get('offset',0);limit=min(1000,body.get('limit',1000))
+    if type(offset)is not int or offset<0 or type(limit)is not int or limit<1:raise ValueError('Неверный диапазон поиска каталога')
+    q=str(body.get('q') or '').strip().casefold();cat=str(body.get('cat') or '');brand=str(body.get('brand') or '')
+    mp=str(body.get('mp') or '');tariff=str(body.get('tariff') or '');status=str(body.get('status') or '')
+    show_excluded=body.get('showExcluded') is True
+    conn.execute('PRAGMA temp_store=FILE')
+    conn.execute('DROP TABLE IF EXISTS temp.uc_app_query')
+    conn.execute('CREATE TEMP TABLE uc_app_query(rownum INTEGER PRIMARY KEY,sort_text TEXT,sort_num REAL)')
+    sort_key=str(body.get('sort') or '')
+    if sort_key and not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]{0,80}',sort_key):raise ValueError('Неверная колонка сортировки')
+    numeric=body.get('numeric') is True
+    direction='DESC' if body.get('dir')==-1 else 'ASC'
+    pending=[]
+    for part in range((head['total']+999)//1000):
+        raw=conn.execute('SELECT data FROM app_catalog_chunks WHERE revision=? AND part=?',(revision,part)).fetchone()
+        if not raw:raise ValueError('Неполный каталог SQLite')
+        chunk=json.loads(raw['data']);rows=chunk.get('rows',[])
+        values=decode_special(rows,chunk.get('special_values',[])) if chunk.get('special_values') else rows
+        for index,row in enumerate(values):
+            if cat and str(row.get('category') or '')!=cat:continue
+            if brand and str(row.get('brand') or '')!=brand:continue
+            if row.get('excluded') and not show_excluded:continue
+            if mp and str(row.get('bestMp') or '')!=mp:continue
+            if tariff=='none' and not row.get('tariffMissing'):continue
+            if tariff=='ok' and row.get('tariffMissing'):continue
+            if status:
+                p=row;w=num(p.get('weight'));length=num(p.get('length'));width=num(p.get('width'));height=num(p.get('height'))
+                known={'Аномальные габариты','Заблокировано системой','Исключён','На удаление','Ошибка маркировки','Скрыт (мало остатка)','Скрыт (витрина)','Дефицит','Готов к отгрузке','Норма'}
+                if status in known:
+                    if p.get('dimensionAnomalyBlocked'):actual='Аномальные габариты'
+                    elif p.get('systemBlocked') or not(w>0 and length>0 and width>0 and height>0):actual='Заблокировано системой'
+                    elif p.get('excluded'):actual='Исключён'
+                    elif p.get('deletePending'):actual='На удаление'
+                    elif not p.get('markCompliant') and p.get('markRequired'):actual='Ошибка маркировки'
+                    elif p.get('visible') is False:actual='Скрыт (мало остатка)' if p.get('visibleReason') in ('virtual_stock_low','min_stock_threshold') else 'Скрыт (витрина)'
+                    elif num(p.get('deficit'))<0:actual='Дефицит'
+                    elif p.get('shipReady'):actual='Готов к отгрузке'
+                    else:actual='Норма'
+                    if actual!=status:continue
+                elif status=='Без остатка' and num(p.get('stock'))>0:continue
+                elif status=='нет цены' and num(p.get('price'))>0:continue
+                elif status=='нет себестоимости' and num(p.get('cost'))>0:continue
+                elif status=='нет веса/габаритов' and not (w<=0 and not(length>0 and width>0 and height>0)):continue
+                elif status=='нет OE' and (str(p.get('oe_numbers') or '').strip() or str(p.get('oe_list') or '').strip()):continue
+                elif status=='нет продаж' and num(p.get('sales'))>0:continue
+            if q:
+                text=' '.join(str(row.get(k) or '') for k in ('article','article_norm','originalArticle','brand','name','oe_numbers','oe_norm','oe_list','group_articles')).casefold()
+                if q not in text:continue
+            value=row.get(sort_key) if sort_key else None
+            sort_num=num(value) if numeric else None
+            sort_text=str(value or '').casefold() if sort_key and not numeric else ''
+            pending.append((part*1000+index,sort_text,sort_num))
+            if len(pending)>=5000:conn.executemany('INSERT INTO temp.uc_app_query VALUES(?,?,?)',pending);pending.clear()
+    if pending:conn.executemany('INSERT INTO temp.uc_app_query VALUES(?,?,?)',pending)
+    total=conn.execute('SELECT COUNT(*) FROM temp.uc_app_query').fetchone()[0]
+    order='sort_num' if numeric else 'sort_text'
+    order_sql=f'{order} {direction},rownum ASC' if sort_key else 'rownum ASC'
+    selected=[r[0] for r in conn.execute(f'SELECT rownum FROM temp.uc_app_query ORDER BY {order_sql} LIMIT ? OFFSET ?',(limit,offset))]
+    output=[None]*len(selected);special=[];by_part={}
+    for out_index,rownum in enumerate(selected):by_part.setdefault(rownum//1000,[]).append((out_index,rownum%1000))
+    for part,positions in by_part.items():
+        raw=conn.execute('SELECT data FROM app_catalog_chunks WHERE revision=? AND part=?',(revision,part)).fetchone()
+        if not raw:raise ValueError('Неполная страница каталога SQLite')
+        chunk=json.loads(raw['data']);source_special=chunk.get('special_values',[])
+        for out_index,within in positions:
+            if within>=len(chunk.get('rows',[])):raise ValueError('Строка результата вне чанка каталога')
+            output[out_index]=chunk['rows'][within]
+            special.extend({**e,'path':[out_index,*e['path'][1:]]} for e in source_special if e.get('path') and e['path'][0]==within)
+    has_eco=bool(conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='eco_results'").fetchone())
+    has_products=bool(conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='products'").fetchone())
+    for row in output:
+        article=str(row.get('article') or '');brand=str(row.get('brand') or '')
+        result=conn.execute('SELECT profit,margin,roi,break_even,target,fields_json FROM eco_results WHERE article=? AND brand=?',(article,brand)).fetchone() if has_eco else None
+        if result:
+            fields=json.loads(result['fields_json'] or '{}') if result['fields_json'] else {}
+            row.update(fields);row['netProfit']=num(result['profit']);row['margin']=num(result['margin']);row['roi']=num(result['roi'])
+            row['breakEvenPrice']=num(result['break_even']);row['tgtPrice']=num(result['target']);row['pyEngineCalc']='12.9.210'
+        enriched=conn.execute('SELECT name,category,tnved,applicability,warranty,country,weight,length,width,height,oe_numbers,analog_list,group_articles,barcode,image_url,multiplicity,dimension_review FROM products WHERE article=? AND brand=?',(article,brand)).fetchone() if has_products else None
+        if enriched:
+            for key in ('name','category','tnved','applicability','warranty','country','oe_numbers','analog_list','group_articles','barcode','image_url'):
+                current=str(row.get(key) or '').strip();candidate=str(enriched[key] or '').strip()
+                placeholder=key=='category' and current.casefold() in ('без категории','разное','прочее','не определено')
+                graph_field=key in ('oe_numbers','analog_list','group_articles')
+                if candidate and (graph_field or not current or placeholder):row[key]=enriched[key]
+            try:
+                review=json.loads(enriched['dimension_review'] or '{}')
+                if review:row['_dimensionOeReview']=review
+            except (TypeError,ValueError):pass
+            for key in ('weight','length','width','height','multiplicity'):
+                if not num(row.get(key))>0 and num(enriched[key])>0:row[key]=num(enriched[key])
+    return {'exists':True,'revision':revision,'total':total,'offset':offset,'rows':output,'rownums':selected,'special_values':special}
+
+
+def app_catalog_delete_marked(conn,body):
+    """Delete every deletePending row server-side, rebuilding a revision one bounded chunk at a time."""
+    _app_catalog_state(conn,'read',{'part':0})
+    head=conn.execute('SELECT revision,metadata,total FROM app_catalog_head WHERE id=1').fetchone()
+    if not head:raise ValueError('Каталог SQLite отсутствует')
+    if body.get('revision')!=head['revision']:raise ValueError('Каталог изменился; обновите страницу перед удалением')
+    marked=0
+    for part in range((head['total']+999)//1000):
+        raw=conn.execute('SELECT data FROM app_catalog_chunks WHERE revision=? AND part=?',(head['revision'],part)).fetchone()
+        if not raw:raise ValueError('Неполный каталог SQLite')
+        chunk=json.loads(raw[0]);rows=decode_special(chunk['rows'],chunk.get('special_values',[])) if chunk.get('special_values') else chunk['rows']
+        marked+=sum(bool(r.get('deletePending')) for r in rows)
+    if body.get('confirm') is not True:return {'marked':marked,'revision':head['revision'],'total':head['total']}
+    if marked!=body.get('expected'):raise ValueError('Количество помеченных строк изменилось; повторите подтверждение')
+    import secrets
+    token=secrets.token_hex(24);new_total=0;part_out=0;buffer=[]
+    has_products=bool(conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='products'").fetchone())
+    conn.execute('PRAGMA temp_store=FILE')
+    try:
+        with conn:
+            conn.execute('INSERT INTO app_catalog_upload VALUES(?,?,?,?,?)',(token,head['revision'],head['total'],head['metadata'],time.time()))
+            for part in range((head['total']+999)//1000):
+                raw=conn.execute('SELECT data FROM app_catalog_chunks WHERE revision=? AND part=?',(head['revision'],part)).fetchone()
+                chunk=json.loads(raw[0]);rows=decode_special(chunk['rows'],chunk.get('special_values',[])) if chunk.get('special_values') else chunk['rows']
+                for row in rows:
+                    if row.get('deletePending'):
+                        if has_products:
+                            conn.execute('DELETE FROM products WHERE article=? AND brand=?',(str(row.get('article') or ''),str(row.get('brand') or '')))
+                        continue
+                    buffer.append(row)
+                    if len(buffer)==1000:
+                        encoded,special=encode_special(buffer);data=json.dumps({'rows':encoded,'special_values':special},ensure_ascii=False,allow_nan=False)
+                        conn.execute('INSERT INTO app_catalog_chunks VALUES(?,?,?)',(token,part_out,data));conn.execute('INSERT INTO app_catalog_chunk_sizes VALUES(?,?,?)',(token,part_out,len(buffer)))
+                        new_total+=len(buffer);part_out+=1;buffer=[]
+            if buffer:
+                encoded,special=encode_special(buffer);data=json.dumps({'rows':encoded,'special_values':special},ensure_ascii=False,allow_nan=False)
+                conn.execute('INSERT INTO app_catalog_chunks VALUES(?,?,?)',(token,part_out,data));conn.execute('INSERT INTO app_catalog_chunk_sizes VALUES(?,?,?)',(token,part_out,len(buffer)));new_total+=len(buffer)
+            conn.execute('UPDATE app_catalog_head SET revision=?,total=? WHERE id=1',(token,new_total))
+            conn.execute('UPDATE app_catalog_normalized SET revision=? WHERE id=1 AND revision=?',(token,head['revision']))
+            conn.execute('DELETE FROM app_catalog_upload WHERE token=?',(token,))
+            conn.execute('DELETE FROM app_catalog_chunks WHERE revision NOT IN (SELECT revision FROM app_catalog_head) AND revision NOT IN (SELECT token FROM app_catalog_upload)')
+            conn.execute('DELETE FROM app_catalog_chunk_sizes WHERE revision NOT IN (SELECT revision FROM app_catalog_head) AND revision NOT IN (SELECT token FROM app_catalog_upload)')
+    except Exception:
+        with conn:conn.execute('DELETE FROM app_catalog_chunks WHERE revision=?',(token,));conn.execute('DELETE FROM app_catalog_chunk_sizes WHERE revision=?',(token,));conn.execute('DELETE FROM app_catalog_upload WHERE token=?',(token,))
+        raise
+    return {'deleted':marked,'total':new_total,'revision':token}
+
+
+def app_catalog_import_parsed(conn,body):
+    """Stream parsed SQL imports into a revision using bounded lookup, patch and append tables."""
+    import datetime
+    _app_catalog_state(conn,'read',{'part':0})
+    head=conn.execute('SELECT revision,total,metadata FROM app_catalog_head WHERE id=1').fetchone()
+    current=head['revision'] if head else '';current_total=head['total'] if head else 0
+    if body.get('revision')!=current:raise ValueError('Каталог изменился; повторите импорт')
+    enrich_only=body.get('enrich_only') is True
+    if body.get('enrich_only') not in (True,False):raise ValueError('Неверный режим SQL-импорта')
+    mode=body.get('mode','upsert');keep_visibility=body.get('keep_visibility') is True
+    if mode not in ('upsert','replace','newonly'):raise ValueError('Неизвестный режим импорта')
+    session=conn.execute('SELECT filename,headers,total FROM parse_sessions WHERE id=?',(str(body.get('parse_id') or ''),)).fetchone()
+    if not session:raise ValueError('Источник разбора не найден или устарел')
+    headers=json.loads(session['headers']);mapping=body.get('mapping')
+    if not isinstance(mapping,list):raise ValueError('Неверная карта импорта')
+    allowed={'article','originalArticle','brand','name','oe_numbers','analog_list','group_articles','category','category_type','category_src','ozon_category','ozon_type','ozon_description_category_id','ozon_type_id','tnved','applicability','warranty','country','price','cost','ozon_commission','ozon_limit_price','ozon_logistics','ozon_realfbs_delivery','ozon_failed_cost','weight','net_weight','length','width','height','volume','stock','minStock','sales','noBuyPct','fixed','visible','visibleReason','markRequired','markStatus','markCode','barcode','multiplicity','image_url','dimensions_str','currency'}
+    mapped=[];seen=set()
+    for item in mapping:
+        if not isinstance(item,dict) or item.get('enabled') is False:continue
+        field=item.get('field');src=item.get('src')
+        if not isinstance(src,str) or src not in headers:continue
+        if field in ('oe_list','oe'):
+            target='oe_numbers'
+        elif field in allowed:
+            target=field
+        elif field in (None,'') and isinstance(item.get('target'),str) and item['target'].strip():
+            target='custom:'+item['target'].strip()
+        else:raise ValueError('Потоковый SQL-импорт пока не поддерживает поле '+str(field))
+        if target in seen:raise ValueError('Повторное назначение поля: '+target)
+        seen.add(target);mapped.append((target,src,item))
+    allow_oe=body.get('allow_oe') is True
+    if not any(k=='article' for k,_,_ in mapped) and not (allow_oe and any(k=='oe_numbers' for k,_,_ in mapped) and current_total):raise ValueError('Для потокового импорта требуется артикул или OE при непустом каталоге')
+    conn.execute('PRAGMA temp_store=FILE')
+    for table in ('uc_import_keys','uc_import_oe_keys','uc_import_patches','uc_import_additions','uc_import_filekeys','uc_import_dim_evidence','uc_import_oe_evidence'):
+        conn.execute('DROP TABLE IF EXISTS temp.'+table)
+    conn.execute('CREATE TEMP TABLE uc_import_keys(art TEXT,brand TEXT,rownum INTEGER,PRIMARY KEY(art,brand,rownum))')
+    conn.execute('CREATE TEMP TABLE uc_import_oe_keys(oe TEXT,rownum INTEGER,PRIMARY KEY(oe,rownum))')
+    conn.execute('CREATE INDEX temp.ix_uc_import_art ON uc_import_keys(art)')
+    conn.execute('CREATE TEMP TABLE uc_import_patches(rownum INTEGER PRIMARY KEY,data TEXT NOT NULL)')
+    conn.execute('CREATE TEMP TABLE uc_import_additions(seq INTEGER PRIMARY KEY AUTOINCREMENT,data TEXT NOT NULL)')
+    conn.execute('CREATE TEMP TABLE uc_import_filekeys(art TEXT,brand TEXT,count INTEGER NOT NULL DEFAULT 1,signature TEXT NOT NULL,conflict INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(art,brand))')
+    conn.execute("CREATE TEMP TABLE uc_import_dim_evidence(rownum INTEGER PRIMARY KEY,full TEXT,partials TEXT NOT NULL DEFAULT '[]',conflict INTEGER NOT NULL DEFAULT 0,rowidx INTEGER NOT NULL)")
+    conn.execute('CREATE TEMP TABLE uc_import_oe_evidence(rownum INTEGER PRIMARY KEY,entries TEXT NOT NULL)')
+    for part in range((current_total+999)//1000):
+        raw=conn.execute('SELECT data FROM app_catalog_chunks WHERE revision=? AND part=?',(current,part)).fetchone()
+        if not raw:raise ValueError('Неполный SQL-каталог')
+        chunk=json.loads(raw[0]);rows=decode_special(chunk['rows'],chunk.get('special_values',[])) if chunk.get('special_values') else chunk['rows']
+        conn.executemany('INSERT INTO temp.uc_import_keys VALUES(?,?,?)',((_norm_key_part(r.get('article')), _norm_key_part(r.get('brand')),part*1000+i) for i,r in enumerate(rows) if _norm_key_part(r.get('article'))))
+        if allow_oe:
+            conn.executemany('INSERT OR IGNORE INTO temp.uc_import_oe_keys VALUES(?,?)',((oe,part*1000+i) for i,r in enumerate(rows) for oe in _oe_codes(r.get('oe_numbers'))))
+    from collections import OrderedDict
+    updates=OrderedDict();skipped=0
+    from dimension_quarantine import DimensionQuarantine,FLAGS
+    dimension_model=DimensionQuarantine(body.get('dimension_limits') or [],body.get('oe_mode') or 'auto')
+    donor_fields={'name','category','tnved','applicability','warranty','country','weight','length','width','height','oe_numbers','barcode','image_url','multiplicity'}
+    donor_batch=[];donor_source=str(body.get('filename') or session['filename'])
+    def queue_donor(item,article,brand):
+        if not current_total or not article:return
+        donor={'article':str(article),'brand':str(brand or '')}
+        for field,src,entry in mapped:
+            if field not in donor_fields:continue
+            value=item.get(src)
+            if value is None or str(value).strip()=='':continue
+            try:
+                if field in ('weight','length','width','height','volume'):value=_sql_import_number(value,field)
+                elif field=='multiplicity':value=float(str(value).replace(',','.'))
+            except (ValueError,TypeError):continue
+            donor[field]=value
+        if any(k not in ('article','brand') for k in donor):
+            donor_batch.append(donor)
+            if len(donor_batch)>=1000:import_donors(conn,donor_batch,donor_source);donor_batch.clear()
+    def flush_page(part,page,dirty):
+        base=part*1000
+        for i in dirty:
+            row=page[i];conn.execute('INSERT OR REPLACE INTO temp.uc_import_patches VALUES(?,?)',(base+i,json.dumps(row,ensure_ascii=False,allow_nan=False,default=str)))
+    article_src=next((src for field,src,_ in mapped if field=='article'),None)
+    brand_src=next((src for field,src,_ in mapped if field=='brand'),None)
+    oe_src=next((src for field,src,_ in mapped if field=='oe_numbers'),None)
+    # Detect all duplicate identities before applying any row: accepting the
+    # first occurrence would make the winner depend on input ordering/chunking.
+    for off in range(0,session['total'],1000):
+        batch=conn.execute('SELECT idx,data FROM parse_rows WHERE session=? AND idx>=? ORDER BY idx LIMIT 1000',(body['parse_id'],off)).fetchall()
+        for rec in batch:
+            item=json.loads(rec[1]);raw_art=str(item.get(article_src) or '').strip() if article_src else '';art=_norm_key_part(raw_art)
+            input_oes=_oe_codes(item.get(oe_src)) if allow_oe and oe_src else []
+            if not art and not input_oes:continue
+            bkey=_norm_key_part(str(item.get(brand_src) or '').strip() if brand_src else '')
+            file_art=art or ('OE:'+','.join(sorted(input_oes)))
+            signature=json.dumps([item.get(src) for field,src,_ in mapped if field not in ('article','brand')],ensure_ascii=False,sort_keys=True,default=str)
+            conn.execute('INSERT INTO temp.uc_import_filekeys(art,brand,count,signature,conflict) VALUES(?,?,1,?,0) ON CONFLICT(art,brand) DO UPDATE SET count=count+1,conflict=CASE WHEN signature<>excluded.signature THEN 1 ELSE conflict END',(file_art,bkey,signature))
+    for off in range(0,session['total'],1000):
+        batch=conn.execute('SELECT idx,data FROM parse_rows WHERE session=? AND idx>=? ORDER BY idx LIMIT 1000',(body['parse_id'],off)).fetchall()
+        if not batch:break
+        for rec in batch:
+            rec_idx=int(rec[0]);item=json.loads(rec[1]);article_src=next((src for field,src,_ in mapped if field=='article'),None)
+            raw_art=str(item.get(article_src) or '').strip() if article_src else '';art=_norm_key_part(raw_art)
+            oe_src=next((src for field,src,_ in mapped if field=='oe_numbers'),None)
+            source_oes=_oe_codes(item.get(oe_src)) if oe_src else []
+            input_oes=source_oes if allow_oe else []
+            if not art and not input_oes:skipped+=1;continue
+            brand_src=next((src for field,src,_ in mapped if field=='brand'),None);raw_brand=str(item.get(brand_src) or '').strip() if brand_src else ''
+            bkey=_norm_key_part(raw_brand);file_art=art or ('OE:'+','.join(sorted(input_oes)))
+            file_key=conn.execute('SELECT conflict FROM temp.uc_import_filekeys WHERE art=? AND brand=?',(file_art,bkey)).fetchone()
+            if not file_key or file_key[0]:skipped+=1;continue
+            matches=conn.execute('SELECT rownum FROM temp.uc_import_keys WHERE art=? AND brand=? LIMIT 2',(art,bkey)).fetchall() if art else []
+            if not matches and not raw_brand and art:
+                matches=conn.execute('SELECT rownum FROM temp.uc_import_keys WHERE art=? LIMIT 2',(art,)).fetchall()
+            matched_by_oe=False
+            if not matches and input_oes:
+                candidates=set()
+                for oe in input_oes:candidates.update(r[0] for r in conn.execute('SELECT rownum FROM temp.uc_import_oe_keys WHERE oe=?',(oe,)))
+                if len(candidates)==1:matches=[(next(iter(candidates)),)];matched_by_oe=True
+            if not matches and not enrich_only:
+                newrow={'article':raw_art,'originalArticle':raw_art,'article_norm':art,'brand':raw_brand,'name':'','price':0,'cost':0,'stock':0,'sales':0,'minStock':0,'visible':False,'category':'','oe_numbers':'','group_articles':raw_art,'custom':{}}
+                new_ozon_ids={};new_ozon_invalid=False
+                for field,src,entry in mapped:
+                    if field in ('article','brand'):continue
+                    value=entry.get('def','') if entry.get('virtual') else item.get(src)
+                    if value is None or str(value).strip()=='':continue
+                    if field.startswith('custom:'):
+                        if entry.get('type')=='num':
+                            try:value=float(re.sub(r'\s+','',str(value)).replace(',','.'))
+                            except (ValueError,TypeError):continue
+                        newrow['custom'][field[7:]]=value;continue
+                    if field in ('ozon_description_category_id','ozon_type_id'):
+                        identity=str(value).strip()
+                        if not identity.isdigit() or len(identity)>20:new_ozon_invalid=True
+                        else:new_ozon_ids[field]=identity
+                        continue
+                    if field in ('price','cost','stock','sales','ozon_commission','ozon_limit_price','ozon_logistics','ozon_realfbs_delivery','ozon_failed_cost','weight','net_weight','length','width','height','volume','minStock','noBuyPct','fixed','multiplicity'):
+                        try:value=_sql_import_number(value,field) if field in ('weight','net_weight','length','width','height','volume') else float(re.sub(r'\s+','',str(value)).replace(',','.'))
+                        except (ValueError,TypeError):continue
+                        if field not in ('stock','sales','minStock','noBuyPct','fixed') and value<=0:continue
+                    if field in ('visible','markRequired'):
+                        if isinstance(value,bool):pass
+                        else:value=str(value).strip().casefold() in ('1','true','да','yes','обязательно','требуется')
+                    newrow[field]=value
+                if not new_ozon_invalid and new_ozon_ids.get('ozon_description_category_id') and new_ozon_ids.get('ozon_type_id'):
+                    newrow.update(new_ozon_ids);newrow.update({'ozon_type_src':'import','ozon_type_basis':'import','ozon_type_conf':'unverified','ozon_sig':'','ozon_error':''})
+                if not any(field=='visible' and (item.get(src) not in (None,'')) for field,src,item in mapped):
+                    newrow['visible']=bool((num(newrow.get('stock'))>0) and (num(newrow.get('price'))>0 or num(newrow.get('cost'))>0))
+                newrow['_sources']={'Прайс-лист':{'file':str(body.get('filename') or session['filename']),'date':datetime.datetime.now().astimezone().isoformat(timespec='seconds')}}
+                conn.execute('INSERT INTO temp.uc_import_additions(data) VALUES(?)',(json.dumps(newrow,ensure_ascii=False,allow_nan=False,default=str),))
+                queue_donor(item,raw_art,raw_brand)
+                continue
+            if len(matches)!=1:skipped+=1;continue
+            if mode=='newonly':skipped+=1;continue
+            rownum=matches[0][0];part,within=divmod(rownum,1000)
+            if source_oes:
+                entries=[{'code':oe,'pieces':[oe]} for oe in source_oes]
+                old_oe=conn.execute('SELECT entries FROM temp.uc_import_oe_evidence WHERE rownum=?',(rownum,)).fetchone()
+                if old_oe:
+                    prior_entries=json.loads(old_oe[0]);known={e['code']+'|'+','.join(e['pieces']) for e in prior_entries}
+                    prior_entries.extend(e for e in entries if e['code']+'|'+','.join(e['pieces']) not in known)
+                    entries=prior_entries[-64:]
+                conn.execute('INSERT OR REPLACE INTO temp.uc_import_oe_evidence VALUES(?,?)',(rownum,json.dumps(entries,ensure_ascii=False)))
+            if part not in updates:
+                raw=conn.execute('SELECT data FROM app_catalog_chunks WHERE revision=? AND part=?',(head['revision'],part)).fetchone()
+                chunk=json.loads(raw[0]);page=decode_special(chunk['rows'],chunk.get('special_values',[])) if chunk.get('special_values') else chunk['rows'];dirty=set()
+                base=part*1000
+                for prior in conn.execute('SELECT rownum,data FROM temp.uc_import_patches WHERE rownum>=? AND rownum<?',(base,base+len(page))):
+                    within=prior['rownum']-base;page[within]=json.loads(prior['data']);dirty.add(within)
+                updates[part]=(page,dirty)
+                if len(updates)>8:
+                    oldpart,(oldpage,dirty)=updates.popitem(last=False);flush_page(oldpart,oldpage,dirty)
+            else:updates.move_to_end(part)
+            row=updates[part][0][within]
+            dim_inputs={}
+            for dim_field in ('weight','length','width','height'):
+                column=next(((src,entry) for field,src,entry in mapped if field==dim_field),None)
+                if not column:continue
+                raw_dim=item.get(column[0])
+                if raw_dim is None or str(raw_dim).strip()=='':continue
+                try:dim_inputs[dim_field]=_sql_import_number(raw_dim,dim_field)
+                except (ValueError,TypeError):dim_inputs[dim_field]=0
+            if dim_inputs and any(v>0 for v in dim_inputs.values()):
+                keys=('weight','length','width','height');incoming_tuple={k:num(dim_inputs.get(k)) for k in keys}
+                complete=all(incoming_tuple[k]>0 for k in keys)
+                prior=conn.execute('SELECT full,partials,conflict,rowidx FROM temp.uc_import_dim_evidence WHERE rownum=?',(rownum,)).fetchone()
+                old_full=json.loads(prior['full']) if prior and prior['full'] else None
+                partials=json.loads(prior['partials']) if prior else [];conflict=bool(prior['conflict']) if prior else False
+                def partial_conflict(partial,full):
+                    if partial.get('weight',0)>0 and partial['weight']!=full['weight']:return True
+                    available=[full[k] for k in ('length','width','height')]
+                    for side in ('length','width','height'):
+                        value=partial.get(side,0)
+                        if value<=0:continue
+                        if value not in available:return True
+                        available.remove(value)
+                    return False
+                if complete:
+                    same_shape=old_full and old_full['weight']==incoming_tuple['weight'] and sorted(old_full[k] for k in ('length','width','height'))==sorted(incoming_tuple[k] for k in ('length','width','height'))
+                    if old_full and not same_shape:conflict=True
+                    if any(partial_conflict(p,incoming_tuple) for p in partials):conflict=True
+                    new_full=incoming_tuple;row_index=rec_idx
+                else:
+                    if old_full and partial_conflict(incoming_tuple,old_full):conflict=True
+                    if len(partials)<64:partials.append(incoming_tuple)
+                    else:conflict=True
+                    new_full=old_full;row_index=prior['rowidx'] if prior else rec_idx
+                conn.execute('INSERT OR REPLACE INTO temp.uc_import_dim_evidence VALUES(?,?,?,?,?)',(rownum,json.dumps(new_full,sort_keys=True) if new_full else None,json.dumps(partials),int(conflict),row_index))
+            queue_donor(item,row.get('article'),row.get('brand'))
+            ozon_ids={};ozon_ids_invalid=False;ozon_label_changed=False;applied=set()
+            for field,src,entry in mapped:
+                if field in ('article','brand'):continue
+                value=entry.get('def','') if entry.get('virtual') else item.get(src)
+                if value is None or str(value).strip()=='':continue
+                if field.startswith('custom:'):
+                    if entry.get('type')=='num':
+                        try:value=float(re.sub(r'\s+','',str(value)).replace(',','.'))
+                        except (ValueError,TypeError):continue
+                    custom=row.get('custom') if isinstance(row.get('custom'),dict) else {};custom[field[7:]]=value;row['custom']=custom;updates[part][1].add(within);applied.add(field);continue
+                if field in ('ozon_description_category_id','ozon_type_id'):
+                    identity=str(value).strip()
+                    if not identity.isdigit() or len(identity)>20:ozon_ids_invalid=True
+                    else:ozon_ids[field]=identity
+                    continue
+                if field in ('ozon_category','ozon_type') and str(row.get(field) or '')!=str(value):ozon_label_changed=True
+                if field=='oe_numbers':
+                    old_codes=[x.strip() for x in re.split(r'[,;/|\s]+',str(row.get(field) or '')) if x.strip()]
+                    incoming=[x.strip() for x in re.split(r'[,;/|\s]+',str(value)) if x.strip()]
+                    known={_norm_key_part(x) for x in old_codes}
+                    for code in incoming:
+                        folded=_norm_key_part(code)
+                        if folded not in known:old_codes.append(code);known.add(folded)
+                    value='; '.join(old_codes)
+                if field in ('price','cost','stock','sales','ozon_commission','ozon_limit_price','ozon_logistics','ozon_realfbs_delivery','ozon_failed_cost','weight','net_weight','length','width','height','volume','minStock','noBuyPct','fixed','multiplicity'):
+                    try:value=_sql_import_number(value,field) if field in ('weight','net_weight','length','width','height','volume') else float(re.sub(r'\s+','',str(value)).replace(',','.'))
+                    except (ValueError,TypeError):continue
+                    if field not in ('stock','sales','minStock','noBuyPct','fixed') and value<=0:continue
+                if field in ('visible','markRequired'):
+                    if isinstance(value,bool):pass
+                    else:value=str(value).strip().casefold() in ('1','true','да','yes','обязательно','требуется')
+                row[field]=value;updates[part][1].add(within);applied.add(field)
+            if ozon_label_changed:
+                row.pop('ozon_description_category_id',None);row.pop('ozon_type_id',None)
+                row['ozon_type_src']='import';row['ozon_type_basis']='import';row['ozon_type_conf']='unverified';row['ozon_sig']='';row['ozon_error']=''
+            if not ozon_ids_invalid and ozon_ids.get('ozon_description_category_id') and ozon_ids.get('ozon_type_id'):
+                row['ozon_description_category_id']=ozon_ids['ozon_description_category_id'];row['ozon_type_id']=ozon_ids['ozon_type_id'];applied.update(ozon_ids)
+            if matched_by_oe and art and art!=_norm_key_part(row.get('article')):
+                analogs=[x.strip() for x in re.split(r'[,;/|\s]+',str(row.get('analog_list') or '')) if x.strip()]
+                seen_analogs={_norm_key_part(x) for x in analogs}
+                if art not in seen_analogs:analogs.append(raw_art);row['analog_list']='; '.join(analogs);updates[part][1].add(within);applied.add('analog_list')
+            if any(k in applied for k in ('weight','net_weight','length','width','height','volume','category')):
+                checked=dimension_model.apply(row,datetime.datetime.now(datetime.timezone.utc).isoformat())
+                for key in FLAGS+('_volumeExplicit',):
+                    if key in checked:
+                        if row.get(key)!=checked[key]:row[key]=checked[key];updates[part][1].add(within)
+                    elif key in row:row.pop(key,None);updates[part][1].add(within)
+            if not keep_visibility and any(field in ('price','stock') for field,_,_ in mapped) and (num(row.get('price'))<=0 or num(row.get('stock'))<=0):
+                if row.get('visible') is not False or row.get('visibleReason')!='price_or_stock_zero':
+                    row['visible']=False;row['visibleReason']='price_or_stock_zero';updates[part][1].add(within)
+            sources=row.get('_sources') if isinstance(row.get('_sources'),dict) else {}
+            import_source={'file':str(body.get('filename') or session['filename']),'date':datetime.datetime.now().astimezone().isoformat(timespec='seconds')}
+            sources['Прайс-лист']=import_source
+            for field,src,entry in mapped:
+                if field not in applied:continue
+                source_name=str(entry.get('target') or (field[7:] if field.startswith('custom:') else field))
+                if source_name and source_name not in ('article','brand'):sources[source_name]=import_source
+            if not ozon_ids_invalid and ozon_ids.get('ozon_description_category_id') and ozon_ids.get('ozon_type_id'):
+                sources['ID категории Ozon']=sources['ID типа Ozon']={'file':str(body.get('filename') or session['filename']),'date':datetime.datetime.now().astimezone().isoformat(timespec='seconds')}
+            row['_sources']=sources;updates[part][1].add(within)
+    if donor_batch:import_donors(conn,donor_batch,donor_source)
+    for part,(page,dirty) in updates.items():flush_page(part,page,dirty)
+    evidence_time=datetime.datetime.now(datetime.timezone.utc).isoformat()
+    for evidence in conn.execute('SELECT rownum,full,partials,conflict,rowidx FROM temp.uc_import_dim_evidence ORDER BY rownum'):
+        rownum=evidence['rownum'];raw_patch=conn.execute('SELECT data FROM temp.uc_import_patches WHERE rownum=?',(rownum,)).fetchone()
+        if raw_patch:row=json.loads(raw_patch[0])
+        else:
+            base_part,within=divmod(rownum,1000);raw_chunk=conn.execute('SELECT data FROM app_catalog_chunks WHERE revision=? AND part=?',(current,base_part)).fetchone()
+            if not raw_chunk:continue
+            old_chunk=json.loads(raw_chunk[0]);old_rows=decode_special(old_chunk['rows'],old_chunk.get('special_values',[])) if old_chunk.get('special_values') else old_chunk['rows'];row=old_rows[within]
+        partials=json.loads(evidence['partials'] or '[]');previous=row.get('_dimensionAutoEvidence') if isinstance(row.get('_dimensionAutoEvidence'),dict) else None
+        if evidence['conflict']:
+            row.pop('_dimensionAutoEvidence',None);row['_dimensionAutoConflict']={'file':str(body.get('filename') or session['filename']),'at':evidence_time}
+        elif evidence['full']:
+            tuple_value=json.loads(evidence['full']);actual={k:num(row.get(k)) for k in ('weight','length','width','height')}
+            if all(actual[k]>0 and actual[k]==num(tuple_value[k]) for k in actual):
+                row['_dimensionAutoEvidence']={**tuple_value,'file':str(body.get('filename') or session['filename']),'at':evidence_time,'row':evidence['rowidx']+1,'identity':_norm_key_part(row.get('article'))+'|'+_norm_key_part(row.get('brand'))}
+                row.pop('_dimensionAutoConflict',None)
+            else:
+                row.pop('_dimensionAutoEvidence',None);row['_dimensionAutoConflict']={'file':str(body.get('filename') or session['filename']),'at':evidence_time}
+        elif previous:
+            actual={k:num(row.get(k)) for k in ('weight','length','width','height')}
+            if any(not (actual[k]>0) or actual[k]!=num(previous.get(k)) for k in actual) or any(partial_conflict(p,previous) for p in partials):
+                row.pop('_dimensionAutoEvidence',None);row['_dimensionAutoConflict']={'file':str(body.get('filename') or session['filename']),'at':evidence_time}
+        conn.execute('INSERT OR REPLACE INTO temp.uc_import_patches VALUES(?,?)',(rownum,json.dumps(row,ensure_ascii=False,allow_nan=False,default=str)))
+    for evidence in conn.execute('SELECT rownum,entries FROM temp.uc_import_oe_evidence ORDER BY rownum'):
+        rownum=evidence['rownum'];raw_patch=conn.execute('SELECT data FROM temp.uc_import_patches WHERE rownum=?',(rownum,)).fetchone()
+        if not raw_patch:continue
+        row=json.loads(raw_patch[0]);identity=_norm_key_part(row.get('article'))+'|'+_norm_key_part(row.get('brand'))
+        old=row.get('_dimensionAutoOeEvidence') if isinstance(row.get('_dimensionAutoOeEvidence'),dict) else {}
+        old_entries=old.get('entries') if old.get('identity')==identity and isinstance(old.get('entries'),list) else []
+        merged=[];known=set()
+        for entry in old_entries+json.loads(evidence['entries']):
+            if not isinstance(entry,dict) or not isinstance(entry.get('code'),str) or not isinstance(entry.get('pieces'),list):continue
+            code=entry['code']+'|'+','.join(str(x) for x in entry['pieces'])
+            if code not in known:known.add(code);merged.append(entry)
+        row['_dimensionAutoOeEvidence']={'identity':identity,'entries':merged[-64:]}
+        conn.execute('INSERT OR REPLACE INTO temp.uc_import_patches VALUES(?,?)',(rownum,json.dumps(row,ensure_ascii=False,allow_nan=False,default=str)))
+    if mode=='replace' and not keep_visibility and any(field=='article' for field,_,_ in mapped):
+        hidden=0
+        for part in range((current_total+999)//1000):
+            raw=conn.execute('SELECT data FROM app_catalog_chunks WHERE revision=? AND part=?',(current,part)).fetchone()
+            chunk=json.loads(raw[0]);page=decode_special(chunk['rows'],chunk.get('special_values',[])) if chunk.get('special_values') else chunk['rows'];base=part*1000
+            arts=list({_norm_key_part(r.get('article')) for r in page if _norm_key_part(r.get('article'))})
+            present=set()
+            for j in range(0,len(arts),400):
+                group=arts[j:j+400]
+                if group:present.update(r[0] for r in conn.execute('SELECT DISTINCT art FROM temp.uc_import_filekeys WHERE art IN ('+','.join('?' for _ in group)+')',group))
+            for within,row in enumerate(page):
+                if _norm_key_part(row.get('article')) in present or row.get('visible') is False:continue
+                row['visible']=False;row['visibleReason']='price_sku_missing'
+                conn.execute('INSERT OR REPLACE INTO temp.uc_import_patches VALUES(?,?)',(base+within,json.dumps(row,ensure_ascii=False,allow_nan=False,default=str)));hidden+=1
+        skipped+=0
+    changed=conn.execute('SELECT COUNT(*) FROM temp.uc_import_patches').fetchone()[0]
+    added=conn.execute('SELECT COUNT(*) FROM temp.uc_import_additions').fetchone()[0]
+    if not changed and not added:return {'updated':0,'added':0,'skipped':skipped,'revision':current,'total':current_total}
+    raw_meta=json.loads(head['metadata'] or '{}') if head else {}
+    if isinstance(raw_meta,dict) and isinstance(raw_meta.get('rows'),dict) and isinstance(raw_meta.get('special_values'),list):meta=decode_special(raw_meta['rows'],raw_meta['special_values'])
+    else:meta=raw_meta if isinstance(raw_meta,dict) else {}
+    custom_defs=meta.setdefault('custom',[])
+    for field,src,entry in mapped:
+        if not field.startswith('custom:'):continue
+        key=field[7:]
+        if not any(isinstance(c,dict) and c.get('key')==key for c in custom_defs):custom_defs.append({'key':key,'name':key,'type':entry.get('type') if entry.get('type') in ('text','num','date') else 'text','def':entry.get('def') or '','fromFile':str(body.get('filename') or session['filename'])})
+    encoded_meta,meta_special=encode_special(meta)
+    metadata={'rows':encoded_meta,'special_values':meta_special}
+    start=_app_catalog_state(conn,'begin',{'base':current,'total':current_total+added,'metadata':metadata,'preserve':bool(head)})
+    token=start['token'];offset=0
+    while True:
+        records=conn.execute('SELECT rownum,data FROM temp.uc_import_patches ORDER BY rownum LIMIT 1000 OFFSET ?',(offset,)).fetchall()
+        if not records:break
+        changes=[{'rownum':r[0],'row':json.loads(r[1])} for r in records]
+        encoded,special=encode_special(changes)
+        _app_catalog_state(conn,'patch_rows',{'token':token,'rows':encoded,'special_values':special})
+        offset+=len(records)
+    if added:
+        base=0
+        part=(current_total//1000)
+        if current_total and current_total%1000:
+            prior=conn.execute('SELECT data FROM app_catalog_chunks WHERE revision=? AND part=?',(current,part)).fetchone()
+            if not prior:raise ValueError('Неполный последний чанк SQL-каталога')
+            chunk=json.loads(prior[0]);rows=decode_special(chunk['rows'],chunk.get('special_values',[])) if chunk.get('special_values') else chunk['rows']
+            room=1000-len(rows);records=conn.execute('SELECT data FROM temp.uc_import_additions ORDER BY seq LIMIT ?',(room,)).fetchall()
+            rows.extend(json.loads(r[0]) for r in records);base=len(records)
+            encoded,special=encode_special(rows);_app_catalog_state(conn,'chunk',{'token':token,'part':part,'chunk':{'rows':encoded,'special_values':special}})
+            part+=1
+        while base<added:
+            records=conn.execute('SELECT data FROM temp.uc_import_additions ORDER BY seq LIMIT 1000 OFFSET ?',(base,)).fetchall()
+            rows=[json.loads(r[0]) for r in records];encoded,special=encode_special(rows)
+            _app_catalog_state(conn,'chunk',{'token':token,'part':part,'chunk':{'rows':encoded,'special_values':special}})
+            base+=len(rows);part+=1
+    result=_app_catalog_state(conn,'commit',{'token':token})
+    # The commit endpoint publishes the canonical revision. Keep the normalized
+    # invalidation in its own explicit transaction so this request cannot leave
+    # SQLite's main database write-locked after its response returns.
+    with conn:
+        conn.execute('DELETE FROM app_catalog_normalized')
+    return {'updated':changed,'added':added,'skipped':skipped,'revision':result['revision'],'total':result['total']}
+
+
 def app_catalog_state(conn,action,body):
     if action=='read':return _app_catalog_state(conn,action,body)
     return _bulk_write(_app_catalog_state)(conn,action,body)
+
+def _app_catalog_publish_enrichment(conn, expected_revision):
+    """Atomically mirror normalized HVC results back into canonical catalog chunks."""
+    head=conn.execute('SELECT revision,metadata,total FROM app_catalog_head WHERE id=1').fetchone()
+    marker=conn.execute('SELECT revision FROM app_catalog_normalized WHERE id=1').fetchone()
+    if not head or head['revision']!=expected_revision or not marker or marker[0]!=expected_revision:
+        raise ValueError('Канонический каталог изменился до публикации HVC; повторите операцию')
+    import secrets
+    token=secrets.token_hex(24);total=int(head['total']);metadata=head['metadata'];updated=0
+    fields=('name','applicability','category','tnved','weight','length','width','height','multiplicity','image_url','barcode','analog_list','group_articles')
+    with conn:
+        latest=conn.execute('SELECT revision FROM app_catalog_head WHERE id=1').fetchone()
+        current_marker=conn.execute('SELECT revision FROM app_catalog_normalized WHERE id=1').fetchone()
+        if not latest or latest[0]!=expected_revision or not current_marker or current_marker[0]!=expected_revision:
+            raise ValueError('Канонический каталог изменился до публикации HVC; повторите операцию')
+        conn.execute('INSERT INTO app_catalog_chunks SELECT ?,part,data FROM app_catalog_chunks WHERE revision=?',(token,expected_revision))
+        conn.execute('INSERT INTO app_catalog_chunk_sizes SELECT ?,part,n FROM app_catalog_chunk_sizes WHERE revision=?',(token,expected_revision))
+        for part in range((total+999)//1000):
+            raw=conn.execute('SELECT data FROM app_catalog_chunks WHERE revision=? AND part=?',(expected_revision,part)).fetchone()
+            if not raw:raise ValueError('Отсутствует чанк каталога при публикации HVC')
+            chunk=json.loads(raw[0]);special=chunk.get('special_values') or []
+            rows=decode_special(chunk['rows'],special) if special else chunk['rows'];dirty=False
+            for row in rows:
+                product=conn.execute('SELECT '+','.join(fields)+',dimension_context,dimension_review,volume FROM products WHERE article=? AND brand=?',(str(row.get('article') or ''),str(row.get('brand') or ''))).fetchone()
+                if not product:continue
+                for field in fields:
+                    value=product[field]
+                    if row.get(field)!=value:row[field]=value;dirty=True;updated+=1
+                try:context=json.loads(product['dimension_context'] or '{}')
+                except (ValueError,TypeError):context={}
+                sources=context.get('sources') if isinstance(context.get('sources'),dict) else None
+                if sources is not None and row.get('_sources')!=sources:row['_sources']=sources;dirty=True
+                if 'blocked' in context and row.get('dimensionAnomalyBlocked')!=bool(context.get('blocked')):row['dimensionAnomalyBlocked']=bool(context.get('blocked'));dirty=True
+                review=product['dimension_review']
+                if review:
+                    try:review_obj=json.loads(review) if isinstance(review,str) else review
+                    except (ValueError,TypeError):review_obj={}
+                    if isinstance(review_obj,dict) and review_obj and row.get('_dimensionOeReview')!=review_obj:
+                        row['_dimensionOeReview']=review_obj;row.pop('dimensionAnomalyAck',None);dirty=True
+                explicit=context.get('explicitVolume')
+                if explicit is not None and row.get('_volumeExplicit')!=bool(explicit):row['_volumeExplicit']=bool(explicit);dirty=True
+            if dirty:
+                encoded,types=encode_special(rows)
+                conn.execute('INSERT OR REPLACE INTO app_catalog_chunks VALUES(?,?,?)',(token,part,json.dumps({'rows':encoded,'special_values':types},ensure_ascii=False,allow_nan=False)))
+                conn.execute('INSERT OR REPLACE INTO app_catalog_chunk_sizes VALUES(?,?,?)',(token,part,len(rows)))
+        conn.execute('UPDATE app_catalog_head SET revision=? WHERE id=1 AND revision=?',(token,expected_revision))
+        if conn.execute('SELECT changes()').fetchone()[0]!=1:raise ValueError('Конфликт версии канонического каталога')
+        conn.execute('UPDATE app_catalog_normalized SET revision=? WHERE id=1 AND revision=?',(token,expected_revision))
+        conn.execute('DELETE FROM app_catalog_chunks WHERE revision=?',(expected_revision,))
+        conn.execute('DELETE FROM app_catalog_chunk_sizes WHERE revision=?',(expected_revision,))
+    return {'revision':token,'updated_values':updated}
+
 
 def _app_catalog_state(conn, action, body):
     """Versioned complete application rows, separate from normalized calc tables."""
@@ -6986,6 +8718,8 @@ def _app_catalog_state(conn, action, body):
     conn.execute('CREATE TABLE IF NOT EXISTS app_catalog_chunks(revision TEXT NOT NULL,part INTEGER NOT NULL,data TEXT NOT NULL,PRIMARY KEY(revision,part))')
     conn.execute('CREATE TABLE IF NOT EXISTS app_catalog_upload(token TEXT PRIMARY KEY,base TEXT NOT NULL,total INTEGER NOT NULL,metadata TEXT NOT NULL,created REAL NOT NULL)')
     conn.execute('CREATE TABLE IF NOT EXISTS app_catalog_chunk_sizes(revision TEXT NOT NULL,part INTEGER NOT NULL,n INTEGER NOT NULL,PRIMARY KEY(revision,part))')
+    conn.execute('CREATE TABLE IF NOT EXISTS app_catalog_row_patches(token TEXT NOT NULL,rownum INTEGER NOT NULL,data TEXT NOT NULL,PRIMARY KEY(token,rownum))')
+    conn.execute('CREATE TABLE IF NOT EXISTS app_catalog_normalized(id INTEGER PRIMARY KEY CHECK(id=1),revision TEXT NOT NULL)')
     head=conn.execute('SELECT revision,metadata,total FROM app_catalog_head WHERE id=1').fetchone()
     current=head[0] if head else ''
     if action=='read':
@@ -7005,9 +8739,16 @@ def _app_catalog_state(conn, action, body):
                 conn.execute('DELETE FROM app_catalog_chunks WHERE revision=?',(old,))
                 conn.execute('DELETE FROM app_catalog_chunk_sizes WHERE revision=?',(old,))
                 conn.execute('DELETE FROM app_catalog_upload WHERE token=?',(old,))
+                conn.execute('DELETE FROM app_catalog_row_patches WHERE token=?',(old,))
+        preserve=body.get('preserve',False)
+        if type(preserve) is not bool:raise ValueError('Неверный режим сохранения каталога')
+        if preserve and not head:raise ValueError('Нельзя частично обновить отсутствующий каталог')
         token=secrets.token_hex(24)
         with conn:
             conn.execute('INSERT INTO app_catalog_upload VALUES(?,?,?,?,?)',(token,current,total,json.dumps(metadata,ensure_ascii=False,allow_nan=False),time.time()))
+            if preserve:
+                conn.execute('INSERT INTO app_catalog_chunks SELECT ?,part,data FROM app_catalog_chunks WHERE revision=?',(token,current))
+                conn.execute('INSERT INTO app_catalog_chunk_sizes SELECT ?,part,n FROM app_catalog_chunk_sizes WHERE revision=?',(token,current))
         return {'token':token}
     token=body.get('token','')
     upload=conn.execute('SELECT base,total,metadata FROM app_catalog_upload WHERE token=?',(token,)).fetchone()
@@ -7024,6 +8765,32 @@ def _app_catalog_state(conn, action, body):
             conn.execute('INSERT OR REPLACE INTO app_catalog_chunks VALUES(?,?,?)',(token,part,json.dumps(chunk,ensure_ascii=False,allow_nan=False)))
             conn.execute('INSERT OR REPLACE INTO app_catalog_chunk_sizes VALUES(?,?,?)',(token,part,len(decoded)))
         return {'saved':len(decoded)}
+    if action=='patch_rows':
+        changes=body.get('rows')
+        if not isinstance(changes,list) or len(changes)>1000:raise ValueError('Неверный набор точечных изменений каталога')
+        if body.get('special_values'):changes=decode_special(changes,body.get('special_values'))
+        grouped={}
+        for change in changes:
+            if not isinstance(change,dict) or type(change.get('rownum'))is not int or not isinstance(change.get('row'),dict):raise ValueError('Неверная строка точечного изменения каталога')
+            rownum=change['rownum']
+            if rownum<0 or rownum>=upload[1]:raise ValueError('Номер изменяемой строки вне каталога')
+            part,within=divmod(rownum,1000);grouped.setdefault(part,[]).append((within,change['row']))
+        with conn:
+            conn.executemany('INSERT OR REPLACE INTO app_catalog_row_patches VALUES(?,?,?)',
+                [(token,c['rownum'],json.dumps(c['row'],ensure_ascii=False)) for c in changes])
+        for part,updates in grouped.items():
+            stored=conn.execute('SELECT data FROM app_catalog_chunks WHERE revision=? AND part=?',(token,part)).fetchone()
+            if not stored:raise ValueError('Чанк каталога для точечного изменения не найден')
+            chunk=json.loads(stored[0]);types=chunk.get('special_values',[])
+            values=decode_special(chunk['rows'],types) if types else chunk['rows']
+            for within,row in updates:
+                if within>=len(values):raise ValueError('Изменяемая строка вне чанка')
+                old=values[within]
+                if (str(old.get('article') or ''),str(old.get('brand') or ''))!=(str(row.get('article') or ''),str(row.get('brand') or '')):raise ValueError('Артикул и бренд нельзя менять точечным патчем страницы')
+                values[within]=row
+            encoded,special=encode_special(values)
+            with conn:conn.execute('INSERT OR REPLACE INTO app_catalog_chunks VALUES(?,?,?)',(token,part,json.dumps({'rows':encoded,'special_values':special},ensure_ascii=False,allow_nan=False)))
+        return {'patched':len(changes)}
     if action!='commit':raise ValueError('Неизвестная операция каталога')
     # Lock and compare again inside the publishing transaction. Interrupted uploads
     # never replace the previous committed head (including an empty catalogue).
@@ -7042,8 +8809,19 @@ def _app_catalog_state(conn, action, body):
                 count=len(json.loads(raw)['rows'])
             total+=count
         if total!=upload[1]:raise ValueError('Неполная загрузка каталога')
+        patch_cursor=conn.execute('SELECT data FROM app_catalog_row_patches WHERE token=? ORDER BY rownum',(token,))
+        patch_batch=[];has_patches=False
+        for patch_row in patch_cursor:
+            has_patches=True;patch_batch.append(json.loads(patch_row[0]))
+            if len(patch_batch)>=1000:_patch_normalized_products(conn,patch_batch,False);patch_batch.clear()
+        if patch_batch:_patch_normalized_products(conn,patch_batch,False)
+        if has_patches and conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='products_fts'").fetchone():conn.execute("INSERT INTO products_fts(products_fts) VALUES('rebuild')")
+        if has_patches:
+            marker=conn.execute('SELECT revision FROM app_catalog_normalized WHERE id=1').fetchone()
+            if marker and marker[0]==upload[0] and head and upload[2]==head[1]:conn.execute('UPDATE app_catalog_normalized SET revision=? WHERE id=1',(token,))
         conn.execute('INSERT OR REPLACE INTO app_catalog_head VALUES(1,?,?,?)',(token,upload[2],upload[1]))
         conn.execute('DELETE FROM app_catalog_upload WHERE token=?',(token,))
+        conn.execute('DELETE FROM app_catalog_row_patches WHERE token=?',(token,))
         conn.execute('DELETE FROM app_catalog_chunks WHERE revision!=? AND revision NOT IN (SELECT token FROM app_catalog_upload)',(token,))
         conn.execute('DELETE FROM app_catalog_chunk_sizes WHERE revision!=? AND revision NOT IN (SELECT token FROM app_catalog_upload)',(token,))
     return {'revision':token,'total':upload[1]}

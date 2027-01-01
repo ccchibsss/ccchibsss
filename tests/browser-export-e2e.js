@@ -14,7 +14,7 @@ const {chromium:pw}=require('playwright-core'),ch=require('@sparticuz/chromium')
    if(S._bootError)throw Error(S._bootError);
    window.showSaveFilePicker=undefined; // Exercise portable Blob/download path.
    S.rows=Array.from({length:n},(_,i)=>({id:i+1,article:String(i).padStart(8,'0'),brand:'Brand',name:'Товар '+i,cost:12.5,custom:{extra:'исходное😀'},oe_numbers:'OE'+i}));
-   S.view=S.rows;S._econPending=true;S.settings.exportExclusions=false;S.settings.importLightMode=false;S._cacheWriteError='injected conflict';S._catalogConflict=true;
+   S.view=S.rows;S._econPending=true;S.settings.ueWorkflowStage='calculated';S.settings.exportExclusions=false;S.settings.importLightMode=false;S._cacheWriteError='injected conflict';S._catalogConflict=true;
    _persistDirty=true;_persistPending=1;window.persistAttempts=0;
    persistNow=()=>{window.persistAttempts++;return new Promise(()=>{})};
    ensureEconomicsFor=()=>{throw Error('input-only export must not calculate economics')};

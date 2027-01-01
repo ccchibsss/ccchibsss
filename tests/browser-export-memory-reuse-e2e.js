@@ -14,7 +14,7 @@ const {chromium:pw}=require('playwright-core'),ch=require('@sparticuz/chromium')
   const result=await page.evaluate(async n=>{
    if(S._bootError)throw Error(String(S._bootError));
    S.rows=Array.from({length:n},(_,i)=>({id:i+1,article:'A'+String(i).padStart(8,'0'),brand:'Brand',name:'Товар '+i,category:'Детали',cost:12.5,price:100+i%50,stock:10,sales:2,weight:1,length:20,width:10,height:5,custom:{}}));
-   S.view=S.rows;S.custom=[];S._econPending=true;S.settings.importLightMode=true;S.settings.exportExclusions=false;S.settings.autoCategoryByName=false;S.settings.activeMarketplace='OZON';
+   S.view=S.rows;S.custom=[];S._econPending=true;S.settings.ueWorkflowStage='enriched';S.settings.importLightMode=true;S.settings.exportExclusions=false;S.settings.autoCategoryByName=false;S.settings.activeMarketplace='OZON';
    _persistDirty=false;_persistPending=0;S._catalogConflict=false;S._cacheWriteError='';
    const trace={pipeline:0,release:0},pipeline=runPipeline,release=releaseEconomics;
    runPipeline=function(...args){trace.pipeline++;return pipeline(...args)};
@@ -28,6 +28,7 @@ const {chromium:pw}=require('playwright-core'),ch=require('@sparticuz/chromium')
     }),getFile:async()=>rec.file=new File(rec.parts,rec.name)};
    };
    Exp.activeMps();Exp.pick=Object.fromEntries(exportCatalog().map(c=>[c.k,['article','brand','cost','price','netProfit'].includes(c.k)]));
+   await document.querySelector('#btnRecalcAll').onclick();
    const state=()=>({pipeline:trace.pipeline,release:trace.release,pending:!!S._econPending});
    async function run(format){
     Exp.open();document.querySelector('#expFmt').value=format;document.querySelector('#expScope').value='all';
@@ -44,6 +45,7 @@ const {chromium:pw}=require('playwright-core'),ch=require('@sparticuz/chromium')
    const pressureLevel=MemGuard.pressureLevel;MemGuard.pressureLevel=()=>2;
    await Exp._releaseAfterExport();MemGuard.pressureLevel=pressureLevel;
    const pressured=state();if(pressured.release!==1||!pressured.pending)throw Error('forced pressure did not release economics: '+JSON.stringify(pressured));
+   S.settings.ueWorkflowStage='enriched';await document.querySelector('#btnRecalcAll').onclick();
    const third=await run('csv'),afterRecovery=state();
    if(afterRecovery.pipeline!==2||afterRecovery.release!==1||afterRecovery.pending)throw Error('on-demand recovery is wrong: '+JSON.stringify(afterRecovery));
    const firstText=await first.file.text(),thirdText=await third.file.text(),last='A'+String(n-1).padStart(8,'0');
