@@ -3009,23 +3009,28 @@ def _ozon_browser_unit(price, cost, st):
     liters = max(0.01, vol) if vol > 0 else 0.0
     comm_base = num(st.get('commission_pct', 14))
     ship_disc = num(oz.get('ship_discount_pp')) if scheme == 'FBS' else 0.0
-    comm_rate = max(0.0, comm_base - ship_disc)
+    # With ПЦТ, ship discount is a modifier (Км), not a second subtraction from
+    # the nominal rate. Without ПЦТ retain the legacy flat-rate behavior.
+    comm_rate = max(0.0, comm_base if (num(st.get('_row_limit_price')) > 0 or num(oz.get('limit_price')) > 0)
+                    else comm_base - ship_disc)
     # v12.9.199: с 01.12.2026 плата за продажу считается от ПРЕДЕЛЬНОЙ цены с
     # учётом скидки площадки и нижней границы 1% от ставки. ПЦТ = 0 — прежняя
     # «ставка × цена продажи», чтобы старые наборы настроек не меняли чисел.
     # v12.9.201: ПЦТ задаётся и по SKU, как в браузере. Значение строки
     # приоритетнее общего: в кабинете ПЦТ своя у каждого товара.
     limit_price = num(st.get('_row_limit_price')) if num(st.get('_row_limit_price')) > 0 else num(oz.get('limit_price'))
-    fee_mod = max(0.0, num(oz.get('fee_modifier_pct')))
+    fee_mod = max(0.0, num(oz.get('fee_modifier_pct')) + (ship_disc if limit_price > 0 else 0.0))
     fee_formula_unavailable = not (limit_price > 0)
+    loyalty = max(0.0, num(st.get('_row_loyalty_payout')))
     if limit_price > 0:
-        # Кп — доля скидки площадки в процентах, как в оферте: (ПЦТ − цена)/ПЦТ × 100.
+        # Кп — скидочная доля с учётом выплаты по механике лояльности:
+        # (ПЦТ − цена продажи − loyalty payout)/ПЦТ × 100, per audited model.
         # Складывать её со ставкой (тоже в процентах) можно только в одной размерности.
         # v12.9.201: модификатор не может съесть ставку целиком — иначе при ставке
         # 5% и модификаторе 10% комиссия уходила в минус (площадка «доплачивает»).
         # Держим ставку после модификатора в [0, ставка], как ozonSaleFee браузера.
         eff_rate = min(comm_rate, max(0.0, comm_rate - fee_mod))
-        discount_share_pct = (limit_price - price) / limit_price * 100
+        discount_share_pct = (limit_price - price - loyalty) / limit_price * 100
         fee_floor = limit_price * eff_rate / 100 * 0.01  # 1% от ставки
         comm = rnd(max(fee_floor, limit_price * (eff_rate - discount_share_pct) / 100))
     else:
@@ -3072,13 +3077,18 @@ def _ozon_browser_unit(price, cost, st):
     sc_flag = oz.get('sc_delivery_on')
     sc_on = sc_flag is True or sc_flag in (1, '1', 'true', 'True', 'on', 'да')
     sc_sort = 0.0
-    # v12.9.201: режим сдачи берём из строки (столбец handover), затем из настроек:
-    # «самоприёмка» и «курьер» — другие услуги, сбор до СЦ им не начисляется.
+    sc_sort_estimated = False
+    # Prefer an explicitly allocated actual per-unit charge. The shipment tariff
+    # cannot be exact at SKU level without shipment composition/weight.
+    explicit_sc = st.get('_row_sc_delivery_per_unit')
     sc_handover = str(st.get('_row_handover') or oz.get('handover_mode') or 'sc')
-    if sc_on and scheme == 'FBS' and sc_handover not in ('sc_self', 'courier'):
+    if scheme == 'FBS' and explicit_sc not in (None, ''):
+        sc_sort = max(0.0, num(explicit_sc))
+    elif sc_on and scheme == 'FBS' and sc_handover not in ('sc_self', 'courier'):
         sc_kg = max(0.0, num(st.get('_weight', 0)))
         sc_sort = rnd(min(num(oz.get('sc_max', 39)),
                           num(oz.get('sc_base', 7)) + max(0.0, sc_kg - 3) * num(oz.get('sc_per_kg', 1))))
+        sc_sort_estimated = True
     parts = [cost, comm, transfer, logistics, last_mile, handover, sc_sort, pack, transit,
              returns, return_storage, storage, ads, cofin, nonstd, late, fixed, realfbs_service]
     tax = calc_tax(price, sum(parts), st.get('tax_regime', 'usn_income_6'),
@@ -3086,6 +3096,7 @@ def _ozon_browser_unit(price, cost, st):
     total = rnd(sum(parts) + tax)
     return {'total': total, 'commission': comm, 'transfer': transfer, 'tax': tax,
             'fee_formula_unavailable': fee_formula_unavailable,
+            'tariff_incomplete': sc_sort_estimated, 'sc_sort_delivery_estimated': sc_sort_estimated,
             'returns': rnd(returns + return_storage), 'storage': storage, '_expense_names': ['commission', 'paymentTransfer', 'lastMile', 'boost', 'cofin', 'logistics', 'scDelivery', 'scSortDelivery', 'packaging', 'processing', 'storage', 'returns', 'returnStorage', 'tax', 'nonStd', 'lateShip'], '_monthly_parts': [comm, transfer, last_mile, ads, cofin, logistics, handover, sc_sort, pack, transit + realfbs_service, storage, returns, return_storage, tax, nonstd, late], '_percent': comm + transfer + ads + cofin}
 
 def wb_unit(price, cost, st):
@@ -3370,6 +3381,13 @@ def calc_row(row, st):
         return {'article':row.get('article',''),'brand':row.get('brand',''),'total':0.0,'profit':0.0,'margin':0.0,'roi':0.0,
             'commission':0.0,'tax':0.0,'returns':0.0,'storage':0.0,'volume':rnd(vol,4),'break_even':0,'target':0,'fields':unavailable_fields}
     u = _unit(price, cost, st2)
+    if _scope == 'OZON' and u.get('tariff_incomplete'):
+        # A shipment-level fee estimated from one SKU's weight is not a verified
+        # per-unit expense. Keep the estimate visible, but quarantine profit/prices.
+        return {'article':row.get('article',''),'brand':row.get('brand',''),'total':0.0,'profit':0.0,'margin':0.0,'roi':0.0,
+            'commission':u.get('commission',0.0),'tax':0.0,'returns':0.0,'storage':0.0,'volume':rnd(vol,4),'break_even':0,'target':0,
+            'fields':{'tariffIncomplete':True,'scSortDeliveryEstimated':True,'scSortDelivery':(u.get('_monthly_parts') or [0]*8)[7],
+                      'feeFormulaUnavailable':bool(u.get('fee_formula_unavailable',False)),'inputUnavailable':True}}
     net_unit = _net_unit(price, cost, st2, max(0, num(row.get('sales', 1))), u)
     profit = rnd(net_unit)
     total = rnd(price - net_unit)
@@ -3405,6 +3423,9 @@ ROW_ECO_OVERRIDES = {
     'avito_commission': ('avito', 'commission_pct'), 'avito_failed_cost': ('avito', 'failed_manual'),
     'ym_processing_per_unit': ('ym', 'processing_manual'), 'ym_failed_cost': ('ym', 'failed_manual'),
     'pack_cost': (None, 'pack'), 'ym_cofin_pct': ('ym', 'cofin_pct'),
+    'ozon_limit_price': (None, '_row_limit_price'),
+    'ozon_loyalty_payout': (None, '_row_loyalty_payout'),
+    'ozon_sc_delivery_per_unit': (None, '_row_sc_delivery_per_unit'),
 }
 
 SCHEMA = '''
@@ -8308,7 +8329,7 @@ def app_catalog_import_parsed(conn,body):
     if not session:raise ValueError('Источник разбора не найден или устарел')
     headers=json.loads(session['headers']);mapping=body.get('mapping')
     if not isinstance(mapping,list):raise ValueError('Неверная карта импорта')
-    allowed={'article','originalArticle','brand','name','oe_numbers','analog_list','group_articles','category','category_type','category_src','ozon_category','ozon_type','ozon_description_category_id','ozon_type_id','tnved','applicability','warranty','country','price','cost','ozon_commission','ozon_limit_price','ozon_logistics','ozon_realfbs_delivery','ozon_failed_cost','weight','net_weight','length','width','height','volume','stock','minStock','sales','noBuyPct','fixed','visible','visibleReason','markRequired','markStatus','markCode','barcode','multiplicity','image_url','dimensions_str','currency'}
+    allowed={'article','originalArticle','brand','name','oe_numbers','analog_list','group_articles','category','category_type','category_src','ozon_category','ozon_type','ozon_description_category_id','ozon_type_id','tnved','applicability','warranty','country','price','cost','ozon_commission','ozon_limit_price','ozon_loyalty_payout','ozon_sc_delivery_per_unit','ozon_logistics','ozon_realfbs_delivery','ozon_failed_cost','weight','net_weight','length','width','height','volume','stock','minStock','sales','noBuyPct','fixed','visible','visibleReason','markRequired','markStatus','markCode','barcode','multiplicity','image_url','dimensions_str','currency'}
     mapped=[];seen=set()
     for item in mapping:
         if not isinstance(item,dict) or item.get('enabled') is False:continue
@@ -8422,7 +8443,7 @@ def app_catalog_import_parsed(conn,body):
                         if not identity.isdigit() or len(identity)>20:new_ozon_invalid=True
                         else:new_ozon_ids[field]=identity
                         continue
-                    if field in ('price','cost','stock','sales','ozon_commission','ozon_limit_price','ozon_logistics','ozon_realfbs_delivery','ozon_failed_cost','weight','net_weight','length','width','height','volume','minStock','noBuyPct','fixed','multiplicity'):
+                    if field in ('price','cost','stock','sales','ozon_commission','ozon_limit_price','ozon_loyalty_payout','ozon_sc_delivery_per_unit','ozon_logistics','ozon_realfbs_delivery','ozon_failed_cost','weight','net_weight','length','width','height','volume','minStock','noBuyPct','fixed','multiplicity'):
                         try:value=_sql_import_number(value,field) if field in ('weight','net_weight','length','width','height','volume') else float(re.sub(r'\s+','',str(value)).replace(',','.'))
                         except (ValueError,TypeError):continue
                         if field not in ('stock','sales','minStock','noBuyPct','fixed') and value<=0:continue
@@ -8519,7 +8540,7 @@ def app_catalog_import_parsed(conn,body):
                         folded=_norm_key_part(code)
                         if folded not in known:old_codes.append(code);known.add(folded)
                     value='; '.join(old_codes)
-                if field in ('price','cost','stock','sales','ozon_commission','ozon_limit_price','ozon_logistics','ozon_realfbs_delivery','ozon_failed_cost','weight','net_weight','length','width','height','volume','minStock','noBuyPct','fixed','multiplicity'):
+                if field in ('price','cost','stock','sales','ozon_commission','ozon_limit_price','ozon_loyalty_payout','ozon_sc_delivery_per_unit','ozon_logistics','ozon_realfbs_delivery','ozon_failed_cost','weight','net_weight','length','width','height','volume','minStock','noBuyPct','fixed','multiplicity'):
                     try:value=_sql_import_number(value,field) if field in ('weight','net_weight','length','width','height','volume') else float(re.sub(r'\s+','',str(value)).replace(',','.'))
                     except (ValueError,TypeError):continue
                     if field not in ('stock','sales','minStock','noBuyPct','fixed') and value<=0:continue

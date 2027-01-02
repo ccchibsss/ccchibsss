@@ -21460,8 +21460,11 @@ function calcMarketplacesEconomics(p, ov, meta) {
        limitPrice выше объявления дало бы TDZ-ошибку. */
     const limitRaw = num(p.ozon_limit_price != null && p.ozon_limit_price !== '' ? p.ozon_limit_price : cfg.ozonLimitPrice);
     const limitPrice = limitRaw > 0 ? limitRaw : 0;
-    const feeModifierPct = Math.max(0, keepZero(cfg.ozonFeeModifierPct, 0));
+    const configuredFeeModifierPct = Math.max(0, keepZero(cfg.ozonFeeModifierPct, 0));
     const shipDiscountPp = ozonFulfillment === 'FBS' ? Math.max(0, keepZero(cfg.ozonShipDiscountPp, 0)) : 0;
+    // With ПЦТ the shipping discount is part of Км; without ПЦТ it remains a
+    // subtraction from the legacy percentage rate.
+    const feeModifierPct = configuredFeeModifierPct + (limitPrice > 0 ? shipDiscountPp : 0);
     /* v12.9.207: скидка за отгрузку — это тот же Км (модификатор предельной
        ставки), что и «Модификатор ставки, %». В формуле ПЦТ она уже вычитается
        как Км, поэтому при заданной ПЦТ уменьшать ею ставку ВТОРОЙ раз нельзя:
@@ -21574,7 +21577,7 @@ function calcMarketplacesEconomics(p, ov, meta) {
     const commissionFromSku = ozonOwnRate(p);
     const commissionUnconfirmed = !ozonRateAcceptedByModel(p, cfg);
     const packRub = packCost, transitPackRub = ozonFulfillment === 'FBS' ? transitPack : 0;
-    const tariffIncomplete = ozonFulfillment === 'REALFBS' ? realFbsDeliveryRaw <= 0 : manualLogistics <= 0;
+    let tariffIncomplete = ozonFulfillment === 'REALFBS' ? realFbsDeliveryRaw <= 0 : manualLogistics <= 0;
     /* v12.9.198: незаданная логистика — не «мелкая пометка». Без неё прибыль
        завышена на всю стоимость маршрута: на товаре 1 200 ₽ это 75–270 ₽,
        то есть маржа показывается там, где её нет. Считаем такой SKU
@@ -21607,19 +21610,24 @@ function calcMarketplacesEconomics(p, ov, meta) {
     const scMaxRub = Math.max(0, keepZero(cfg.ozonScDeliveryMaxRub, 39));
     const scWeightKg = Math.max(0, num(p.weight));
     const scAppliesToHandover = ozonFulfillment === 'FBS' && !['sc_self', 'courier'].includes(handoverMode);
-    const scSortDeliveryRub = scSortDeliveryOn && scAppliesToHandover
-      ? round(Math.min(scMaxRub, scBaseRub + Math.max(0, scWeightKg - 3) * scPerKgRub), 2) : 0;
+    const scAllocationRaw=p.ozon_sc_delivery_per_unit;
+    const scAllocationKnown=scAllocationRaw!==undefined&&scAllocationRaw!==null&&scAllocationRaw!==''&&Number.isFinite(Number(scAllocationRaw))&&Number(scAllocationRaw)>=0;
+    const scSortDeliveryEstimated=scSortDeliveryOn&&scAppliesToHandover&&!scAllocationKnown;
+    const scSortDeliveryRub=ozonFulfillment==='FBS'&&scAllocationKnown?Math.max(0,num(scAllocationRaw)):
+      (scSortDeliveryEstimated?round(Math.min(scMaxRub,scBaseRub+Math.max(0,scWeightKg-3)*scPerKgRub),2):0);
+    if(scSortDeliveryEstimated)tariffIncomplete=true;
 
   function evaluateOzon(effPrice, solverOnly) {
     /* v12.9.199: с 01.12.2026 плата за продажу считается от ПРЕДЕЛЬНОЙ цены с
        учётом скидки площадки и нижней границы 1%. Если ПЦТ не задана, формула
        вырождается в прежнюю «ставка × цена продажи». */
+    const loyaltyPayoutRub = Math.max(0, num(p.ozon_loyalty_payout));
     const commissionFlatRub = round(effPrice * commPct / 100, 2);
     // December 2026 fee calculation needs a per-SKU (or confirmed global) ПЦТ.
     // Keep the legacy number only as a visibly blocked estimate; never export it as a verified December result.
     const feeFormulaUnavailable = !(limitPrice > 0);
     const commissionRub = limitPrice > 0
-      ? ozonSaleFee(limitPrice, effPrice, commPct, feeModifierPct)
+      ? ozonSaleFee(limitPrice, effPrice, commPct, feeModifierPct, loyaltyPayoutRub)
       : commissionFlatRub;
     /* v12.9.201: ПЦТ — предельная цена товара в кабинете. Если она НИЖЕ цены
        продажи, по формуле Кп < 0 и разницу забирает площадка: продавец получает
@@ -21654,7 +21662,7 @@ function calcMarketplacesEconomics(p, ov, meta) {
       fboAssemblyRub: 0, processingRub: realFbsServiceRub, lastMileRub, scDeliveryRub, packRub, transitPackRub,
       /* v12.9.199: отдельная услуга с 01.12.2026 — доставка отправления до СЦ,
          и величины, по которым посчитано вознаграждение по новой формуле. */
-      scSortDeliveryRub, scSortDeliveryOn, limitPrice, feeModifierPct,
+      scSortDeliveryRub, scSortDeliveryOn, scSortDeliveryEstimated, loyaltyPayoutRub, limitPrice, feeModifierPct,
       realFbsServiceRub, failedCaseCost: failedCase, failedCostSource: failedOverride ? 'полный расход введён' : 'неполная оценка: маршрут и обработка',
       returnsRub, returnStorageRub, storageRub, storagePerL, storageDays, adsPct, adsRub, cofinPct: ozonCofinPct, cofinRub,
       penaltiesRub: 0, listingRub: 0, taxRub, tariffIncomplete,
@@ -21688,7 +21696,7 @@ function calcMarketplacesEconomics(p, ov, meta) {
       const why = [];
       if (eco.returnRateInvalid) why.push('невыкуп 100%');
       if (eco.inputUnavailable) why.push('отсутствует обязательный тариф');
-      if (eco.tariffIncomplete) why.push(eco.fulfillment === 'REALFBS' ? 'не задана доставка продавца' : 'не заданы обязательные расходы/логистика');
+      if (eco.tariffIncomplete) why.push(eco.scSortDeliveryEstimated ? 'сбор до СЦ оценён на единицу без распределения по отправлению' : (eco.fulfillment === 'REALFBS' ? 'не задана доставка продавца' : 'не заданы обязательные расходы/логистика'));
       if (eco.commissionRateConfirmed === false) why.push('ставка Ozon не подтверждена');
       if (eco.feeFormulaUnavailable) why.push('не задана предельная цена Ozon (ПЦТ) для формулы декабря 2026');
       eco.comparisonEligible = why.length === 0;
@@ -54431,13 +54439,14 @@ function ozonRatePct(p, cfg) {
    Ещё одно следствие: если алгоритм Ozon поднимет цену выше предельной
    (Кп < 0), разницу забирает площадка — продавец получает только ПЦТ. */
 const OZON_MIN_FEE_SHARE = 0.01; // 1% от ставки — нижняя граница, не от цены
-function ozonSaleFee(limitPrice, unitPrice, ratePct, modifierPct) {
+function ozonSaleFee(limitPrice, unitPrice, ratePct, modifierPct, loyaltyPayoutRub = 0) {
   const limit = Math.max(0, num(limitPrice));
   if (!(limit > 0)) return 0;
   const rate = Math.max(0, Math.min(100, num(ratePct))) / 100;
   const mod = Math.max(0, Math.min(100, num(modifierPct))) / 100;
   const sale = Math.max(0, num(unitPrice));
-  const discountShare = (limit - sale) / limit;      // Кп, может быть отрицательной
+  const loyalty = Math.max(0, num(loyaltyPayoutRub));
+  const discountShare = (limit - sale - loyalty) / limit; // Кп, с выплатой лояльности
   /* v12.9.201: модификатор не может съесть ставку целиком. При ставке 5% и
      модификаторе 10% формула давала отрицательную комиссию — площадка
      «доплачивает» продавцу, чего не бывает. Ставку после модификатора держим
